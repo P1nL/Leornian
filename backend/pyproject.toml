@@ -12,13 +12,27 @@ dependencies = [
   "uvicorn>=0.34,<1",
   "psycopg[binary]>=3.2,<4",
   "celery[redis]>=5.5,<6",
+  "sqlalchemy>=2,<3",
   "httpx>=0.28,<1",
+  "pywin32>=306; sys_platform == 'win32'",
   "cryptography==50.0.2",
   "pypdf==6.21.4",
   "pypdfium2>=5,<6",
   "pillow>=12,<13",
+  "tinytag>=2.3,<3",
   "fsrs==6.3.2",
   "readability-lxml==0.9",
+  "defusedxml>=0.7.1,<1",
+  "openpyxl>=3.1,<4",
+  "python-docx>=1.1,<2",
+  "deeptutor[server,knowledge,memory,reading,providers,co-writer,calendar]==1.7.4",
+  "pymupdf4llm>=2.2,<3",
+  "liteparse==2.22.0",
+  "markitdown[docx,pptx,xlsx]==0.1.10",
+  "docling-slim[format-docx,format-pptx,format-xlsx]==2.156.0",
+  "rtree>=1.3,<2",
+  "graphrag==3.3.0",
+  "lightrag-hku==1.5.7",
 ]
 
 [dependency-groups]
@@ -27,6 +41,8 @@ dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 [project.scripts]
 leornian-migrate = "leornian.platform.migrate:main"
 leornian-schema = "leornian.entrypoints.export_schema:main"
+leornian-git-materials = "leornian.entrypoints.git_materials:main"
+leornian-linked-materials = "leornian.entrypoints.linked_materials:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/leornian"]
