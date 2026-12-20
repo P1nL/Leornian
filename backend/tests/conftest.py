@@ -10,6 +10,8 @@ from leornian.platform.migrate import migrate
 
 @pytest.fixture(autouse=True)
 def explicit_development_model_scope(monkeypatch):
+    # Optional retrieval engines can load a parent checkout's .env on first import.
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     # Existing offline transports exercise the explicitly scoped developer channel.
     # BYOK tests override Settings with "user" and cannot inherit a shared key.
     monkeypatch.setenv("LEORNIAN_MODEL_CONFIGURATION_MODE", "development")
