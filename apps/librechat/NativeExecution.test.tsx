@@ -105,6 +105,19 @@ test('unknown submission blocks new environment writes and only reconciles its o
   expect(native.write).not.toHaveBeenCalled();
 });
 
+test('the product course pane sends setup to the workspace without invoking the legacy Docker manager', async () => {
+  overview.engine.status = 'missing';
+  overview.engine.detail = '未连接本机引擎';
+  const invoke = vi.fn();
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke }, configurable: true });
+  render(<NativeExecution setupHref="/first-run" />);
+  const link = await screen.findByRole('link', { name: '打开本机运行设置' });
+  expect(link.getAttribute('href')).toBe('/first-run');
+  expect(link.getAttribute('target')).toBe('_top');
+  expect(screen.queryByText(/首次安装 Docker/)).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test('native engine guidance is an explicit fixed action rather than a course installation', async () => {
   const invoke = vi.fn().mockImplementation(async (_command: string, { action }: { action: string }) =>
     action === 'status'

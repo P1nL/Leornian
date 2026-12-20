@@ -1,4 +1,22 @@
 export const intakeKey = (actorId) => `leornian.native.intake.v1:${actorId}`;
+const courseModelKey = (actorId, conversationId) => `leornian.course.model:${actorId}:${conversationId}`;
+
+/** @returns {import('../../packages/api-contracts/src/generated').components['schemas']['CourseModelSelection'] | null} */
+export function readCourseModel(storage, actorId, conversationId) {
+  if (!storage || !actorId || !conversationId) return null;
+  try {
+    const value = JSON.parse(storage.getItem(courseModelKey(actorId, conversationId)) || 'null');
+    if (typeof value?.profile_id !== 'string' || typeof value?.model_id !== 'string') return null;
+    return { profile_id: value.profile_id, model_id: value.model_id,
+      ...(value.reasoning_effort ? { reasoning_effort: value.reasoning_effort } : {}) };
+  } catch { return null; }
+}
+
+export function setCourseModel(storage, actorId, conversationId, selection) {
+  const key = courseModelKey(actorId, conversationId);
+  if (selection) storage.setItem(key, JSON.stringify(selection));
+  else storage.removeItem(key);
+}
 /** @type {import('../../packages/api-contracts/src/generated').components['schemas']['GoalMaterialScope']} */
 export const defaultMaterialScope = {
   contract: 'goal-material-scope.v1', language: null, language_version: null,
@@ -15,7 +33,7 @@ export function readIntake(storage, actorId) {
 
 export async function prepareLearning(text, { store, request, storage,
   materialScope = /** @type {import('../../packages/api-contracts/src/generated').components['schemas']['GoalMaterialScope'] | null} */ (null),
-  attachmentDraft = false,
+  attachmentDraft = false, preservePreviousDraft = true,
   pause = (ms) =>
   new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const actorId = store.getSnapshot().snapshot?.actor.id;
@@ -49,7 +67,7 @@ export async function prepareLearning(text, { store, request, storage,
   const fingerprint = JSON.stringify({ text, material_scope: materialScope });
   if (saved?.conversation_id && !saved.discussion_dispatched && saved.text !== text) {
     const draftKey = `leornian.native.composer:${actorId}:${saved.conversation_id}`;
-    if (storage.getItem(draftKey) === null) storage.setItem(draftKey, saved.text);
+    if (preservePreviousDraft && storage.getItem(draftKey) === null) storage.setItem(draftKey, saved.text);
     storage.removeItem(key);
     saved = null;
   }
@@ -130,10 +148,11 @@ export function continueNode(store, conversationId, session) {
   }, { key: `${conversationId}:${key}`, lookup: `/v1/conversations/${conversationId}/turn-requests/${key}` });
 }
 
-export function sendTeachingTurn(store, conversationId, text, focus, session) {
+export function sendTeachingTurn(store, conversationId, text, focus, session, selectedPassage = null) {
   const key = crypto.randomUUID();
   const path = `/v1/conversations/${conversationId}`;
-  return store.write(`${path}/turns`, teachingTurnInput(text, focus, session), {
+  return store.write(`${path}/turns`, { ...teachingTurnInput(text, focus, session),
+    ...(selectedPassage ? { selected_passage: selectedPassage } : {}) }, {
     key, lookup: `${path}/turn-requests/${key}`,
   });
 }

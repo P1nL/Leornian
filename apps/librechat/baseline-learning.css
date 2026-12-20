@@ -5,7 +5,7 @@
   pointer-events: none; fill: none; stroke: rgb(var(--text-secondary)); stroke-width: 2px;
   stroke-dasharray: 1; opacity: 0;
 }
-.baseline-window-line[data-running="true"] { opacity: 1; }
+.baseline-window-line[data-countdown-active="true"] { opacity: 1; }
 .baseline-finish-node {
   display: block; margin: 8px auto 0; padding: 5px 12px; border-radius: 8px;
   color: rgb(var(--text-primary)); font-size: 13px; text-decoration: underline; text-underline-offset: 3px;

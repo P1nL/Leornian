@@ -4,9 +4,9 @@ import { Readable } from 'node:stream';
 import { readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { nativeReplyOutcome } from './native-reply-outcome.mjs';
+import { nativeMessages } from './native-messages.mjs';
+export { nativeMessages };
 
-const noParent = '00000000-0000-0000-0000-000000000000';
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
@@ -55,52 +55,6 @@ export function nativeConversation(snapshot, conversation) {
     endpoint: 'openAI', model: 'Leornian', createdAt: conversation.created_at,
     updatedAt: last?.completed_at ?? last?.created_at ?? conversation.created_at, isArchived: false };
 }
-export function nativeMessages(snapshot, conversationId, turns =
-  snapshot.turns.find((page) => page.conversation_id === conversationId)?.turns ?? []) {
-  let parentMessageId = noParent;
-  return turns.filter((turn) => turn.purpose !== 'item_supply').flatMap((turn) => {
-    const automatic = turn.teaching_intent_id != null;
-    const user = { conversationId, messageId: `${turn.id}:user`, parentMessageId, isCreatedByUser: true,
-      text: turn.user_text, sender: snapshot.actor.display_name, createdAt: turn.created_at,
-      updatedAt: turn.created_at, endpoint: 'openAI', model: 'Leornian',
-      leornianFocus: turn.context_focus, leornianPurpose: turn.purpose,
-      ...(turn.teaching_branch_id ? { leornianBranchId: turn.teaching_branch_id } : {}) };
-    if (!automatic) parentMessageId = user.messageId;
-    const stages = (turn.stage_replies ?? []).map((reply) => {
-      const message = { ...user, messageId: `${turn.id}:stage:${reply.id}`, parentMessageId,
-        isCreatedByUser: false, text: reply.text, sender: 'Tutor',
-        ...(reply.thinking_text || reply.thinking_steps?.length ? { content: [
-          { type: 'think', think: reply.thinking_text ?? '', leornian_steps: reply.thinking_steps ?? [],
-            leornian_key: `${snapshot.actor.id}:${turn.id}:stage:${reply.id}` },
-          { type: 'text', text: reply.text },
-        ] } : {}),
-        createdAt: reply.created_at, updatedAt: reply.created_at };
-      parentMessageId = message.messageId;
-      return message;
-    });
-    const steps = turn.thinking_steps ?? [];
-    const stepOnly = steps.length && !steps.some((step) => step.status === 'running') &&
-      !snapshot.runs?.some((run) => run.turn_id === turn.id &&
-        ['queued', 'running', 'blocked_unknown'].includes(run.status));
-    const outcome = nativeReplyOutcome(snapshot, turn);
-    if (!turn.assistant_text?.trim() && !stepOnly && !outcome) {
-      return automatic ? stages : [user, ...stages];
-    }
-    const assistant = { ...user, messageId: `${turn.id}:assistant`, parentMessageId,
-      isCreatedByUser: false, text: turn.assistant_text ?? '', sender: 'Tutor',
-      ...(outcome ? { leornianOutcome: outcome } : {}),
-      ...(turn.thinking_text || steps.length ? { content: [
-        { type: 'think', think: turn.thinking_text ?? '', leornian_steps: steps,
-          leornian_key: `${snapshot.actor.id}:${turn.id}` },
-        { type: 'text', text: turn.assistant_text ?? '' },
-      ] } : {}),
-      createdAt: turn.completed_at ?? steps.at(-1)?.completed_at ?? turn.created_at,
-      updatedAt: turn.completed_at ?? steps.at(-1)?.completed_at ?? turn.created_at };
-    parentMessageId = assistant.messageId;
-    return automatic ? [...stages, assistant] : [user, ...stages, assistant];
-  });
-}
-
 export async function createNativeServer({
   directory = fileURLToPath(new URL('../../.local/librechat-native/dist/', import.meta.url)),
   backend = 'http://127.0.0.1:8088', fetchBackend = fetch,

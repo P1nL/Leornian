@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ComponentType, ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { GraduationCap } from 'lucide-react';
 import type { components } from '@leornian/api-contracts';
@@ -28,6 +28,11 @@ export function useTeachingState(conversationId?: string) {
   }, [conversationId, state.snapshot?.actor.id]);
   const teaching = state.teaching && state.teaching.conversationId === conversationId
     && state.teaching.actorId === state.snapshot?.actor.id ? state.teaching : null;
+  const snapshotSession = state.snapshot?.teaching_sessions?.find(
+    (item) => item.conversation_id === conversationId,
+  );
+  const displaySession = teaching?.session && (!snapshotSession || teaching.session.revision > snapshotSession.revision)
+    ? teaching.session : snapshotSession;
   const active = state.snapshot?.runs?.find((run) => run.conversation_id === conversationId
     && ['queued', 'running', 'blocked_unknown'].includes(run.status));
   const automaticActive = Boolean(active && (
@@ -38,7 +43,7 @@ export function useTeachingState(conversationId?: string) {
   const unresolved = state.pending.some((pending) =>
     pending.path.startsWith(`/v2/conversations/${conversationId}/teaching-session/actions`));
   return {
-    state, teaching, session: teaching?.session ?? null, active, automaticActive, unresolved,
+    state, teaching, session: teaching?.session ?? null, displaySession, active, automaticActive, unresolved,
     ready: Boolean(teaching && !teaching.loading && !teaching.error),
   };
 }
@@ -91,11 +96,11 @@ export function NativeTeachingControls({ conversationId, focus }: { conversation
         busy={control.busy} onClick={() => void control.send({
           action: 'set_continuation_policy', policy: continuation ? 'manual' : 'after_result.v1',
         })}>{continuation ? '关闭结果后续教学' : '开启结果后续教学'}</Action>
-      <p className="demo-muted">默认关闭。开启后会使用你配置的模型，在工件结果返回后继续教学。</p>
+      <p className="demo-muted">引导学习默认开启结果续讲。练习结果提交后，使用已配置的模型继续教学。</p>
       {session?.mode === 'free_reading' && <p className="demo-muted">自由阅读不会自动续讲；结果后续教学仅在引导学习中生效。</p>}
       {session?.paused && <p className="demo-muted">暂停期间保留排队的后续教学，恢复后再由服务端处理。</p>}
     </div>
-    {!control.teaching || control.teaching.loading ? <p role="status">正在读取教学状态…</p> : null}
+    {!control.teaching || control.teaching.loading ? <p role="status" className="dt-load-line">正在读取教学状态…</p> : null}
     {control.active && <Notice>{control.automaticActive
       ? '当前是自动后续教学；明确暂停、关闭或切换教学状态时，服务端会优先取消原自动任务。'
       : '先完成当前对话，或在任务中明确取消，再切换教学状态。'}</Notice>}
@@ -127,6 +132,7 @@ const waitReasons: Record<string, string> = {
   unauthorized: '原身份授权已失效',
   model_unavailable: '等待本人模型配置', external_result_unknown: '原外部结果未知，不会重发',
   delivery_protocol_stalled: '检查修复没有取得新进展，原任务已暂停',
+  delivery_review_incomplete: '审核未完成，本条回复未发布',
   outside_teaching_window: '等待允许的教学时段', proactive_disabled: '本会话主动提示已关闭',
 };
 
@@ -204,19 +210,45 @@ type MessageRow = {
     leornianFocus?: Focus; leornianPurpose?: string };
 };
 
-export function NativeLiveReply({ conversationId }: { conversationId?: string }) {
+export type ReplyConnection = 'reconnecting' | 'connection_lost';
+type LiveReplyFrameProps = { messageId?: string; connection?: ReplyConnection; children: ReactNode };
+
+export function courseReplyRuns(snapshot: components['schemas']['Snapshot'] | null, conversationId?: string) {
+  return snapshot?.runs?.filter(run => run.conversation_id === conversationId &&
+    ['planning', 'teaching', 'lesson'].includes(run.purpose)) ?? [];
+}
+
+function BaselineLiveReplyFrame({ messageId, children }: LiveReplyFrameProps) {
+  return <section className="baseline-thinking mx-auto w-full px-4 sm:px-2 md:max-w-3xl xl:max-w-4xl"
+    data-live-message={messageId} aria-label="Tutor 思考与回复">
+    <span className="baseline-reply-avatar" aria-hidden="true"><GraduationCap size={16} /></span>
+    <div className="min-w-0 flex-1"><p className="baseline-reply-author">Tutor</p>{children}</div>
+  </section>;
+}
+
+export function NativeLiveReply({
+  conversationId, courseView = false, connection, Frame = BaselineLiveReplyFrame, Reply = NativeReplyParts,
+}: {
+  conversationId?: string;
+  courseView?: boolean;
+  connection?: ReplyConnection;
+  Frame?: ComponentType<LiveReplyFrameProps>;
+  Reply?: ComponentType<ComponentProps<typeof NativeReplyParts>>;
+}) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const teaching = useTeachingState(conversationId);
-  const unknown = state.snapshot?.runs.find((run) => run.conversation_id === conversationId &&
-    run.status === 'blocked_unknown');
-  const active = state.snapshot?.runs.find((run) => run.conversation_id === conversationId &&
+  const runs = courseView ? courseReplyRuns(state.snapshot, conversationId)
+    : state.snapshot?.runs.filter(run => run.conversation_id === conversationId);
+  const active = runs?.find((run) =>
     ['queued', 'running'].includes(run.status));
+  const unknown = courseView && active ? undefined : runs?.find((run) => run.status === 'blocked_unknown');
   const cached = conversationId ? state.live?.[conversationId] : null;
-  const live = active && cached?.turnId !== active.turn_id ? null
-    : cached?.streaming || (cached?.complete && (cached.text || cached.steps?.length)) ? cached : null;
+  const replyRun = active ?? unknown;
+  const live = replyRun && cached?.turnId !== replyRun.turn_id ? null
+    : cached?.streaming || (cached?.complete && (cached.text || cached.steps?.length || cached.thinking)) ? cached : null;
   const currentTurn = state.snapshot?.turns.find((page) => page.conversation_id === conversationId)
-    ?.turns.find((turn) => turn.id === (active?.turn_id ?? unknown?.turn_id ?? cached?.turnId));
+    ?.turns.find((turn) => turn.id === (replyRun?.turn_id ?? cached?.turnId));
   if (!live && !active && !unknown && !error) return null;
   const original = state.snapshot?.turns.find((page) => page.conversation_id === conversationId)
     ?.turns.find((turn) => turn.id === unknown?.turn_id);
@@ -232,31 +264,33 @@ export function NativeLiveReply({ conversationId }: { conversationId?: string })
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(false); }
   };
-  return <section className="baseline-thinking mx-auto w-full px-4 sm:px-2 md:max-w-3xl xl:max-w-4xl"
-    data-live-message={live?.messageId ?? ((live?.turnId ?? active?.turn_id ?? unknown?.turn_id)
-      ? `${live?.turnId ?? active?.turn_id ?? unknown?.turn_id}:assistant` : undefined)}
-    aria-label="Tutor 思考与回复">
-    <span className="baseline-reply-avatar" aria-hidden="true"><GraduationCap size={16} /></span>
-    <div className="min-w-0 flex-1"><p className="baseline-reply-author">Tutor</p>
-    {unknown ? <div role="alert" className="space-y-3 text-sm">
+  const turnId = live?.turnId ?? replyRun?.turn_id;
+  return <Frame messageId={live?.messageId ?? (turnId ? `${turnId}:assistant` : undefined)} connection={connection}>
+    {unknown && !courseView && <div role="alert" className="space-y-3 text-sm">
       <p>上次回复在接收过程中中断，结果未知。</p>
       {original?.teaching_intent_id ? <p>可在后台任务中核对或停止原续讲，也可以直接提出新问题。</p>
         : <Action disabled={busy || !teaching.ready || !original} busy={busy}
           onClick={() => void repeat()}>结束原等待并重新发送此问题</Action>}
-    </div> : null}
-    {(live || active || (unknown && currentTurn?.thinking_steps?.length)) && <NativeReplyParts
-      key={live?.messageId ?? live?.turnId ?? active?.turn_id ?? unknown?.turn_id}
-      turnId={live?.turnId ?? active?.turn_id ?? unknown?.turn_id ?? ''}
+    </div>}
+    {(live || active || (unknown && (courseView || currentTurn?.thinking_steps?.length))) && <Reply
+      key={live?.messageId ?? turnId}
+      turnId={turnId ?? ''}
       replyId={live?.messageId}
       conversationId={conversationId ?? ''} actorId={state.snapshot?.actor.id}
+      materialDemandId={live?.messageId?.includes(':stage:') ? undefined : currentTurn?.material_demand_id}
       steps={live?.steps ?? currentTurn?.thinking_steps ?? []}
-      generating={Boolean(!unknown && (active || live?.streaming))} text={live?.text ?? ''}
-      reasoning={live?.thinking || currentTurn?.thinking_text || ''}
+      startedAt={currentTurn?.created_at}
+      endedAt={currentTurn?.stage_replies?.find(reply =>
+        live?.messageId === `${turnId}:stage:${reply.id}`)?.created_at ?? currentTurn?.completed_at ?? undefined}
+      generating={courseView ? Boolean(active && connection !== 'connection_lost') : Boolean(!unknown && (active || live?.streaming))}
+      text={live?.text ?? ''}
+      reasoning={live?.messageId?.includes(':stage:')
+        ? live.thinking : live?.thinking || currentTurn?.thinking_text || ''}
+      outcome={courseView && unknown ? { status: 'blocked_unknown', message: '未收到完整回复。' } : undefined}
       status={live?.summaries.at(-1) ?? (active?.purpose === 'planning'
         ? '正在整理学习目标与路线要求。' : '正在读取当前学习节点与上下文。')} />}
     {error && <Notice>{error}</Notice>}
-    </div>
-  </section>;
+  </Frame>;
 }
 
 export function NativeTeachingRows<T extends MessageRow>({ rows, renderRows }: {
@@ -265,8 +299,8 @@ export function NativeTeachingRows<T extends MessageRow>({ rows, renderRows }: {
   const conversationId = rows[0]?.message.conversationId ?? undefined;
   const location = useLocation();
   const planning = new URLSearchParams(location.search).get('stage') === 'planning';
-  const { teaching, session, state } = useTeachingState(conversationId);
-  const focus = session?.focus;
+  const { teaching, displaySession, state } = useTeachingState(conversationId);
+  const focus = displaySession?.focus;
   const live = conversationId ? state.live?.[conversationId] : null;
   const liveMessageId = live?.messageId ?? (live ? `${live.turnId}:assistant` : undefined);
   const replyInHistory = Boolean(live && rows.some((row) =>
@@ -292,7 +326,7 @@ export function NativeTeachingRows<T extends MessageRow>({ rows, renderRows }: {
     if (!group.id) return <Fragment key={group.rows[0].message.messageId}>{renderRows(group.rows)}</Fragment>;
     const branch = teaching?.branches.find((item) => item.id === group.id);
     return <QuestionGroup key={group.id} id={group.id} conversationId={conversationId!} branch={branch}
-      active={session?.active_branch_id === group.id && branch?.state === 'active'}
+      active={displaySession?.active_branch_id === group.id && branch?.state === 'active'}
       count={branch?.turn_count ?? group.rows.filter((row) => row.message.isCreatedByUser).length}>
       {renderRows(group.rows)}
     </QuestionGroup>;

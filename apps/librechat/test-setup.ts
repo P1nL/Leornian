@@ -12,6 +12,10 @@ for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInput
 globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
 globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window);
+if (!dom.window.HTMLDialogElement.prototype.showModal) Object.assign(dom.window.HTMLDialogElement.prototype, {
+  showModal(this: HTMLDialogElement) { this.open = true; },
+  close(this: HTMLDialogElement) { this.open = false; },
+});
 Object.defineProperty(window, 'matchMedia', {
   value: (query: string) => ({
     matches: true, media: query, addListener() {}, removeListener() {},
@@ -26,6 +30,9 @@ globalThis.ResizeObserver = class {
 // Adapter tests isolate the pinned client's independently built message-rendering tree.
 vi.mock('./NativeReplyParts', () => ({ default: () => null }));
 vi.mock('./NativeThinking', () => ({ default: () => null }));
+vi.mock('~/hooks/Nav/useSidebarToggle', () => ({ default: () => ({
+  setSidebarOpen: (_open: boolean, afterSlide?: () => void) => afterSlide?.(),
+}) }));
 vi.mock('@librechat/client', () => ({
   useRemScale: () => 1,
   useMediaQuery: (query: string) => window.matchMedia(query).matches,

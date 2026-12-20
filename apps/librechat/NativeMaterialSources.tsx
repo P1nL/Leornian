@@ -26,7 +26,7 @@ export default function NativeMaterialSources({ goalId }: { goalId: string }) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   return state.snapshot ? <MaterialSources key={`${state.snapshot.actor.id}:${goalId}`}
     actorId={state.snapshot.actor.id} goalId={goalId} epoch={state.epoch} />
-    : <p role="status">正在读取本人来源授权…</p>;
+    : <p role="status" className="dt-load-line">正在读取本人来源授权…</p>;
 }
 
 function MaterialSources({ actorId, goalId, epoch }: { actorId: string; goalId: string; epoch: number }) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import * as Ariakit from '@ariakit/react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { components } from '@leornian/api-contracts';
@@ -25,21 +26,26 @@ function environmentLabel(manifest: Manifest | null) {
   return manifest.demands.length < manifest.requirements.length ? '待准备' : '准备中';
 }
 
-export default function NativeRouteConfirmation({ conversationId }: { conversationId?: string }) {
+export default function NativeRouteConfirmation({ conversationId, singleAction = false, actionTarget }: {
+  conversationId?: string; singleAction?: boolean; actionTarget?: HTMLElement | null;
+}) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   const conversation = state.snapshot?.conversations.find((item) => item.id === conversationId);
   const plan = state.snapshot?.plans.find((item) => item.goal_id === conversation?.goal_id);
   if (!conversation || !plan) return null;
   return <RouteConfirmation key={`${state.snapshot?.actor.id}:${plan.id}:${plan.latest.revision}`}
-    conversation={conversation} plan={plan} />;
+    conversation={conversation} plan={plan} singleAction={singleAction} actionTarget={actionTarget} />;
 }
 
-function RouteConfirmation({ conversation, plan }: { conversation: Conversation; plan: Plan }) {
+function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
+  conversation: Conversation; plan: Plan; singleAction: boolean; actionTarget?: HTMLElement | null;
+}) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   const navigate = useNavigate(), location = useLocation();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [confirmedHere, setConfirmedHere] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  const [installSelected, setInstallSelected] = useState(false);
   const [open, setOpen] = useState(false);
   const submitting = useRef(false);
   const popover = Ariakit.usePopoverStore({ open, setOpen, placement: 'bottom-start' });
@@ -70,6 +76,14 @@ function RouteConfirmation({ conversation, plan }: { conversation: Conversation;
     if (submitting.current || !manifest) return;
     submitting.current = true; setBusy(true); setError('');
     try {
+      if (singleAction) {
+        const current: Manifest = await nativeRequest(endpoint);
+        if (JSON.stringify([current.requirements, current.consent_required, current.demands.map(d => d.status)]) !==
+          JSON.stringify([manifest.requirements, manifest.consent_required, manifest.demands.map(d => d.status)])) {
+          setInstallSelected(false);
+          setManifest(current); throw new Error('课程依赖已变化，请按更新后的清单确认。');
+        }
+      }
       const result = await confirmFirstNode(conversation, plan, {
         store: nativeStore, request: nativeRequest, storage: sessionStorage,
         onConfirmed: () => setConfirmedHere(true),
@@ -128,6 +142,50 @@ function RouteConfirmation({ conversation, plan }: { conversation: Conversation;
   const unknownEnvironment = manifest?.demands.some((item) => item.status === 'blocked_unknown');
   const label = environmentLabel(manifest);
   const extraNames = manifest?.consent_required.map((item) => item.title).join('、');
+  const checkOriginal = async (key: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      await nativeStore.reconcile(key);
+      setManifest(await nativeRequest(endpoint));
+    } catch (problem) { setError((problem as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  if (singleAction) {
+    const original = pending.find(item => item.status === 'unknown' && item.lookup &&
+      !item.path.includes(`/conversations/${conversation.id}/`));
+    if (confirmed && !original) return null;
+    const held = manifest?.demands.some(d => ['blocked_unknown', 'revoked', 'declined', 'deferred'].includes(d.status));
+    const canInstall = Boolean(extraNames && !held && !original);
+    const include = canInstall && installSelected;
+    const action = <section aria-label="确认学习路线" className="dt-confirm">
+      {(canInstall || held || !!manifest?.gaps?.length || error) && <div>
+        {canInstall && <label>
+          <input type="checkbox" checked={installSelected} disabled={blocked || active}
+            onChange={event => setInstallSelected(event.currentTarget.checked)} />
+          <span>同时安装课程依赖（{extraNames}）</span>
+        </label>}
+        {canInstall && <details>
+          <summary>查看安装详情</summary>
+          <p>安装至应用管理的本机隔离环境。</p>
+          {manifest?.consent_required.map(requirement => <div key={requirement.recipe_id}>
+            <p>{requirement.title}</p>
+            <RequirementDetails requirement={requirement} />
+          </div>)}
+        </details>}
+        {held && <p>先确认路线。已暂缓、撤回或待核对的环境请在设置中处理。</p>}
+        {manifest?.gaps?.map(gap => <p key={gap}>{gap}</p>)}
+        {error && <p role="status">{error}</p>}
+      </div>}
+      <button type="button" aria-busy={busy || undefined} disabled={original ? busy : blocked || active || !manifest}
+        onClick={() => void (original ? checkOriginal(original.key) : confirm(include))}>
+        {busy ? '正在处理…' : original ? '核对上次操作' : include ? '确认路线并安装所列依赖'
+          : canInstall ? '仅确认路线' : '确认路线，开始学习'}
+      </button>
+    </section>;
+    return actionTarget === undefined ? action : actionTarget && createPortal(action, actionTarget);
+  }
 
   return <div className="baseline-route-confirm mx-auto w-full px-4 sm:px-2 md:max-w-3xl xl:max-w-4xl">
     {!hideConfirmed && <>
@@ -161,12 +219,9 @@ function RouteConfirmation({ conversation, plan }: { conversation: Conversation;
         </>}
         {confirmed && !!manifest?.consent_required.length && <Action disabled={blocked || unknownEnvironment} busy={busy}
           onClick={() => { void install(); }}>安装所需环境</Action>}
-        {pending.map((item) => <Action key={item.key} disabled={busy} onClick={() => {
-          setBusy(true);
-          void nativeStore.reconcile(item.key).then(() => nativeRequest(endpoint))
-            .then(setManifest).catch((problem: Error) => setError(problem.message))
-            .finally(() => setBusy(false));
-        }}>核对原操作</Action>)}
+        {pending.map((item) => <Action key={item.key} disabled={busy} onClick={() => void checkOriginal(item.key)}>
+          核对原操作
+        </Action>)}
         {error && <Notice>{error}</Notice>}
       </Ariakit.Popover>
     </> : null}

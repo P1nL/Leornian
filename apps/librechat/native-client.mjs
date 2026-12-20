@@ -1,4 +1,5 @@
 import { compositionContentKey } from './composition-v2-runtime.mjs';
+import { readCourseModel } from './native-intake.mjs';
 
 export const NATIVE_CODE_REVIEW_CAPABILITY = 'learning_code_review.v2';
 
@@ -14,7 +15,7 @@ export async function nativeRequest(path, init = {}) {
     const body = await response.json().catch(() => ({}));
     throw new NativeApiError(response.status, body.code ?? 'request_failed', body.message ?? '请求未完成');
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 export function createNativeStore({ request = nativeRequest, storage = globalThis.sessionStorage } = {}) {
@@ -34,6 +35,10 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
   let state = { snapshot: null, epoch: 0, connection: '正在同步', error: '', pending: [], reader: null, teaching: null,
     live: {}, composerNotice: null };
   const listeners = new Set();
+  const bankListeners = new Set();
+  const notificationListeners = new Set();
+  const notifyBank = (actorId, packId = null) => bankListeners.forEach((listener) => listener(actorId, packId));
+  const notifyMaterialUpdates = (actorId) => notificationListeners.forEach((listener) => listener(actorId));
   let controller, refreshing, refreshingReader = 0;
   let teachingGeneration = 0, refreshingTeaching;
   const emit = (patch) => { state = { ...state, ...patch }; listeners.forEach((fn) => fn()); };
@@ -82,6 +87,26 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
   };
   const key = () => `leornian.native.writes.v1:${state.snapshot?.actor.id}`;
   const savePending = (pending) => { storage?.setItem(key(), JSON.stringify(pending)); emit({ pending }); };
+  const dispatch = async (pending, signal) => {
+    const actorId = state.snapshot.actor.id;
+    try {
+      const receipt = await request(pending.path, { method: 'POST', headers: { 'Idempotency-Key': pending.key },
+        body: JSON.stringify(pending.body), ...(signal ? { signal } : {}) });
+      if (state.snapshot?.actor.id === actorId) {
+        savePending(state.pending.filter((item) => item.key !== pending.key));
+        const sync = refresh().catch((error) => emit({ error: error.message }));
+        if (!signal) await sync;
+      }
+      return receipt;
+    } catch (error) {
+      if (state.snapshot?.actor.id === actorId) {
+        if (error instanceof NativeApiError && error.status < 500) {
+          savePending(state.pending.filter((item) => item.key !== pending.key));
+        } else savePending(state.pending.map((item) => item.key === pending.key ? { ...item, status: 'unknown' } : item));
+      }
+      throw error;
+    }
+  };
   const refreshTeaching = async () => {
     const selected = state.teaching, generation = teachingGeneration;
     if (!selected) return;
@@ -130,24 +155,28 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
       if (generation === refreshingReader && state.reader) emit({ reader: { ...selected, content: null, error: error.message } });
     }
   };
+  /** @param {NonNullable<typeof state.snapshot>} snapshot */
+  const openSnapshot = (snapshot) => {
+    for (const id of replyTimers.keys()) cancelReply(id);
+    acceptedReplies.clear();
+    for (const page of snapshot.turns ?? []) for (const turn of page.turns) {
+      if (turn.assistant_text) acceptedReplies.add(turn.id);
+      for (const reply of turn.stage_replies ?? []) acceptedReplies.add(`${turn.id}:stage:${reply.id}`);
+    }
+    let pending = [];
+    try { pending = JSON.parse(storage?.getItem(`leornian.native.writes.v1:${snapshot.actor.id}`) ?? '[]'); } catch {}
+    // An interrupted request is not evidence that no server transaction committed.
+    pending = pending.map((p) => ({ ...p, status: 'unknown' }));
+    teachingGeneration++;
+    emit({ snapshot, pending, reader: null, teaching: null, live: {}, composerNotice: null, epoch: state.epoch + 1, error: '' });
+  };
   const refresh = async () => {
     if (refreshing) return refreshing;
     refreshing = (async () => {
       const snapshot = await request('/v1/snapshot');
       if (state.snapshot && snapshot.actor.id === state.snapshot.actor.id && snapshot.cursor < state.snapshot.cursor) return;
       if (state.snapshot?.actor.id !== snapshot.actor.id) {
-        for (const id of replyTimers.keys()) cancelReply(id);
-        acceptedReplies.clear();
-        for (const page of snapshot.turns ?? []) for (const turn of page.turns) {
-          if (turn.assistant_text) acceptedReplies.add(turn.id);
-          for (const reply of turn.stage_replies ?? []) acceptedReplies.add(`${turn.id}:stage:${reply.id}`);
-        }
-        let pending = [];
-        try { pending = JSON.parse(storage?.getItem(`leornian.native.writes.v1:${snapshot.actor.id}`) ?? '[]'); } catch {}
-        // An interrupted request is not evidence that no server transaction committed.
-        pending = pending.map((p) => ({ ...p, status: 'unknown' }));
-        teachingGeneration++;
-        emit({ snapshot, pending, reader: null, teaching: null, live: {}, composerNotice: null, epoch: state.epoch + 1, error: '' });
+        openSnapshot(snapshot);
       } else {
         const previous = new Map(state.snapshot.turns.flatMap((page) =>
           page.turns.map((turn) => [turn.id, turn.assistant_text])));
@@ -172,7 +201,7 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
             snapshot.cursor >= (prior.stepsSequence ?? 0)) {
             live[page.conversation_id] = {
               ...prior, steps: stage?.thinking_steps ?? turn.thinking_steps,
-              ...(stage ? { thinking: stage.thinking_text ?? '' } : {}),
+              thinking: stage ? stage.thinking_text ?? '' : turn.thinking_text || prior.thinking,
               stepsSequence: snapshot.cursor,
             };
           }
@@ -202,6 +231,8 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
           signal, credentials: 'same-origin', headers: { Accept: 'text/event-stream' },
         });
         if (!response.ok || !response.body) throw new Error('事件连接未就绪');
+        notifyBank(streamActor);
+        notifyMaterialUpdates(streamActor);
         emit({ connection: '已连接' });
         const reader = response.body.getReader(), decoder = new TextDecoder();
         let buffer = '';
@@ -220,6 +251,9 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
               if (frame.includes('event: stream.reset')) throw new Error('需要重新同步会话');
               const event = JSON.parse(data);
               const payload = event.payload;
+              if (event.event_type === 'item_bank.updated' && payload.pack_id) notifyBank(streamActor, payload.pack_id);
+              if (event.event_type === 'knowledge.material_update_offered' ||
+                event.event_type === 'delivery.notification_updated') notifyMaterialUpdates(streamActor);
               // Older APIs split an accepted reply into transport chunks; playback is local.
               if (event.event_type === 'tutor.reply_delta') continue;
               if (event.event_type === 'tutor.thinking') {
@@ -294,7 +328,13 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
   };
   return {
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onBankUpdate(fn) { bankListeners.add(fn); return () => { bankListeners.delete(fn); }; },
+    onMaterialUpdate(fn) { notificationListeners.add(fn); return () => { notificationListeners.delete(fn); }; },
     getSnapshot: () => state,
+    /** @param {NonNullable<typeof state.snapshot>} snapshot */
+    restoreSnapshot(snapshot) {
+      if (!state.snapshot) openSnapshot(snapshot);
+    },
     finishReply(conversationId, turnId) {
       const reply = state.live[conversationId];
       if (reply?.turnId !== turnId || !reply.complete || reply.streaming) return;
@@ -323,6 +363,7 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
       if (controller) return () => {};
       controller = new AbortController();
       const own = controller;
+      if (state.snapshot) emit({ connection: '重连中' });
       for (const [id, reply] of Object.entries(state.live)) {
         if (reply.complete && reply.streaming) playReply(id);
       }
@@ -335,30 +376,42 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
         }
       };
     },
-    /** @param {{key?: string, lookup?: string}} options */
+    /** @param {{key?: string, lookup?: string, signal?: AbortSignal}} options */
     async write(path, body, options = {}) {
-      const { key: requestKey = crypto.randomUUID(), lookup } = options;
+      const { key: requestKey = crypto.randomUUID(), lookup, signal } = options;
+      signal?.throwIfAborted();
       if (!state.snapshot) throw new Error('先同步当前身份');
-      if (state.pending.some((p) => p.path === path && JSON.stringify(p.body) === JSON.stringify(body))) throw new Error('原提交尚未核对，不会重发');
+      const turn = /^\/v[12]\/conversations\/([^/]+)\/(?:turns|plan-requests|teaching-session\/continue)$/.exec(path);
+      const submission = (data) => JSON.stringify(turn ? { ...data, llm_selection: undefined } : data);
+      if (state.pending.some((p) => p.path === path && submission(p.body) === submission(body))) {
+        throw new Error('原提交尚未核对，不会重发');
+      }
+      if (turn) {
+        // Snapshot the choice once. Receipt recovery and retries retain the original request.
+        const selection = readCourseModel(storage, state.snapshot.actor.id, turn[1]);
+        if (selection) body = { ...body, llm_selection: selection };
+      }
       const pending = { key: requestKey, path, body, lookup, status: 'dispatching' };
       savePending([...state.pending, pending]);
-      try {
-        const receipt = await request(path, { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify(body) });
-        savePending(state.pending.filter((p) => p.key !== requestKey));
-        await refresh().catch((error) => emit({ error: error.message }));
-        return receipt;
-      } catch (error) {
-        if (error instanceof NativeApiError && error.status < 500) savePending(state.pending.filter((p) => p.key !== requestKey));
-        else savePending(state.pending.map((p) => p.key === requestKey ? { ...p, status: 'unknown' } : p));
-        throw error;
-      }
+      return dispatch(pending, signal);
     },
-    async reconcile(requestKey) {
+    async retryWrite(requestKey, signal) {
+      signal?.throwIfAborted();
+      const pending = state.pending.find((item) => item.key === requestKey && item.status === 'unknown');
+      if (!pending || !state.snapshot) return null;
+      savePending(state.pending.map((item) => item === pending ? { ...item, status: 'dispatching' } : item));
+      return dispatch(pending, signal);
+    },
+    async reconcile(requestKey, signal) {
       const pending = state.pending.find((p) => p.key === requestKey);
       if (!pending?.lookup) throw new Error('没有只读核对入口；请检查服务端历史，不会自动重发');
-      const receipt = await request(pending.lookup);
+      const actorId = state.snapshot?.actor.id;
+      const receipt = await request(pending.lookup, signal ? { signal } : undefined);
+      signal?.throwIfAborted();
+      if (state.snapshot?.actor.id !== actorId) return receipt;
       savePending(state.pending.filter((p) => p.key !== requestKey));
-      await refresh();
+      if (signal) void refresh().catch(() => {});
+      else await refresh();
       return receipt;
     },
     openSource(path) { emit({ reader: { path, content: null, error: '' } }); return refreshReader(); },
@@ -376,14 +429,34 @@ export function isNativeEmptyConversation(snapshot, conversationId) {
     (page) => page.conversation_id === conversationId && page.turns.length === 0,
   ));
 }
+export function readAnswerDraft(key) {
+  if (!key) return null;
+  let raw;
+  try { raw = globalThis.localStorage?.getItem(key); } catch {}
+  try { return JSON.parse(raw ?? globalThis.sessionStorage?.getItem(key) ?? 'null'); }
+  catch { return null; }
+}
+
+export function saveAnswerDraft(key, value) {
+  if (!key) return false;
+  const raw = JSON.stringify(value);
+  try {
+    localStorage.setItem(key, raw);
+    return true;
+  } catch {
+    try {
+      globalThis.localStorage?.removeItem(key);
+      sessionStorage.setItem(key, raw);
+    } catch {}
+    return false;
+  }
+}
+
 export function readArtifactDraft(actorId, artifact, definition, initial) {
   const original = `leornian.native.draft.v2:${actorId}:${compositionContentKey(artifact)}`;
   const key = artifact.practice_only ? original + ':practice' : original;
-  let value, saved;
-  try {
-    saved = sessionStorage.getItem(key);
-    value = JSON.parse(saved ?? (artifact.practice_only ? sessionStorage.getItem(original) : null) ?? 'null');
-  } catch {}
+  const saved = readAnswerDraft(key);
+  const value = saved ?? (artifact.practice_only ? readAnswerDraft(original) : null);
   const draft = initial(definition);
   if (value && typeof value === 'object') {
     // Source/file identity and immutable code always come from accepted content.

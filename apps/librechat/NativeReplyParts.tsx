@@ -4,16 +4,19 @@ import { appMessagePartsHost, MessagePartsHostProvider } from '~/Providers/Messa
 import NativeThinking from './NativeThinking';
 import type { ThinkingStep } from './NativeThinking';
 import NativeMessageExtras from './NativeMessageExtras';
+import type { ReplyOutcome } from './NativeMessageExtras';
 
 const ReplyContext = createContext({
   messageId: '', conversationId: '', isSubmitting: false, isLatestMessage: true,
 });
 function useReplyMessage() { return useContext(ReplyContext); }
 
-export default function NativeReplyParts({ turnId, conversationId, actorId, replyId, steps = [], reasoning, text, generating, status }: {
+export default function NativeReplyParts({ turnId, conversationId, actorId, replyId, steps = [], reasoning, text, generating, status, outcome }: {
   turnId: string; conversationId: string; actorId?: string; steps?: ThinkingStep[];
   replyId?: string;
-  reasoning: string; text: string; generating: boolean; status?: string;
+  materialDemandId?: string | null;
+  reasoning: string; text: string; generating: boolean; status?: string; outcome?: ReplyOutcome;
+  startedAt?: string; endedAt?: string;
 }) {
   const host = useRef({ ...appMessagePartsHost, useMessage: useReplyMessage }).current;
   return <ReplyContext.Provider value={{
@@ -27,7 +30,7 @@ export default function NativeReplyParts({ turnId, conversationId, actorId, repl
         </p>}
       {text && <Markdown content={text} isLatestMessage />}
       {!generating && <NativeMessageExtras message={{
-        messageId: replyId ?? `${turnId}:assistant`, isCreatedByUser: false,
+        messageId: replyId ?? `${turnId}:assistant`, isCreatedByUser: false, leornianOutcome: outcome,
       }} />}
     </MessagePartsHostProvider>
   </ReplyContext.Provider>;

@@ -26,7 +26,7 @@ function readAttachments(key: string): Attachment[] {
   } catch { return []; }
 }
 
-export function useBaselineAttachments(conversationId: string | null, text: string) {
+export function useBaselineAttachments(conversationId: string | null, text: string, preservePreviousDraft = true) {
   const { snapshot } = useNative();
   const actorId = snapshot?.actor.id ?? null;
   const draft = actorId && !conversationId ? readIntake(sessionStorage, actorId) : null;
@@ -58,7 +58,7 @@ export function useBaselineAttachments(conversationId: string | null, text: stri
         const result = await prepareLearning(input, {
           store: nativeStore, request: nativeRequest, storage: sessionStorage,
           materialScope: saved && saved.text === input ? saved.material_scope ?? null : defaultMaterialScope,
-          attachmentDraft: true,
+          attachmentDraft: true, preservePreviousDraft,
         });
         target = result.conversation
           ? { goal_id: result.conversation.goal_id, conversation_id: result.conversation.id } : null;
@@ -106,13 +106,16 @@ export function useBaselineAttachments(conversationId: string | null, text: stri
   return {
     uploading,
     pending: attachments.some((attachment) => attachment.journal.stage !== 'done'),
+    files: attachments.map(({ id, name, status }) => ({ id, name, status })),
+    error,
+    upload,
     open: () => inputRef.current?.click(),
     content: <>
       <input
         ref={inputRef}
         type="file"
         multiple
-        accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.png,.jpg,.jpeg"
+        accept=".pdf,.docx,.epub,.pptx,.xlsx,.bib,.txt,.md,.markdown,.html,.htm,.png,.jpg,.jpeg"
         className="sr-only"
         aria-label="选择学习资料"
         onChange={(event) => {

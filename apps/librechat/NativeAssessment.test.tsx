@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import NativeAssessment from './NativeAssessment';
 
 const native = vi.hoisted(() => ({ state: {} as any, request: vi.fn(), write: vi.fn(), reconcile: vi.fn() }));
-vi.mock('./native-client.mjs', () => ({
+vi.mock('./native-client.mjs', async (original) => ({
+  ...await original<typeof import('./native-client.mjs')>(),
   nativeRequest: native.request, nativeStore: {
     subscribe: () => () => {}, getSnapshot: () => native.state,
     write: native.write, reconcile: native.reconcile,
@@ -23,6 +24,7 @@ const sql = (slot: string) => ({
 });
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   native.state = { snapshot: { actor: { id: 'actor' }, packs: [{
     id: 'pack', plan_id: 'plan', plan_revision: 2, node_key: 'query', status: 'published',
     kind: 'sql_query', revision: 4,

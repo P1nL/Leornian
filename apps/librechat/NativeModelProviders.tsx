@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import type { components } from '@leornian/api-contracts';
 import { Plus } from 'lucide-react';
 import { Action, Disclosure, Notice } from './LearningUI';
@@ -7,6 +7,7 @@ import ApiKeyInput from './CCSApiKeyInput';
 import { ProviderPresetSelector } from './CCSProviderPresetSelector';
 import FetchedModelPicker from './CCSModelPicker';
 import { nativeRequest } from './native-client.mjs';
+import { modelOperations } from './model-protocols';
 import './ccs-models.css';
 import NativeTavilySettings from './NativeTavilySettings';
 
@@ -24,7 +25,7 @@ const modelsFor = (preset: Preset, group: ProviderGroup) =>
 const operationLabels = { chat: '教学', ocr: '文字识别', embedding: '文本向量', rerank: '检索重排' };
 
 export default function NativeModelProviders({
-  configuration, busy, mutate, initialGroup, onGroupChange, custom, edit, remove, profile, test,
+  configuration, scoped = false, onlyGroup, operations, busy, mutate, initialGroup, onGroupChange, custom, edit, remove, profile, test, emptyGroup,
 }: {
   configuration: Configuration; busy: boolean; mutate: Mutate; initialGroup: ProviderGroup;
   onGroupChange: (group: ProviderGroup) => void;
@@ -32,6 +33,8 @@ export default function NativeModelProviders({
   remove: (connection: Connection) => void;
   profile: (connection: Connection, group: ProviderGroup, value?: Profile) => void;
   test: (profile: Profile) => void;
+  emptyGroup?: ReactNode; scoped?: boolean; onlyGroup?: ProviderGroup;
+  operations?: readonly Profile['operation'][];
 }) {
   const [openGroup, setOpenGroup] = useState<ProviderGroup | null>(initialGroup);
   const [adding, setAdding] = useState<ProviderGroup | null>(null);
@@ -61,20 +64,17 @@ export default function NativeModelProviders({
       close={() => { setAdding(null); setPresetId(null); }} />}
   </div>;
   return <div className="ccs-models" aria-label="分类提供方">
-    {(['teaching', 'material'] as const).map((group) => <Disclosure key={group}
-      title={providerGroupLabels[group]} className="model-provider-group"
-      open={openGroup === group} onOpenChange={(open) => {
-        setOpenGroup(open ? group : null); onGroupChange(group);
-      }}>
-      <div className="ccs-group-actions">
+    {(onlyGroup ? [onlyGroup] : ['teaching', 'material'] as const).map((group) => {
+      const entries = connections.filter((connection) => modelOperations(configuration, connection.protocol)
+        .some((operation) => inGroup(operation, group) && (!operations || operations.includes(operation))));
+      const body = <>
+      {!scoped && <div className="ccs-group-actions">
         <Action icon={Plus} disabled={busy || !canSave} onClick={() => {
           setAdding(group); setPresetId(null);
         }} aria-label={`添加${providerGroupLabels[group]}提供方`}>添加提供方</Action>
-      </div>
-      {connections.filter((connection) => {
-        const owned = configuration.profiles.filter((item) => item.connection_id === connection.id);
-        return !owned.length || owned.some((item) => inGroup(item.operation, group));
-      }).map((connection) => {
+      </div>}
+      {!entries.length && emptyGroup}
+      {entries.map((connection) => {
         const profiles = configuration.profiles.filter((item) => item.connection_id === connection.id && inGroup(item.operation, group));
         const assigned = configuration.mappings.some((mapping) => profiles.some((item) => item.id === mapping.profile_id));
         return <article key={connection.id} className="ccs-provider-card" aria-label={`${providerGroupLabels[group]} ${connection.label}`}>
@@ -90,17 +90,22 @@ export default function NativeModelProviders({
               aria-label={`测试模型 ${item.label}`} onClick={() => test(item)}>测试</button>
           </li>)}</ul>
           <div className="ccs-provider-actions">
-            <button type="button" disabled={busy} onClick={() => setEditing(connection.id)}>更新 Key</button>
-            <button type="button" disabled={busy} aria-label={`编辑连接 ${connection.label}`} onClick={() => edit(connection)}>编辑连接</button>
+            {!connection.workspace_provider_id && <>
+              <button type="button" disabled={busy} onClick={() => setEditing(connection.id)}>更新 Key</button>
+              <button type="button" disabled={busy} aria-label={`编辑连接 ${connection.label}`} onClick={() => edit(connection)}>编辑连接</button>
+            </>}
             <button type="button" disabled={busy} aria-label={`添加模型 ${connection.label}`} onClick={() => profile(connection, group)}>添加模型</button>
-            <button type="button" disabled={busy} aria-label={`删除连接 ${connection.label}`} onClick={() => remove(connection)}>删除</button>
+            {!scoped && <button type="button" disabled={busy} aria-label={`删除连接 ${connection.label}`} onClick={() => remove(connection)}>删除</button>}
           </div>
         </article>;
       })}
-      {group === 'material' && configuration.capabilities?.includes('material-web-search.v1') &&
+      {!scoped && !onlyGroup && group === 'material' && configuration.capabilities?.includes('material-web-search.v1') &&
         <NativeTavilySettings available={configuration.credential_storage === 'available'} />}
-    </Disclosure>)}
-    {!canSave && <Notice>请先更新后台或检查凭据保管。</Notice>}
+      </>;
+      return onlyGroup ? <div key={group}>{body}</div> : <Disclosure key={group}
+        title={providerGroupLabels[group]} className="model-provider-group" open={openGroup === group}
+        onOpenChange={(open) => { setOpenGroup(open ? group : null); onGroupChange(group); }}>{body}</Disclosure>; })}
+    {!canSave && !(scoped && connections.some(item => item.workspace_provider_id)) && <Notice>请先更新后台或检查凭据保管。</Notice>}
   </div>;
 }
 

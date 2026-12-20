@@ -3,6 +3,8 @@ import { EditorView } from '@codemirror/view';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import LearningCompositionV2 from './LearningCompositionV2';
+import { ArtifactExpansionHost } from './LearningUI';
+import { CourseArtifactDialog } from '../deeptutor/pane/CourseArtifactDialog';
 import type { CompositionDraftV2, CompositionIntentV2, CompositionV2, LearningCompositionV2Props } from './LearningCompositionV2';
 import { initialCompositionDraftV2 } from './composition-v2-runtime.mjs';
 
@@ -68,6 +70,31 @@ const codeWorkbenches = {
     hasResult: false, busy: false,
   },
 };
+
+test.each([false, true])('the separate expansion keeps the inline editor, draft and return focus (whole workbench: %s)', (workbench) => {
+  const action = vi.fn();
+  render(<ArtifactExpansionHost.Provider value={CourseArtifactDialog}>
+    <Host value={definition()} action={action} codeWorkbenches={workbench ? codeWorkbenches : undefined} />
+  </ArtifactExpansionHost.Provider>);
+  const inline = screen.getByRole('textbox', { name: 'Code' }) as HTMLTextAreaElement;
+  fireEvent.change(inline, { target: { value: 'print(23)' } });
+  const opener = screen.getByRole('button', { name: workbench ? '放大代码工作台' : '放大Code' });
+  fireEvent.click(opener);
+  const shadow = document.querySelector('[data-course-artifact-layer]')!.shadowRoot!;
+  const panel = within(shadow.querySelector<HTMLDialogElement>('dialog[open]')!);
+  const heading = panel.getByRole('heading', { name: workbench ? 'Owner program' : 'Code', exact: true });
+  const expanded = panel.getByRole('textbox', { name: workbench ? 'Code' : 'Code（放大）' }) as HTMLTextAreaElement;
+  expect(shadow.activeElement).toBe(heading);
+  expect(expanded.value).toBe('print(23)');
+  expect(expanded.selectionStart).toBe(expanded.selectionEnd);
+  fireEvent.change(expanded, { target: { value: 'print(24)' } });
+  expect(inline.value).toBe('print(24)');
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole('button', { name: '关闭' }));
+  expect(document.querySelector('[data-course-artifact-layer]')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(screen.getByRole('textbox', { name: 'Code' })).toBe(inline);
+});
 
 test.each([false, true])('owner-bound code reuses the designed workbench with one editor and original action targets (diff port: %s)', (diffPort) => {
   const value = definition(), action = vi.fn();

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import NativeMaterialUpdates from './NativeMaterialUpdates';
+import NativeMaterialUpdates, { type MaterialInboxReadback } from './NativeMaterialUpdates';
 
 const native = vi.hoisted(() => ({
   state: { snapshot: { actor: { id: 'owner' }, goals: [{ id: 'goal', title: 'Python 学习' }] },
@@ -100,6 +100,33 @@ test('switching identity discards previously opened update details', async () =>
   });
   await waitFor(() => expect(screen.queryByText('循环边界条件已变化')).toBeNull());
   expect(native.write).not.toHaveBeenCalled();
+});
+
+test('refreshing the cached first page preserves the older updates already read', async () => {
+  const row = (revision: number): NonNullable<MaterialInboxReadback['rows']>[number] => ({
+    id: `update-${revision}`, offer_id: 'offer', kind: 'material_update', state: 'read',
+    created_at: '2026-12-06T00:00:00Z', read_at: null, deferred_at: null,
+    payload: {
+      ...notification.payload, candidate_revision: revision, offer_id: 'offer',
+      plan_id: null, plan_revision: null, binding_id: 'binding', binding_revision: 1, document_id: 'document',
+      affected_plan_count: 0, affected_lesson_count: 0, recommendation: 'consider_update', reason: 'reviewed_semantic_change',
+    },
+  });
+  const firstPage = Array.from({ length: 20 }, (_, index) => row(40 - index));
+  const readback: MaterialInboxReadback = {
+    rows: firstPage, fetching: false, error: null, refresh: vi.fn(), replace: vi.fn(),
+  };
+  native.request.mockResolvedValueOnce([row(20)]);
+  const view = render(<NativeMaterialUpdates readback={readback} />);
+  expect(native.request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '读取更早更新' }));
+  await screen.findByText('版本 1 → 20 · 已读');
+  expect(native.request).toHaveBeenCalledWith('/v1/notifications?limit=20&before=update-21');
+  view.rerender(<NativeMaterialUpdates readback={{ ...readback, rows: [row(41), ...firstPage.slice(0, 19)] }} />);
+  expect(screen.getByText('版本 1 → 41 · 已读')).toBeTruthy();
+  expect(screen.getByText('版本 1 → 21 · 已读')).toBeTruthy();
+  expect(screen.getByText('版本 1 → 20 · 已读')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '读取更早更新' })).toBeNull();
 });
 
 test('an accepted update reads original preparation status and keeps route confirmation explicit', async () => {

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { Save } from 'lucide-react';
 import { Action, Disclosure, Notice } from './LearningUI';
 import NativeModelProviders from './NativeModelProviders';
+import NativeTavilySettings from './NativeTavilySettings';
 import NativeModelCustom from './NativeModelCustom';
 import type { ProviderGroup } from './NativeModelProviders';
+import { modelOperations } from './model-protocols';
 import { NativeApiError, nativeRequest, nativeStore } from './native-client.mjs';
 import type { components } from '@leornian/api-contracts';
 import './native-models.css';
@@ -13,6 +15,11 @@ type Configuration = components['schemas']['ModelConfiguration'];
 type Connection = components['schemas']['ModelConnection'];
 type Profile = components['schemas']['ModelProfile'];
 type ProfileInput = components['schemas']['ModelProfileInput'];
+type Operation = ProfileInput['operation'];
+type ModelScope = Operation;
+const scopeOperations: Record<ModelScope, readonly Operation[]> = {
+  chat: ['chat'], embedding: ['embedding'], ocr: ['ocr'], rerank: ['rerank'],
+};
 type Probe = components['schemas']['ModelConnectionTest'];
 type Role = Profile['roles'][number];
 type Mutate = (operation: () => Promise<unknown>, success: string) => Promise<boolean>;
@@ -43,11 +50,11 @@ const probeReasons: Record<string, string> = {
   external_result_unknown: '没有收到完整回执，原请求不会自动重发。',
   configuration_or_session_changed: '配置或会话已经变化，原调用事实仍保留。',
 };
-export function newModelProfile(connection: Connection): ProfileInput {
+export function newModelProfile(connection: Connection, operation: Operation = 'chat'): ProfileInput {
   return {
-    label: '', connection_id: connection.id, model: '', operation: 'chat', enabled: false,
-    allow_private_material: false, roles: modelRoles.filter(([role]) => role.endsWith('.v1')).map(([role]) => role),
-    context_tokens: 0, max_output_tokens: 0, embedding_dimensions: 1024, thinking: 'enabled', timeout_seconds: 300,
+    label: '', connection_id: connection.id, model: '', operation, enabled: false,
+    allow_private_material: false, roles: operation === 'chat' ? modelRoles.filter(([role]) => role.endsWith('.v1')).map(([role]) => role) : [operation],
+    context_tokens: 0, max_output_tokens: 0, embedding_dimensions: 1024, thinking: operation === 'chat' ? 'enabled' : '', timeout_seconds: 300,
   };
 }
 export function modelReady(configuration: Configuration, profile: Profile) {
@@ -74,18 +81,34 @@ function settingsError(problem: unknown) {
   return '连接中断，结果待确认；请重新打开此页。';
 }
 
-export default function NativeModels({ view = 'providers' }: { view?: 'providers' | 'roles' } = {}) {
+export type ModelReadback = { actor: string; configuration: Configuration; tests: Probe[] };
+type ModelDisplay = { view: 'providers' | 'roles' | 'search'; connectionId?: string; modelScope?: ModelScope; emptyGroup?: ReactNode; initialGroup?: ProviderGroup; roleFilter?: readonly Role[]; readback?: { current: ModelReadback | null } };
+export default function NativeModels({ view = 'providers', connectionId, modelScope, emptyGroup, readback, initialGroup = 'teaching', roleFilter }: Partial<ModelDisplay> = {}) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot, nativeStore.getSnapshot);
-  return <ModelManager key={`${state.snapshot?.actor.id ?? 'unloaded'}:${view}`} view={view} />;
+  const actor = state.snapshot?.actor.id ?? 'unloaded';
+  const group = modelScope ? modelScope === 'chat' ? 'teaching' : 'material' : initialGroup;
+  return <ModelManager key={`${actor}:${view}:${group}:${connectionId ?? ''}:${modelScope ?? ''}`} actor={actor} view={view} connectionId={connectionId}
+    modelScope={modelScope} initialGroup={group} emptyGroup={emptyGroup} readback={readback} roleFilter={roleFilter} />;
 }
 export function NativeModelRoles() { return <NativeModels view="roles" />; }
-function ModelManager({ view }: { view: 'providers' | 'roles' }) {
-  const [configuration, setConfiguration] = useState<Configuration | null>(null);
-  const [tests, setTests] = useState<Probe[]>([]);
+function ModelManager({ view, connectionId, modelScope, emptyGroup, actor, readback, initialGroup = 'teaching', roleFilter }: ModelDisplay & { actor: string }) {
+  const previous = readback?.current?.actor === actor ? readback.current : null;
+  const [all, setConfiguration] = useState<Configuration | null>(() => previous?.configuration ?? null);
+  const [history, setTests] = useState<Probe[]>(() => previous?.tests ?? []);
+  const operations = modelScope && scopeOperations[modelScope];
+  const configuration = all && (connectionId || operations) ? { ...all,
+    connections: all.connections.filter(c => (!connectionId || c.id === connectionId) && !c.deleted),
+    profiles: all.profiles.filter(p => (!connectionId || p.connection_id === connectionId) && (!operations || operations.includes(p.operation))),
+    presets: all.presets?.map(p => ({ ...p, model_details: p.model_details?.filter(m => !operations || operations.includes(m.operation)) })),
+  } : all;
+  const tests = history.filter(t => (!connectionId || t.connection_id === connectionId) &&
+    (!operations || configuration?.profiles.some(p => p.id === t.profile_id)));
+  const pendingTest = tests.some(t => t.status === 'queued' || t.status === 'dispatching');
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [group, setGroup] = useState<ProviderGroup>('teaching');
+  const [group, setGroup] = useState<ProviderGroup>(initialGroup);
   const [probeTarget, setProbeTarget] = useState('');
-  const [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
+  const [writing, setBusy] = useState(false), [loading, setLoading] = useState(true);
+  const busy = writing || loading;
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   const alive = useRef(true), generation = useRef(0);
   const explicitRoles = configuration?.capabilities?.includes('explicit-role-assignment.v1') ?? false;
@@ -96,7 +119,15 @@ function ModelManager({ view }: { view: 'providers' | 'roles' }) {
       const [config, history] = await Promise.all([
         nativeRequest('/v1/model-configuration'), nativeRequest('/v1/model-connection-tests'),
       ]);
-      if (alive.current && current === generation.current) { setConfiguration(config); setTests(history); }
+      if (alive.current && current === generation.current) {
+        if (readback) readback.current = { actor, configuration: config, tests: history };
+        setConfiguration(config); setTests(history);
+      }
+    } catch (problem) {
+      if (readback && alive.current && current === generation.current) {
+        readback.current = null; setConfiguration(null); setTests([]);
+      }
+      throw problem;
     } finally { if (alive.current && current === generation.current) setLoading(false); }
   };
   useEffect(() => {
@@ -105,7 +136,7 @@ function ModelManager({ view }: { view: 'providers' | 'roles' }) {
     return () => { alive.current = false; generation.current++; };
   }, []);
   useEffect(() => {
-    if (!tests.some((test) => ['queued', 'dispatching'].includes(test.status))) return;
+    if (!pendingTest) return;
     let current = true;
     const timer = window.setTimeout(() => {
       void nativeRequest('/v1/model-connection-tests').then((history) => {
@@ -115,8 +146,9 @@ function ModelManager({ view }: { view: 'providers' | 'roles' }) {
       });
     }, 2000);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [tests]);
+  }, [history, pendingTest]);
   const mutate: Mutate = async (operation, success) => {
+    if (readback) readback.current = null;
     setBusy(true); setError(''); setNotice('');
     let saved = false;
     try {
@@ -139,16 +171,20 @@ function ModelManager({ view }: { view: 'providers' | 'roles' }) {
     {error && !configuration && <Action disabled={loading} onClick={() => {
       setError(''); void refresh().catch((problem) => setError(settingsError(problem)));
     }}>重试</Action>}
-    {configuration && <>
-      {configuration.credential_storage !== 'available' && <Notice>本机凭据保管未就绪。</Notice>}
+    {configuration && connectionId && !configuration.connections.length ? <Notice>此课程连接已不可用。</Notice> : configuration && <>
+      {configuration.credential_storage !== 'available' &&
+        !(connectionId && configuration.connections.some(x => x.workspace_provider_id)) && <Notice>本机凭据保管未就绪。</Notice>}
       {!explicitRoles && <Notice>请先更新后台。</Notice>}
-      {view === 'roles' ? <RoleAssignments configuration={configuration} busy={busy} supported={explicitRoles} mutate={mutate} />
+      {view === 'search' ? <NativeTavilySettings available={!busy && configuration.credential_storage === 'available'} />
+        : view === 'roles' ? <RoleAssignments configuration={configuration} busy={busy} supported={explicitRoles} mutate={mutate} roleFilter={roleFilter} />
         : editor?.kind === 'connection' ? <ConnectionEditor value={editor.value} busy={busy} mutate={mutate}
           close={close} storageReady={configuration.credential_storage === 'available'} />
           : editor?.kind === 'profile' ? <ProfileEditor key={editor.value?.id ?? 'new'}
-            value={editor.value} connection={editor.connection} group={editor.group} busy={busy} mutate={mutate} close={close} />
+            value={editor.value} connection={editor.connection} busy={busy} mutate={mutate} close={close}
+            operations={modelOperations(configuration, editor.connection.protocol).filter((operation) =>
+              operations ? operations.includes(operation) : (operation === 'chat') === (editor.group === 'teaching'))} />
             : editor?.kind === 'custom' ? <NativeModelCustom group={editor.group}
-              configuration={configuration} busy={busy} mutate={mutate} close={close} />
+              configuration={configuration} operations={operations} busy={busy} mutate={mutate} close={close} />
               : editor?.kind === 'delete' ? <div className="native-models-form">
                 <h3>删除「{editor.value.label}」？</h3>
                 <div className="demo-actions"><Action disabled={busy} onClick={close}>取消</Action>
@@ -162,7 +198,7 @@ function ModelManager({ view }: { view: 'providers' | 'roles' }) {
                 <Action disabled={busy} onClick={close}>返回</Action>
                 <ConnectionTests configuration={configuration} tests={tests}
                   target={probeTarget} setTarget={setProbeTarget} busy={busy} mutate={mutate} />
-              </> : <NativeModelProviders configuration={configuration} busy={busy} mutate={mutate}
+              </> : <NativeModelProviders configuration={configuration} scoped={Boolean(connectionId)} onlyGroup={modelScope ? initialGroup : undefined} operations={operations || undefined} busy={busy} mutate={mutate} emptyGroup={emptyGroup}
                 initialGroup={group} onGroupChange={setGroup}
                 custom={(next) => open({ kind: 'custom', group: next })}
                 edit={(value) => open({ kind: 'connection', value })}
@@ -200,20 +236,21 @@ function ConnectionEditor({ value, busy, mutate, close, storageReady }: {
   </form>;
 }
 
-function ProfileEditor({ value, connection, group, busy, mutate, close }: {
-  value?: Profile; connection: Connection; group: ProviderGroup; busy: boolean; mutate: Mutate; close: () => void;
+function ProfileEditor({ value, connection, operations, busy, mutate, close }: {
+  value?: Profile; connection: Connection; busy: boolean; mutate: Mutate; close: () => void;
+  operations: readonly Operation[];
 }) {
   const [draft, setDraft] = useState<ProfileInput>(() => value ? {
     label: value.label, connection_id: value.connection_id, model: value.model, operation: value.operation,
     enabled: value.enabled, allow_private_material: value.allow_private_material, roles: [...value.roles],
     context_tokens: value.context_tokens, max_output_tokens: value.max_output_tokens,
     embedding_dimensions: value.embedding_dimensions, thinking: value.thinking, timeout_seconds: value.timeout_seconds,
-  } : { ...newModelProfile(connection), ...(group === 'material' ? { operation: 'ocr', roles: ['ocr'] } as const : {}) });
+  } : newModelProfile(connection, operations[0] ?? 'ocr'));
   const [problem, setProblem] = useState('');
   const change = <K extends keyof ProfileInput>(key: K, next: ProfileInput[K]) => setDraft((old) => ({ ...old, [key]: next }));
   const submit = (event: FormEvent) => {
     event.preventDefault(); setProblem('');
-    if (!draft.roles.length || (draft.operation === 'chat' &&
+    if (!operations.includes(draft.operation) || !draft.roles.length || (draft.operation === 'chat' &&
       (!draft.context_tokens || !draft.max_output_tokens || draft.max_output_tokens > draft.context_tokens))) {
       setProblem('请检查用途和模型容量。'); return;
     }
@@ -230,13 +267,12 @@ function ProfileEditor({ value, connection, group, busy, mutate, close }: {
     <label>配置名称<input required maxLength={100} value={draft.label} disabled={busy} onChange={(event) => change('label', event.target.value)} /></label>
     <label>模型标识<input required maxLength={200} value={draft.model} disabled={busy}
       onChange={(event) => change('model', event.target.value)} /></label>
-    <label>模型类型<select value={draft.operation} disabled={busy} onChange={(event) => {
+    <label>模型类型<select value={draft.operation} disabled={busy || operations.length === 1} onChange={(event) => {
       const operation = event.target.value as Profile['operation'];
       setDraft((old) => ({ ...old, operation, roles: operation === 'chat'
         ? modelRoles.filter(([role]) => role.endsWith('.v1')).map(([role]) => role) : [operation],
       thinking: '', context_tokens: 0, max_output_tokens: 0 }));
-    }}>{Object.entries(operationLabels).filter(([operation]) => (operation === 'chat') === (group === 'teaching'))
-      .map(([operation, label]) => <option key={operation} value={operation}>{label}</option>)}</select></label>
+    }}>{operations.map((operation) => <option key={operation} value={operation}>{operationLabels[operation]}</option>)}</select></label>
     {draft.operation === 'chat' && <>
       <div className="native-models-field-pair">
         <label>真实上下文容量<input type="number" required min={1} max={10000000} value={draft.context_tokens || ''} disabled={busy}
@@ -252,7 +288,6 @@ function ProfileEditor({ value, connection, group, busy, mutate, close }: {
     </>}
     {draft.operation === 'embedding' && <label>向量维度<input type="number" required min={1} max={16384} value={draft.embedding_dimensions}
       disabled={busy} onChange={(event) => change('embedding_dimensions', event.target.valueAsNumber)} /></label>}
-    {draft.operation === 'rerank' && connection.protocol !== 'dashscope' && <Notice>检索重排需要 DashScope 连接，请返回并选择对应连接。</Notice>}
     <Disclosure title="模型参数">
       {draft.operation === 'chat' && <label>思考模式<select value={draft.thinking} disabled={busy}
         onChange={(event) => change('thinking', event.target.value as Profile['thinking'])}>
@@ -265,20 +300,22 @@ function ProfileEditor({ value, connection, group, busy, mutate, close }: {
     <label className="demo-choice"><input type="checkbox" checked={draft.enabled} disabled={busy}
       onChange={(event) => change('enabled', event.target.checked)} /><span>启用此模型</span></label>
     <div className="demo-actions"><Action type="submit" icon={Save} busy={busy}
-      disabled={draft.operation === 'rerank' && connection.protocol !== 'dashscope'}>保存模型</Action></div>
+      disabled={!operations.includes(draft.operation)}>保存模型</Action></div>
   </form>;
 }
 
-function RoleAssignments({ configuration, busy, supported, mutate }: {
-  configuration: Configuration; busy: boolean; supported: boolean; mutate: Mutate;
+function RoleAssignments({ configuration, busy, supported, mutate, roleFilter }: {
+  configuration: Configuration; busy: boolean; supported: boolean; mutate: Mutate; roleFilter?: readonly Role[];
 }) {
   return <div className="native-models-assignments">
-    {(['teaching', 'material'] as const).map((group) => <Disclosure key={group}
-      title={group === 'teaching' ? '教学与路线规划' : '材料处理'} defaultOpen>
-      {modelRoles.filter(([role]) => role.endsWith('.v1') === (group === 'teaching')).map(([role, label]) =>
-        <RoleAssignment key={role} configuration={configuration} role={role}
+    {(['teaching', 'material'] as const).map((group) => {
+      const roles = modelRoles.filter(([role]) =>
+        role.endsWith('.v1') === (group === 'teaching') && (!roleFilter || roleFilter.includes(role)));
+      return roles.length > 0 && <Disclosure key={group} title={group === 'teaching' ? '教学与路线规划' : '材料处理'} defaultOpen>
+        {roles.map(([role, label]) => <RoleAssignment key={role} configuration={configuration} role={role}
           label={label} busy={busy} supported={supported} mutate={mutate} />)}
-    </Disclosure>)}</div>;
+      </Disclosure>;
+    })}</div>;
 }
 function RoleAssignment({ configuration, role, label, busy, supported, mutate }: {
   configuration: Configuration; role: Role; label: string; busy: boolean; supported: boolean; mutate: Mutate;

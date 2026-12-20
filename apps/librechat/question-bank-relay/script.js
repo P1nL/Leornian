@@ -5,7 +5,7 @@
 */
 import { createRelaySequence } from './sequence.js';
 
-export function mountRelay(root, relayScore, gsap, widget = null) {
+export function mountRelay(root, relayScore, gsap, widget = null, live = false, connected = true) {
 const BREATH = 10;           /* quanti secondi dura un respiro dei punti */
 const BREATH_AMP = 0.009;    /* quanto si muovono i punti quando respirano (0 li ferma) */
 const SPRING = 170;          /* quanto è rigida la molla dei punti */
@@ -23,7 +23,7 @@ const stage = pick('[data-stage]');
 const canvas = pick('[data-field]');
 const ctx = canvas.getContext('2d');
 const playBtn = pick('[data-play]'), slider = pick('[data-time]');
-const entering = [...root.querySelectorAll('[data-in]')];
+const followBtn = pick('[data-follow]'), replayLabel = pick('[data-replay]');
 const track = pick('.timeline'), counter = pick('[data-count]'), who = pick('[data-who]');
 const phase = pick('[data-phase]'), body = pick('[data-message]'), clock = pick('[data-clock]');
 const {roles,beat} = relayScore;
@@ -36,7 +36,7 @@ const points = roles.map((role,index) => {
   label.setAttribute('aria-label',role.label); label.setAttribute('aria-pressed','false');
   pick('[data-roles]').append(label);
   return {role, label, rest, base:{...rest}, pos:{...rest}, vel:{x:0,y:0},
-    phase:index*2.3 % (Math.PI*2), grow:REDUCED ? 1 : 0, hover:0, held:0,
+    phase:index*2.3 % (Math.PI*2), hover:0, held:0,
     angle:Math.atan2(rest.y-.5,rest.x-.5), radius:Math.hypot(rest.x-.5,rest.y-.5)};
 });
 const pointFor = new Map(points.map(point => [point.role.id,point]));
@@ -53,7 +53,8 @@ function bounded(point,horizontal,vertical) {
   const radius=clamp(Math.hypot(dx,dy),point.radius*.62,maximum);
   return {x:.5+cosine*radius,y:.5+sine*radius};
 }
-let selected = '', cursor = 0, playing = !REDUCED && messages.length>0, visible = true, gesture = null;
+let following = live;
+let selected = '', cursor = live ? duration : 0, playing = !live && !REDUCED && messages.length>0, visible = true, gesture = null;
 let strands = [], timing = relayScore.at(0), lastUi = '', lastSecond = -1;
 let dirty = true, customLayout = false, savedKey = '', paintedTime = -1;
 let ink, paper, accent;
@@ -212,9 +213,7 @@ function paintGrid() {
     placeLabel(p,placed);
     const x = p.pos.x * W * dpr;
     const y = p.pos.y * H * dpr;
-    const scale = p.grow * (1 + 0.32 * p.hover + 0.12 * p.held);
-    if (scale < 0.01) continue;
-    const rad = HANDLE * dpr * scale;
+    const rad = HANDLE * dpr * (1 + 0.32 * p.hover + 0.12 * p.held);
     ctx.save();
     ctx.globalAlpha = 1;
     /* the accent ring of the grabbed point */
@@ -299,15 +298,18 @@ function timestamp(seconds) {
 }
 function syncTransport() {
   const tag=timing.event && cursor===0 && !playing ? '待发' : timing.phase;
-  const key=`${timing.index}:${tag}:${playing}:${selected}`;
+  const key=`${timing.index}:${tag}:${playing}:${selected}:${live}:${following}:${connected}`;
   if (key!==lastUi) {
     const event=timing.event, sender=pointFor.get(event?.from)?.role.label, receiver=pointFor.get(event?.to)?.role.label;
-    const route=!event ? '暂无阶段记录' : sender===receiver ? sender : `${sender} → ${receiver}`;
+    const route=!event ? live ? '等待阶段消息' : '暂无阶段记录' : sender===receiver ? sender : `${sender} → ${receiver}`;
     const put=(element,value) => { if (element.textContent!==value) element.textContent=value; };
     put(counter,event ? `${String(timing.index+1).padStart(2,'0')} / ${messages.length}` : '');
     put(who,route); put(phase,tag); put(body,event?.text ?? '');
     const action=playing ? '暂停' : event && cursor>=duration ? '重播' : '播放';
     playBtn.dataset.playing=String(playing); playBtn.setAttribute('aria-label',`${action}消息`);
+    followBtn.hidden=!live; replayLabel.hidden=live;
+    followBtn.setAttribute('aria-pressed',String(following));
+    put(followBtn,!following ? '返回直播' : !connected ? '正在重连' : event ? '直播中' : '等待生题');
     playBtn.disabled=slider.disabled=!event;
     slider.setAttribute('aria-valuetext',event ? `第 ${timing.index+1} 条，${route}，${tag}` : route);
     stage.dataset.message=String(timing.index+1); stage.dataset.phase=tag;
@@ -347,7 +349,7 @@ function restore(snapshot) {
   timing=relayScore.at(cursor); dirty=true; syncTransport(); scheduleGhost();
 }
 function seek(time) {
-  stopGhost(); playing=false; cursor=clamp(time,0,duration); dirty=true;
+  stopGhost(); following=false; playing=false; cursor=clamp(time,0,duration); dirty=true;
   timing=relayScore.at(cursor); syncTransport();
 }
 function selectRole(index) {
@@ -387,8 +389,13 @@ function setTicks() {
   }
 }
 setTicks();
+listen(followBtn,'click',()=>{
+  if (!live) return;
+  stopGhost(); selected=''; following=true; playing=false; cursor=duration;
+  timing=relayScore.at(cursor); dirty=true; syncTransport();
+});
 playBtn.addEventListener('click',()=>{
-  stopGhost(); selected=''; if (cursor>=duration) cursor=0;
+  stopGhost(); selected=''; following=false; if (cursor>=duration) cursor=0;
   playing=!playing; dirty=true; timing=relayScore.at(cursor); syncTransport(); scheduleGhost(); remember();
 });
 slider.addEventListener('pointerdown',()=>{ selected=''; seek(cursor); });
@@ -418,6 +425,7 @@ function nearest(x, y) {
   return best;
 }
 function touched() {
+  visible = true;
   dirty = true;
   lastTouch = gsap.ticker.time;
   stopGhost();
@@ -528,7 +536,7 @@ function stopGhost() {
 }
 let ghostHeld = false;
 function scheduleGhost() {
-  if (REDUCED || !AUTO_DRAG || playing || selected || customLayout || !visible || document.hidden || gesture) return;
+  if (REDUCED || !AUTO_DRAG || following || playing || selected || customLayout || !visible || document.hidden || gesture) return;
   if (idleCall) idleCall.kill();
   idleCall = gsap.delayedCall(AUTO_DRAG, runGhost);
 }
@@ -581,40 +589,40 @@ function visibilityChanged() {
   stopGhost(); if (visible && !document.hidden) { dirty=true; scheduleGhost(); }
 }
 listen(document,'visibilitychange',visibilityChanged);
-const viewObserver=window.IntersectionObserver && new window.IntersectionObserver(entries=>{ visible=entries[0].isIntersecting; visibilityChanged(); });
+const viewObserver=window.IntersectionObserver && new window.IntersectionObserver(entries=>{
+  visible=entries.at(-1).isIntersecting;
+  visibilityChanged();
+});
 viewObserver?.observe(root);
 listen(motion,'change',event=>{
   REDUCED=event.matches; stopGhost(); dirty=true;
-  if (REDUCED) { playing=false; for (const point of points) point.grow=1; syncTransport(); }
+  if (REDUCED) { playing=false; if (following) { cursor=duration; timing=relayScore.at(cursor); } syncTransport(); }
   else scheduleGhost();
 });
 gsap.ticker.add(frame);
-
-if (REDUCED) {
-  gsap.set(entering, { opacity: 1 });
-} else {
-  gsap.from(entering, { y: 14, opacity: 0, duration: 0.9, ease: 'power3.out', stagger: 0.08, delay: 0.15 });
-  /* the grid draws itself in, the points pop one by one, then everything rests */
-  lastTouch = 1.6;
-  points.forEach((p, i) => {
-    gsap.to(p, { grow: 1, duration: 0.6, ease: 'back.out(2.2)', delay: 0.35 + i * 0.045 });
-  });
-  scheduleGhost();
-}
+scheduleGhost();
 return {
-  update(next) {
-    const previous=timing, wasAtEnd=cursor===duration && duration>0;
+  update(next, nextLive=live, nextConnected=connected) {
+    const previous=timing, wasAtEnd=cursor===duration && duration>0, wasFollowing=following;
+    const last=messages.at(-1), arrived=next.messages.at(-1);
+    connected=nextConnected; live=nextLive; following=wasFollowing && live;
+    if (next===relayScore) { syncTransport(); return; }
     relayScore=next; ({messages,edges,duration}=next);
     const index=messages.findIndex(event=>event.key===previous.event?.key);
-    if (index>=0) cursor=wasAtEnd && index===messages.length-1 ? duration : (index+Math.min(previous.part,.999999))*beat;
+    if (wasFollowing && arrived && (last?.key!==arrived.key || last?.text!==arrived.text)) {
+      stopGhost(); selected='';
+      playing=!REDUCED && visible && !document.hidden;
+      cursor=playing ? (messages.length-1)*beat : duration;
+    } else if (index>=0) cursor=wasAtEnd && index===messages.length-1 ? duration : (index+Math.min(previous.part,.999999))*beat;
     else cursor=clamp(cursor,0,duration);
     if (!duration) playing=false;
+    const viewport=pick('[data-seq-window]'), savedScroll=viewport.scrollTop;
     syncSequence=createRelaySequence(root,next); setTicks();
     timing=next.at(cursor); lastUi=''; lastSecond=-1; paintedTime=-1; dirty=true; syncTransport();
+    if (!wasFollowing && !playing) viewport.scrollTop=savedScroll;
   },
   destroy() {
     lifetime.abort(); stopGhost(); gsap.ticker.remove(frame);
-    gsap.killTweensOf(entering); gsap.killTweensOf(points);
     sizeObserver?.disconnect(); viewObserver?.disconnect(); themeObserver.disconnect();
   },
 };

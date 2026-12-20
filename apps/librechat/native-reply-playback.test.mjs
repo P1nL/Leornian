@@ -53,6 +53,43 @@ async function playback(t, initial = snapshot()) {
   };
 }
 
+test('committed item-bank SSE frames notify the observing learner even when the snapshot already covers them', async (t) => {
+  const fixture = await playback(t), updates = [];
+  const stop = fixture.store.onBankUpdate((actor, pack) => updates.push([actor, pack]));
+  await fixture.send('item_bank.updated', { pack_id: 'current-pack' });
+  await fixture.send('tutor.reply_delta', { reply_text: 'not a pack event' });
+  stop();
+  await fixture.send('item_bank.updated', { pack_id: 'other-pack' });
+  assert.deepEqual(updates, [['owner', 'current-pack']]);
+});
+
+test('only committed material notification events invalidate the inbox', async (t) => {
+  const fixture = await playback(t), updates = [];
+  const stop = fixture.store.onMaterialUpdate(actor => updates.push(actor));
+  await fixture.send('learning.lesson_document_created');
+  await fixture.send('item_bank.updated', { pack_id: 'pack' });
+  await fixture.send('knowledge.material_update_offered', { notification_id: 'notice' });
+  await fixture.send('delivery.notification_updated', { notification_id: 'notice' });
+  stop();
+  await fixture.send('delivery.notification_updated', { notification_id: 'notice' });
+  assert.deepEqual(updates, ['owner', 'owner']);
+});
+
+test('restoring the tab snapshot shows history immediately without replaying accepted replies', async () => {
+  const cached = snapshot(body), reads = [];
+  const store = createNativeStore({ storage: null, request: async (path) => {
+    reads.push(path);
+    return structuredClone(cached);
+  } });
+  store.restoreSnapshot(cached);
+  assert.strictEqual(store.getSnapshot().snapshot, cached);
+  assert.notEqual(store.getSnapshot().connection, '已连接');
+  assert.deepEqual(reads, []);
+  await store.refresh();
+  assert.deepEqual(reads, ['/v1/snapshot']);
+  assert.deepEqual(store.getSnapshot().live, {});
+});
+
 test('accepted text plays locally after success and survives the terminal snapshot refresh', async (t) => {
   const fixture = await playback(t), { store } = fixture;
   await fixture.send('tutor.thinking', { thinking_text: '先确认学习基础。' });

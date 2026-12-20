@@ -14,8 +14,8 @@ const runLabels: Record<string, string> = {
   failed: '本次未完成', cancelled: '已取消', blocked_unknown: '原结果未知，等待核对',
 };
 
-export default function NativeCourse({ conversationId, goalId, onFocus }: {
-  conversationId: string; goalId: string; onFocus?: (focus: Focus) => void;
+export default function NativeCourse({ conversationId, goalId, onFocus, externalConfirmation = false }: {
+  conversationId: string; goalId: string; onFocus?: (focus: Focus) => void; externalConfirmation?: boolean;
 }) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   const teaching = useTeachingState(conversationId);
@@ -124,7 +124,7 @@ export default function NativeCourse({ conversationId, goalId, onFocus }: {
       {shown.document.assumptions.length > 0 && <Disclosure title="路线假设">
         <ul className="list-disc space-y-2 pl-5 text-sm">{shown.document.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
       </Disclosure>}
-      {!active && shown.revision === plan.latest.revision && <Action important disabled={disabled}
+      {!externalConfirmation && !active && shown.revision === plan.latest.revision && <Action important disabled={disabled}
         aria-label={`明确确认修订 ${shown.revision}`}
         onClick={() => void write(`/v1/plans/${plan.id}/confirm`,
           { expected_revision: shown.revision },

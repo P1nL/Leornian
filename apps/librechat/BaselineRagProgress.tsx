@@ -45,6 +45,9 @@ const reasons: Record<string, string> = {
   index_rebuild_pending: '正在为当前模型配置准备检索索引。',
   index_rebuild_in_progress: '当前资料的索引仍在准备，继续等待原处理任务。',
   tavily_search_pending: '正在按本次主题搜索已授权的公开资料。',
+  dt_search_pending: '正在用默认搜索引擎寻找已授权的公开资料。',
+  dt_search_changed: '默认搜索引擎已更改，原请求未发送。',
+  dt_search_unavailable: '请在「设置 → 搜索」选用可用的搜索引擎。',
   tavily_not_configured: '请在材料处理设置中填写并启用 Tavily Key。',
   tavily_configuration_changed: '搜索配置已变化，未发送的请求需要更新后继续。',
   tavily_provider_rejected: '搜索服务未接受请求，请在模型设置中检查 Key 或账户状态。',
@@ -161,7 +164,7 @@ export default function BaselineRagProgress({ conversationId }: { conversationId
       <span role="status">{title}</span>
       <ChevronDown size={15} className={collapsed ? '' : 'baseline-rag-expanded'} aria-hidden="true" />
     </button>
-    <div id={contentId} hidden={collapsed} className="baseline-rag-body">
+    <div id={contentId} hidden={collapsed} className="baseline-rag-body dt-expand-in">
       {data.error && <p role="alert">{data.error}</p>}
       {progress && <p className="baseline-rag-scope text-text-secondary">
         {stage} · {progress.preparation === 'incremental' ? '保留已有资料，补充新增需求' : '按当前任务准备必要资料'}

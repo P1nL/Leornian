@@ -44,6 +44,12 @@ test('connected overlays reuse the baseline chrome and original native artifacts
   assert(connected.includes('<BaselineStart />'));
   assert(connected.includes('<BaselineComposer conversationId={conversationId} />'));
   assert(connected.includes('NativeSync'));
+  assert(connected.includes('const bankPane = useQuestionBankPane();'));
+  assert.match(connected, /<ChatPane\b[\s\S]*?header=\{[\s\S]*?composer=\{[\s\S]*?\{\.\.\.bankPane\}\s*\/>\s*<\/TraceSurface>/);
+  assert(connectedFiles.includes('question-bank-data.ts'));
+  const header = 'src/components/Chat/Header.tsx';
+  assert.match(overlayConnectedSource(header, await readFile(new URL(`./ui/components/Chat/Header.tsx`, import.meta.url), 'utf8')),
+    /<BaselineViewTitle>\{isNewChat \? "开始学习" : conversation\?\.title \?\? "当前学习"\}<\/BaselineViewTitle>/);
 });
 
 test('connected message extras mount once for both text-only and thinking-plus-text replies', async () => {

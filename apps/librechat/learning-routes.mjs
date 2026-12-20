@@ -1,6 +1,7 @@
 import { intakeKey, readIntake, sendPlanningTurn } from './native-intake.mjs';
 
-export async function beginPlanning(conversation, text, { store, request, storage }) {
+export async function beginPlanning(conversation, text, { store, request, storage, signal = undefined }) {
+  signal?.throwIfAborted();
   const actorId = store.getSnapshot().snapshot.actor.id;
   const saved = readIntake(storage, actorId);
   if (!saved || saved.conversation_id !== conversation.id) throw new Error('请继续原学习计划的创建。');

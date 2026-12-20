@@ -49,14 +49,23 @@ function StageEntry({ title, stage }: { title: string; stage?: Stage }) {
   </details></li>;
 }
 
-export function QuestionBankGeneration({ report, executable }: { report: Report; executable: boolean }) {
+export function QuestionBankRelayView(props: { report: Report | null; executable: boolean; connected: boolean }) {
+  return <Suspense fallback={<p role="status">正在打开协作图…</p>}><QuestionBankRelay {...props} /></Suspense>;
+}
+
+export function QuestionBankGeneration({ report, executable, connected }: { report: Report; executable: boolean; connected: boolean }) {
   const byRole = new Map(report.stages.map((stage) => [stage.role, stage]));
   const totals = report.qualifications;
   const qualified = (totals.passed ?? 0) + (totals.not_passed ?? 0) + (totals.error ?? 0);
   return <section aria-label="题目生成过程" className="bank-process">
-    <Suspense fallback={null}><QuestionBankRelay key={report.pack_id} report={report} executable={executable} /></Suspense>
+    <QuestionBankRelayView report={report} executable={executable} connected={connected} />
     <h3>出题与盲解</h3>
-    <ol>{roles.slice(0, 2).map(([role, title]) => <StageEntry key={role} title={title} stage={byRole.get(role)} />)}
+    {Boolean(report.reused_slots?.length) && <p>沿用{report.reused_slots?.map((slot) => slots[slot]).join('、')}。</p>}
+    {Boolean(report.variant_slots?.length) && <p>受控变体涉及{report.variant_slots?.map((slot) => slots[slot]).join('、')}。</p>}
+    <ol>{roles.slice(0, 2).map(([role, title]) => role === 'author' && !byRole.has(role)
+      && report.base_pack_id && report.variant_slots?.length
+      ? <li key={role}>已从原题生成新练习</li>
+      : <StageEntry key={role} title={title} stage={byRole.get(role)} />)}
       {executable && <li className="bank-stage-pending"><span>沙盘执行验证</span>
         <small>{Object.keys(totals).length ? `已返回 ${qualified}/5 · 通过 ${totals.passed ?? 0}` : '未开始'}</small></li>}
     </ol>

@@ -5,8 +5,9 @@ import { access, mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNativeServer, nativeConversation, nativeMessages } from './native-server.mjs';
-import { createNativeStore, isNativeEmptyConversation, readArtifactDraft, NATIVE_CODE_REVIEW_CAPABILITY } from './native-client.mjs';
+import { createNativeStore, isNativeEmptyConversation, readArtifactDraft, saveAnswerDraft, NATIVE_CODE_REVIEW_CAPABILITY } from './native-client.mjs';
 import { initialCompositionDraftV2 } from './composition-v2-runtime.mjs';
+import { setCourseModel } from './native-intake.mjs';
 import { nativeFiles, overlayNativeSource } from './native-overlay.mjs';
 
 const id = '10000000-0000-4000-8000-000000000001';
@@ -143,6 +144,29 @@ test('failed and cancelled replies remain visible without thinking, while active
   }
   for (const status of ['queued', 'running', 'blocked_unknown']) {
     assert.equal(nativeMessages({ ...snapshot, runs: [{ turn_id: turn.id, status }] }, id, [turn]).length, 1);
+  }
+});
+
+test('incomplete review keeps the original task resumable and its draft out of chat', () => {
+  const turn = { ...snapshot.turns[0].turns[0], assistant_text: null };
+  const data = { ...snapshot, runs: [{ id: 'run', turn_id: turn.id, status: 'failed' }],
+    delivery_tasks: [{ run_id: 'run', status: 'blocked_protocol', reason_code: 'delivery_review_incomplete' }] };
+  const [, reply] = nativeMessages(data, id, [turn]);
+  assert.equal(reply.text, '');
+  assert.deepEqual(reply.leornianOutcome, {
+    status: 'blocked_protocol', errorCode: 'delivery_review_incomplete', message: '审核未完成，本条回复未发布。',
+  });
+});
+
+test('a payment rejection distinguishes review from generation and never displays the draft', () => {
+  const turn = { ...snapshot.turns[0].turns[0], assistant_text: null };
+  for (const reason of ['review_payment_required', 'model_payment_required']) {
+    const data = { ...snapshot, runs: [{ id: 'run', turn_id: turn.id, status: 'failed' }],
+      delivery_tasks: [{ run_id: 'run', status: 'waiting_config', reason_code: reason, can_resume: true }] };
+    const [, reply] = nativeMessages(data, id, [turn]);
+    assert.equal(reply.text, '');
+    assert.equal(reply.leornianOutcome.errorCode, reason);
+    assert.equal(reply.leornianOutcome.message.includes('原稿已保存'), reason === 'review_payment_required');
   }
 });
 
@@ -604,7 +628,11 @@ test('only a confirmed empty native conversation replaces upstream perpetual loa
 
 function memoryStorage() {
   const values = new Map();
-  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
 }
 
 test('new review capability does not rewrite an older unresolved Tutor request', async () => {
@@ -686,6 +714,61 @@ test('uncertain writes survive reload and read-only reconciliation never dispatc
   assert.equal(requests.filter(([, method]) => method === 'POST').length, 1);
 });
 
+test('only the selected learning conversation uses its model for planning, teaching and continuation', async () => {
+  const storage = memoryStorage();
+  const choice = { profile_id: 'channel', model_id: 'speaker', reasoning_effort: 'high' };
+  const store = createNativeStore({ storage, request: async (path, init = {}) =>
+    path === '/v1/snapshot' ? snapshot : JSON.parse(init.body) });
+  await store.refresh();
+  setCourseModel(storage, 'someone-else', id, choice);
+  const body = { text: 'Next question' };
+  const turns = `/v1/conversations/${id}/turns`;
+  assert.deepEqual(await store.write(turns, body), body);
+  setCourseModel(storage, snapshot.actor.id, id, choice);
+  assert.deepEqual(await store.write('/v1/conversations/other/turns', body), body);
+  for (const path of [turns, `/v1/conversations/${id}/plan-requests`, `/v2/conversations/${id}/teaching-session/continue`]) {
+    assert.deepEqual(await store.write(path, body), { ...body, llm_selection: choice });
+  }
+  setCourseModel(storage, snapshot.actor.id, id, null);
+  assert.deepEqual(await store.write(turns, body), body);
+});
+
+test('an expired course receipt read leaves an explicit retry bound to the original submission', async () => {
+  const path = `/v1/conversations/${id}/turns`;
+  const key = 'original-course-turn';
+  const lookup = `/v1/conversations/${id}/turn-requests/${key}`;
+  const body = { text: 'Where does this loop end?', focus: { kind: 'goal' } };
+  const posts = [];
+  let releaseReceipt;
+  const delayedReceipt = new Promise((resolve) => { releaseReceipt = resolve; });
+  const storage = memoryStorage();
+  const selection = { profile_id: 'channel', model_id: 'speaker', reasoning_effort: 'high' };
+  setCourseModel(storage, snapshot.actor.id, id, selection);
+  const submitted = { ...body, llm_selection: selection };
+  const store = createNativeStore({ storage, request: async (target, init = {}) => {
+    if (target === '/v1/snapshot') return snapshot;
+    if (target === lookup) return delayedReceipt;
+    assert.equal(target, path);
+    posts.push([init.method, init.headers['Idempotency-Key'], JSON.parse(init.body)]);
+    if (posts.length === 1) throw new TypeError('Connection lost');
+    return { turn_id: 'original-turn' };
+  } });
+  await store.refresh();
+  await assert.rejects(store.write(path, body, { key, lookup }), TypeError);
+  setCourseModel(storage, snapshot.actor.id, id, { ...selection, reasoning_effort: 'low' });
+  await assert.rejects(store.write(path, body), /不会重发/);
+  const controller = new AbortController();
+  const checking = store.reconcile(key, controller.signal);
+  controller.abort();
+  releaseReceipt({ turn_id: 'original-turn' });
+  await assert.rejects(checking, { name: 'AbortError' });
+  assert.equal(store.getSnapshot().pending[0].status, 'unknown');
+  assert.deepEqual(posts, [['POST', key, submitted]]);
+  assert.deepEqual(await store.retryWrite(key), { turn_id: 'original-turn' });
+  assert.deepEqual(posts, [['POST', key, submitted], ['POST', key, submitted]]);
+  assert.deepEqual(store.getSnapshot().pending, []);
+});
+
 test('drafts restore only the exact server content and cannot alter readonly source/file identity', () => {
   const previous = globalThis.sessionStorage;
   globalThis.sessionStorage = memoryStorage();
@@ -706,5 +789,13 @@ test('drafts restore only the exact server content and cannot alter readonly sou
     assert.deepEqual(restored.draft.values.files.map((f) => f.content), ['user edit', 'trusted']);
     assert.equal(readArtifactDraft('another-actor', artifact, definition, initialCompositionDraftV2).draft.values.code, 'original');
     assert.equal(readArtifactDraft('actor', { ...artifact, content_ref: { ...artifact.content_ref, revision: 2 } }, definition, initialCompositionDraftV2).draft.values.code, 'original');
+    const durable = globalThis.localStorage;
+    try {
+      globalThis.localStorage = memoryStorage();
+      assert.equal(saveAnswerDraft(saved.key, restored.draft), true);
+      globalThis.sessionStorage = memoryStorage();
+      assert.equal(readArtifactDraft('actor', artifact, definition, initialCompositionDraftV2).draft.values.code, 'edited');
+      assert.equal(readArtifactDraft('other', artifact, definition, initialCompositionDraftV2).draft.values.code, 'original');
+    } finally { if (durable === undefined) delete globalThis.localStorage; else globalThis.localStorage = durable; }
   } finally { if (previous === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = previous; }
 });

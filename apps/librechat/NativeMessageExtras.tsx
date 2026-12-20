@@ -1,20 +1,21 @@
-import { NativeArtifacts, useNative } from './NativeLearning';
+import { NativeArtifacts, useNative, type RenderArtifactSource } from './NativeLearning';
 import { Notice } from './LearningUI';
 import { nativeReplyOutcome } from './native-reply-outcome.mjs';
 
-type ReplyOutcome = {
+export type ReplyOutcome = {
   status: string;
   message: string;
   requiredInput?: string[];
   errorCode?: string;
 };
 
-export default function NativeMessageExtras({ message }: {
+export default function NativeMessageExtras({ message, renderSource }: {
   message?: {
     messageId?: string;
     isCreatedByUser?: boolean;
     leornianOutcome?: ReplyOutcome;
   };
+  renderSource?: RenderArtifactSource;
 }) {
   const state = useNative();
   if (!message || message.isCreatedByUser) return null;
@@ -31,6 +32,6 @@ export default function NativeMessageExtras({ message }: {
       </ul> : null}
       {outcome.errorCode && <p className="demo-muted">任务代码：{outcome.errorCode}</p>}
     </div>}
-    <NativeArtifacts messageId={message.messageId} />
+    <NativeArtifacts messageId={message.messageId} renderSource={renderSource} />
   </div>;
 }

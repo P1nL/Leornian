@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import NativeRecovery from './NativeRecovery';
 
 const native = vi.hoisted(() => ({ state: {} as any, request: vi.fn(), write: vi.fn(), reconcile: vi.fn() }));
-vi.mock('./native-client.mjs', () => ({
+vi.mock('./native-client.mjs', async (original) => ({
+  ...await original<typeof import('./native-client.mjs')>(),
   nativeRequest: native.request, nativeStore: {
     subscribe: () => () => {}, getSnapshot: () => native.state,
     write: native.write, reconcile: native.reconcile,
@@ -25,6 +26,7 @@ const view = (status = 'ready') => ({
 });
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   native.state = { snapshot: {
     actor: { id: 'actor' }, packs: [{ id: 'pack', plan_id: 'plan', plan_revision: 2, node_key: 'node', status: 'published' }],
     program_attempts: [{ id: 'failed', pack_id: 'pack', slot: 'remediation_1',

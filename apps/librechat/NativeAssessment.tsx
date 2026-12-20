@@ -3,7 +3,7 @@ import type { components } from '@leornian/api-contracts';
 import { Action, Disclosure, Notice } from './LearningUI';
 import * as UI from './LearningComponents';
 import { NativeCompilation, NativeProgramPrompt } from './NativeProgramPractice';
-import { nativeRequest, nativeStore } from './native-client.mjs';
+import { nativeRequest, nativeStore, readAnswerDraft, saveAnswerDraft } from './native-client.mjs';
 import { programTaskAnswer } from './native-practice';
 import NativeRecovery from './NativeRecovery';
 
@@ -56,8 +56,7 @@ export default function NativeAssessment({ planId, planRevision, nodeKey }: {
     void nativeRequest(`/v1/gates/${gateId}`).then((value: View) => {
       if (!current) return;
       setView(value);
-      let saved: Answers = {};
-      try { saved = JSON.parse(sessionStorage.getItem(storage!) ?? '{}'); } catch { saved = {}; }
+      const saved: Answers = readAnswerDraft(storage) ?? {};
       setAnswers(Object.fromEntries(value.questions.map((question) =>
         [question.slot, saved[question.slot] ?? initial(question)])));
     }).catch((problem: Error) => { if (current) setError(problem.message); });
@@ -70,7 +69,7 @@ export default function NativeAssessment({ planId, planRevision, nodeKey }: {
   }, [view]);
   const change = (slot: string, value: string | Files) => {
     const next = { ...answers, [slot]: value }; setAnswers(next);
-    if (storage) sessionStorage.setItem(storage, JSON.stringify(next));
+    if (storage && !saveAnswerDraft(storage, next)) setError('浏览器无法长期保存草稿，请保持当前页面打开。');
   };
   const write = async (path: string, body: object, lookup: (key: string) => string) => {
     if (busy || pending.length) return;

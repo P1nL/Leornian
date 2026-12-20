@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { NativeTeachingControls, NativeTeachingRows } from './NativeTeaching';
+import { NativeLiveReply, NativeTeachingControls, NativeTeachingRows } from './NativeTeaching';
 import { NativeComposer, NativeLearningScope } from './NativeLearning';
 
 const native = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ vi.mock('./native-client.mjs', async (original) => ({
   nativeStore: {
     subscribe: () => () => {}, getSnapshot: () => native.state,
     write: native.write, openTeaching: native.openTeaching, refreshTeaching: native.refreshTeaching,
+    refresh: async () => {},
   },
 }));
 vi.mock('react-router-dom', () => ({
@@ -45,6 +46,19 @@ beforeEach(() => {
   native.refreshTeaching.mockReset().mockResolvedValue(undefined);
 });
 afterEach(cleanup);
+
+test('DT shows an unknown reply without receipt or resend controls', () => {
+  native.state.snapshot.runs = [{
+    id: 'original', turn_id: 'original-turn', conversation_id: 'conversation', purpose: 'teaching', status: 'blocked_unknown',
+  }];
+  render(<NativeLiveReply conversationId="conversation" courseView Reply={({ generating, outcome }) => (
+    !generating && outcome ? <p data-reply-outcome={outcome.status}>{outcome.message}</p> : null
+  )} />);
+  expect(screen.getByText('未收到完整回复。').closest('[data-reply-outcome]')?.getAttribute('data-reply-outcome')).toBe('blocked_unknown');
+  expect(screen.queryByRole('button', { name: /核对|重新发送/ })).toBeNull();
+  expect(native.request).not.toHaveBeenCalled();
+  expect(native.write).not.toHaveBeenCalled();
+});
 
 test('due review intents without a model run keep their exact cancellation and window reason', async () => {
   opened();
@@ -324,6 +338,26 @@ test('an explicit topic selection uses the current session CAS without replacing
     action: 'set_topic', focus: { kind: 'goal' }, expected_session_revision: 4,
   });
   expect(native.write.mock.calls[0][0]).not.toContain('/turns');
+});
+
+test('renders only the current node before teaching details arrive after switching conversations', () => {
+  native.state.snapshot.teaching_sessions = [
+    { ...session, conversation_id: 'other', focus: { ...focus, node_key: 'other' } },
+    session,
+  ];
+  native.state.teaching.loading = true;
+  const rows = [
+    { message: { messageId: 'planning', conversationId: 'conversation' } },
+    { message: { messageId: 'other', conversationId: 'conversation', leornianFocus: { ...focus, kind: 'node' as const, node_key: 'other' } } },
+    { message: { messageId: 'current', conversationId: 'conversation', leornianFocus: { ...focus, kind: 'node' as const } } },
+  ];
+  const transcript = () => <NativeTeachingRows rows={rows} renderRows={items =>
+    items.map(({ message }) => <p key={message.messageId}>{message.messageId}</p>)} />;
+  const view = render(transcript());
+  expect(view.container.textContent).toBe('current');
+  native.state = { ...native.state, teaching: { ...native.state.teaching, session, loading: false } };
+  view.rerender(transcript());
+  expect(view.container.textContent).toBe('current');
 });
 
 test('branch grouping delegates unchanged role rows, collapses on return, and only reads when reopened', async () => {

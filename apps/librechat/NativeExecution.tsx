@@ -33,9 +33,12 @@ function failure(error: unknown) {
   return error instanceof Error ? error.message : '连接中断；请核对原提交回执。';
 }
 
-export default function NativeExecution() {
+export type EnvironmentReadback = { actor: string; overview: Overview };
+type Readback = { current: EnvironmentReadback | null };
+type EnvironmentProps = { readback?: Readback; setupHref?: string };
+export default function NativeExecution({ readback, setupHref }: EnvironmentProps = {}) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot, nativeStore.getSnapshot);
-  return <EnvironmentManager key={state.snapshot?.actor.id ?? 'unloaded'} />;
+  return <EnvironmentManager key={state.snapshot?.actor.id ?? 'unloaded'} readback={readback} setupHref={setupHref} />;
 }
 
 export function RequirementDetails({ requirement }: { requirement: Requirement }) {
@@ -53,9 +56,11 @@ export function RequirementDetails({ requirement }: { requirement: Requirement }
   </div>;
 }
 
-function EnvironmentManager() {
+function EnvironmentManager({ readback, setupHref }: EnvironmentProps) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot, nativeStore.getSnapshot);
-  const [overview, setOverview] = useState<Overview | null>(null);
+  const actor = state.snapshot?.actor.id;
+  const [overview, setOverview] = useState<Overview | null>(() => readback?.current && readback.current.actor === actor ? readback.current.overview : null);
+  const [confirmed, setConfirmed] = useState(false);
   const [local, setLocal] = useState<LocalState | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState('');
   const [selectedPlan, setSelectedPlan] = useState('');
@@ -63,15 +68,20 @@ function EnvironmentManager() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const pending = state.pending.filter((item) => item.path.includes('/environment-demands'));
-  const blocked = busy || pending.length > 0;
+  const blocked = busy || pending.length > 0 || (!!readback && !confirmed);
   const plans = state.snapshot?.plans.filter((plan) => plan.active) ?? [];
   const requirement = overview?.recipes.find((item) => item.recipe_id === selectedRecipe);
   const refresh = async () => {
     try {
-      setOverview(await nativeRequest('/v1/execution-environments'));
-      if (localInvoke()) setLocal(await localInvoke()!('local_services', { action: 'status' }));
+      const result: Overview = await nativeRequest('/v1/execution-environments');
+      if (readback && actor) readback.current = { actor, overview: result };
+      setOverview(result); setConfirmed(true);
+      if (!setupHref && localInvoke()) setLocal(await localInvoke()!('local_services', { action: 'status' }));
       setError('');
-    } catch (problem) { setError(failure(problem)); }
+    } catch (problem) {
+      if (readback) { readback.current = null; setOverview(null); setConfirmed(false); }
+      setError(failure(problem));
+    }
   };
   useEffect(() => {
     void refresh();
@@ -138,13 +148,15 @@ function EnvironmentManager() {
         ? `${overview.demands.filter((item) => item.status === 'ready').length} 个当前就绪环境；基础环境自动准备，课程额外环境经你允许后安装。`
         : '先连接当前后台，再读取你本人的环境需求。'}</dd></div>
     </dl>
-    {localInvoke() && <div className="native-models-connection-actions">
+    {setupHref && overview && overview.engine.status !== 'ready' &&
+      <a href={setupHref} target="_top">打开本机运行设置</a>}
+    {!setupHref && localInvoke() && <div className="native-models-connection-actions">
       <Action disabled={busy} onClick={() => { void management('start'); }}>启动本机服务</Action>
       <Action disabled={busy} onClick={() => { void management('stop'); }}>停止本机服务</Action>
       <Action disabled={busy} onClick={() => { void management('engine_start'); }}>启动已有隔离引擎</Action>
       <Action disabled={busy} onClick={() => { void management('engine_guide'); }}>查看官方安装说明</Action>
     </div>}
-    {overview?.engine.status === 'missing' && <Notice>首次安装 Docker 需要你在系统安装器中明确允许权限与重启；应用不会自动安装系统组件。</Notice>}
+    {!setupHref && overview?.engine.status === 'missing' && <Notice>首次安装 Docker 需要你在系统安装器中明确允许权限与重启；应用不会自动安装系统组件。</Notice>}
     {pending.map((item) => <div key={item.key} className="native-models-connection-actions">
       <span>原提交{item.status === 'unknown' ? '结果未知' : '正在确认'}；只查询原 key 回执。</span>
       <Action disabled={busy} onClick={() => {

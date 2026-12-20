@@ -1,14 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, MouseEventHandler, ReactNode } from 'react';
 import { Code2, ListChecks, Maximize2, Play, Square, Terminal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import {
-  OGDialog, OGDialogContent, OGDialogHeader, OGDialogTitle,
-  ResizableHandle, ResizablePanel, ResizablePanelGroup,
-} from '@librechat/client';
-import useScaledMaxWidth from '~/hooks/useScaledMaxWidth';
-import { actionSpring, ArtifactAction } from './LearningUI';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup, useRemScale } from '@librechat/client';
+import { scaledMaxWidthQuery } from '~/utils/breakpoints';
+import { actionSpring, ArtifactAction, ArtifactExpansion } from './LearningUI';
 import type { ActionPhase } from './LearningUI';
 
 export type WorkbenchTab = { id: string; label: string; icon?: LucideIcon; content: ReactNode };
@@ -83,10 +80,20 @@ export function TabPanels({ id, tabs, selected, panelClassName = '', className =
 }
 
 function Surface({ expanded, onExpand, ...props }: WorkbenchProps & {
-  expanded: boolean; onExpand: () => void;
+  expanded: boolean; onExpand: MouseEventHandler<HTMLButtonElement>;
 }) {
   const id = useId();
-  const narrow = useScaledMaxWidth(900);
+  const surface = useRef<HTMLDivElement>(null);
+  const scale = useRemScale();
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const media = surface.current?.ownerDocument.defaultView?.matchMedia(scaledMaxWidthQuery(900, scale));
+    if (!media) return;
+    const sync = () => setNarrow(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [scale]);
   const [left, setLeft] = useState(props.tabs[0].id);
   const [bottom, setBottom] = useState(props.hasResult || props.busy ? 'result' : 'tests');
   useEffect(() => {
@@ -137,7 +144,7 @@ function Surface({ expanded, onExpand, ...props }: WorkbenchProps & {
     <ResizableHandle className="demo-workbench-resizer" aria-label="调整编辑器与结果区高度" />
     <ResizablePanel defaultSize="36%" minSize="22%" className="demo-workbench-resizable">{results}</ResizablePanel>
   </ResizablePanelGroup>;
-  return <div className={`learning-demo demo-workbench${narrow ? ' demo-workbench-stacked' : ''}`}
+  return <div ref={surface} className={`learning-demo demo-workbench${narrow ? ' demo-workbench-stacked' : ''}`}
     data-learning-demo aria-label={`${props.title}代码工作台`}>
     {narrow ? <>{description}{right}</> : <ResizablePanelGroup orientation="horizontal">
       <ResizablePanel defaultSize="43%" minSize="28%" className="demo-workbench-resizable">{description}</ResizablePanel>
@@ -148,14 +155,8 @@ function Surface({ expanded, onExpand, ...props }: WorkbenchProps & {
 }
 
 export default function PracticeWorkbench(props: WorkbenchProps) {
-  const [expanded, setExpanded] = useState(false);
-  return <>
-    <Surface {...props} expanded={false} onExpand={() => setExpanded(true)} />
-    <OGDialog open={expanded} onOpenChange={setExpanded}>
-      <OGDialogContent title={props.title} className="demo-workbench-dialog text-text-primary">
-        <OGDialogHeader><OGDialogTitle>{props.title}</OGDialogTitle></OGDialogHeader>
-        <Surface {...props} expanded onExpand={() => {}} />
-      </OGDialogContent>
-    </OGDialog>
-  </>;
+  return <ArtifactExpansion title={props.title} workbench trigger={expand =>
+    <Surface {...props} expanded={false} onExpand={expand} />}>
+    <Surface {...props} expanded onExpand={() => {}} />
+  </ArtifactExpansion>;
 }

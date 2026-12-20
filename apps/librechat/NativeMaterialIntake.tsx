@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Action, Disclosure, Notice } from './LearningUI';
 import { nativeRequest, nativeStore } from './native-client.mjs';
 import { materialCommandLookup, materialFileFormat, materialFileIssue, materialProgress } from './native-material-upload.mjs';
@@ -29,13 +29,14 @@ const purposes = [
 ] as const;
 const dateText = (value: string | null) => value ? new Date(value).toLocaleString() : '未设截止';
 
-export default function NativeMaterialIntake({ goalId }: { goalId: string }) {
+type PickSource = (choose: (file: File, label: string) => void) => ReactNode;
+export default function NativeMaterialIntake({ goalId, pickSource }: { goalId: string; pickSource?: PickSource }) {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   return state.snapshot ? <MaterialIntake key={`${state.snapshot.actor.id}:${goalId}`}
-    actorId={state.snapshot.actor.id} goalId={goalId} epoch={state.epoch} /> : <p role="status">正在读取本人材料状态…</p>;
+    actorId={state.snapshot.actor.id} goalId={goalId} epoch={state.epoch} pickSource={pickSource} /> : <p role="status" className="dt-load-line">正在读取本人材料状态…</p>;
 }
 
-function MaterialIntake({ actorId, goalId, epoch }: { actorId: string; goalId: string; epoch: number }) {
+function MaterialIntake({ actorId, goalId, epoch, pickSource }: { actorId: string; goalId: string; epoch: number; pickSource?: PickSource }) {
   const storageKey = `leornian.native.material-upload.v1:${actorId}:${goalId}`;
   const [journal, setJournal] = useState<Journal | null>(() => {
     try { return JSON.parse(localStorage.getItem(storageKey) ?? 'null'); } catch { return null; }
@@ -180,8 +181,11 @@ function MaterialIntake({ actorId, goalId, epoch }: { actorId: string; goalId: s
     </Notice>}
     <Disclosure title="上传教材文件" defaultOpen={!demands.length}>
       <div className="space-y-3">
+        {!journal && !busy && pickSource?.((f,label)=>{
+          setFile(f);setTitle(label.slice(0,160));setAuthorized(false);setAllowed([]);setError(materialFileIssue(f));
+        })}
         <label className="block space-y-2 text-sm"><span>原文件</span>
-          <input type="file" accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.png,.jpg,.jpeg"
+          <input type="file" accept=".pdf,.docx,.epub,.pptx,.xlsx,.bib,.txt,.md,.markdown,.html,.htm,.png,.jpg,.jpeg"
             disabled={busy} onChange={(event) => {
               const next = event.target.files?.[0] ?? null; setFile(next);
               if (!journal) setTitle(next?.name.replace(/\.[^.]+$/, '').slice(0, 160) ?? '');

@@ -4,7 +4,7 @@ import { connectedSettingsPaths, overlayConnectedSettings } from './connected-se
 
 const connected = 'virtual:leornian-connected-learning';
 export const connectedFiles = [...nativeFiles, 'LearningChrome.tsx', 'BaselineLearning.tsx', 'BaselinePanels.tsx', 'BaselineAttachments.tsx', 'LearningAttachments.tsx',
-  'BaselineRoutes.tsx', 'LearningNavigation.tsx', 'BaselineQuestionBank.tsx', 'QuestionBankGeneration.tsx', 'question-bank.css',
+  'BaselineRoutes.tsx', 'LearningNavigation.tsx', 'BaselineQuestionBank.tsx', 'QuestionBankGeneration.tsx', 'question-bank-data.ts', 'question-bank.css',
   'QuestionBankRelay.tsx', 'generation-relay.ts', ...['view.mjs', 'score.mjs', 'sequence.js', 'script.js', 'style.css', 'vendor/gsap.min.js']
     .map((file) => `question-bank-relay/${file}`),
   'BaselineRagProgress.tsx', 'NodeTeachingWindow.tsx', 'baseline-motion.ts', 'baseline-learning.css'];
@@ -63,9 +63,14 @@ export function overlayConnectedSource(path, source) {
     .replace('<NativeComposer ', '<BaselineComposer ')
     .replaceAll('<NativeConversationContent', '<BaselineConversationContent')
     .replaceAll('</NativeConversationContent>', '</BaselineConversationContent>')
-    .replace(/^/, `import { BaselineStart, BaselineComposer, BaselineConversationContent } from '${connected}';\n`);
+    .replace('const { isLanding: isLandingPage } = view;', 'const { isLanding: isLandingPage } = view;\n  const bankPane = useQuestionBankPane();')
+    .replace(/(\s*)\/>(\s*<\/TraceSurface>)/, '$1  {...bankPane}$1/>$2')
+    .replace(/^/, `import { BaselineStart, BaselineComposer, BaselineConversationContent, useQuestionBankPane } from '${connected}';\n`);
   if (path === 'src/components/Chat/Header.tsx') return native
     .replace(`from 'virtual:leornian-native-learning'`, `from '${connected}'`)
+    .replace(/<span className="truncate text-sm font-medium" aria-label="当前学习">([^<]+)<\/span>/,
+      '<BaselineViewTitle>$1</BaselineViewTitle>')
+    .replace(/^/, `import { BaselineViewTitle } from '${connected}';\n`)
     .replaceAll('NativeTasks', 'BaselineTasks').replaceAll('NativeLearningMenu', 'BaselineLearningMenu');
   if (path === 'src/components/SidePanel/SidePanelGroup.tsx') return native
     .replace(`from 'virtual:leornian-native-learning'`, `from '${connected}'`)

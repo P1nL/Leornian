@@ -61,5 +61,10 @@ export function generationMessages(report: Report, executable: boolean): Message
     messages.push({ key: 'release:decision', from: 'release', to: 'release',
       action: ready ? '待发布' : '需修订', text: ready ? '本版题包待发布。' : '本版题包需要修订。' });
   }
+  if (report.status === 'failed' || report.status === 'cancelled') {
+    messages.push({ key: `pack:${report.status}`, from: 'release', to: 'release',
+      action: report.status === 'failed' ? '生成失败' : '已取消',
+      text: report.status === 'failed' ? '本版题包未生成成功。' : '本版生题已取消。' });
+  }
   return messages;
 }

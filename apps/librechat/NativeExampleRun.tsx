@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { components } from '@leornian/api-contracts';
-import { CornerDownLeft, FileText, History } from 'lucide-react';
+import { ChevronDown, CornerDownLeft, FileImage, FileText, History } from 'lucide-react';
 import { Action } from './LearningUI';
 import PracticeWorkbench from './PracticeWorkbench';
 import { nativeRequest, nativeStore, NativeApiError } from './native-client.mjs';
@@ -138,13 +138,24 @@ export default function NativeExampleRun({ root, actorId, componentId, revision,
     : sample ? '点击「运行公开样例」查看输出。'
     : surface?.input_mode === 'line_during_run' ? surface.stdin_hint : '点击「运行」，看到程序提示后输入，按回车发送。';
   const transcript = result?.terminal?.transcript || [displayed?.stdout, displayed?.stderr].filter(Boolean).join('\n');
-  const terminal = <ExampleTerminal transcript={transcript} status={status} draft={draft}
+  const terminal = <><ExampleTerminal transcript={transcript} status={status} draft={draft}
     accepting={accepting} sending={controlling} error={controlError || error}
     retry={error && waiting ? () => setReading(value => value + 1) : undefined}
-    change={(text) => { inputId.current = ''; setDraft(text); }} send={() => void control('input')} />;
+    change={(text) => { inputId.current = ''; setDraft(text); }} send={() => void control('input')} />
+    {output?.file_listing && (!!output.file_listing.files.length || output.file_listing.truncated) &&
+      <section className="example-exports" aria-label="运行生成的文件">
+        {output.file_listing.files.map(f => <details key={f.name}>
+          <summary>{f.png ? <FileImage className="hidden" size={14} aria-hidden /> : <FileText className="hidden" size={14} aria-hidden />}
+            <span>{f.name}</span>{" "}<small>{f.size} 字节</small><ChevronDown className="hidden" size={13} aria-hidden /></summary>
+          {f.png ? <img alt={f.name} src={`data:image/png;base64,${f.png}`} style={{maxWidth:"100%"}} /> : <pre>{f.preview}</pre>}
+          {f.truncated && <small>文件超过本次预览范围。</small>}
+        </details>)}
+        {output.file_listing.truncated && <small>仅显示部分导出文件。</small>}
+      </section>}</>;
   return <PracticeWorkbench title={title}
     tabs={[{ id: 'description', label: sample ? '题目描述' : '示例说明', icon: FileText,
       content: <>{description ?? <p>可以修改代码，然后运行试试。</p>}
+        {!sample&&language==='python'&&<p>将文本、CSV、JSON、Markdown 或 PNG 写入 /exports，可在这次运行结果中查看预览。</p>}
         {workspace?.stdin && <details className="example-input-guide"><summary>可以尝试的输入</summary>
           <pre>{workspace.stdin.trimEnd()}</pre></details>}</> },
       ...(sample?.history ? [{ id: 'history', label: '原提交记录', icon: History, content: sample.history }] : [])]}

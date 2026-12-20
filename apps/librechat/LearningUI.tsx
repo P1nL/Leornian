@@ -1,42 +1,20 @@
-import { Children, forwardRef, isValidElement, useId, useState } from 'react';
+import { Children, createContext, forwardRef, isValidElement, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion';
 import { OGDialog, OGDialogContent, OGDialogHeader, OGDialogTitle, TooltipAnchor } from '@librechat/client';
 import { ChevronRight, CircleAlert, LoaderCircle, Maximize2 } from 'lucide-react';
-import type { ReactNode, ButtonHTMLAttributes } from 'react';
+import type { ReactNode, ButtonHTMLAttributes, ComponentType, MouseEventHandler } from 'react';
 import { importantIcon, PhosphorCheck, PhosphorPlay, PhosphorSpinner, PhosphorWarning } from './PhosphorIcons';
 import type { ActionIcon } from './PhosphorIcons';
 import './learning-demo.css';
 import './learning-motion.css';
 
-export const actionSpring = { type: 'spring' as const, stiffness: 420, damping: 27, mass: .7 };
+export const actionSpring = { type: 'spring' as const, stiffness: 420, damping: 35, mass: .7 };
 export type ActionPhase = 'idle' | 'busy' | 'completed' | 'attention' | 'unknown';
 type ActionProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onDrag' | 'onDragStart' | 'onDragEnd' | 'onAnimationStart'> & {
   primary?: boolean; important?: boolean; completed?: boolean; busy?: boolean; phase?: ActionPhase;
   icon?: ActionIcon;
   resetHoverOnClick?: boolean;
 };
-
-function FoldingLabel({ children, phase }: { children: ReactNode; phase: ActionPhase }) {
-  const reduced = useReducedMotion();
-  const text = typeof children === 'string' || typeof children === 'number' ? String(children) : null;
-  return <span className="demo-command-label" aria-hidden={text !== null}>
-    <AnimatePresence initial={false} mode="popLayout">
-      <motion.span key={`${phase}:${text}`} className="demo-label-words" initial="enter" animate="settle" exit="fold"
-        variants={{
-          enter: {},
-          settle: { transition: { staggerChildren: reduced ? 0 : .022, delayChildren: reduced ? 0 : .11 } },
-          fold: { transition: { staggerChildren: reduced ? 0 : .016, staggerDirection: -1 } },
-        }}>
-        {(text ? [...text] : [children]).map((character, index) => <motion.span key={index}
-          className="demo-label-letter" variants={{
-            enter: { opacity: 0, y: reduced ? 0 : 7, rotateX: reduced ? 0 : -80, scaleX: reduced ? 1 : .6 },
-            settle: { opacity: 1, y: 0, rotateX: 0, scaleX: 1, transition: reduced ? { duration: .1 } : actionSpring },
-            fold: { opacity: 0, y: reduced ? 0 : -5, rotateX: reduced ? 0 : 90, scaleX: reduced ? 1 : .2, transition: { duration: reduced ? .08 : .17 } },
-          }}>{character === ' ' ? '\u00a0' : character}</motion.span>)}
-      </motion.span>
-    </AnimatePresence>
-  </span>;
-}
 
 export const Action = forwardRef<HTMLButtonElement, ActionProps>(function Action({ primary = false, important = primary, completed = false, busy = false,
   phase: requestedPhase, icon: Icon, children, className = '', disabled, onClick,
@@ -53,20 +31,19 @@ export const Action = forwardRef<HTMLButtonElement, ActionProps>(function Action
     : phase === 'busy' ? LoaderCircle : ['attention', 'unknown'].includes(phase) ? CircleAlert : Icon;
   const name = props['aria-label'] ?? (typeof children === 'string' ? children : undefined);
   const stateName = phase === 'busy' ? '处理中' : phase === 'completed' ? '已完成' : phase === 'attention' ? '需修改' : phase === 'unknown' ? '结果未知' : '';
-  const button = <motion.button ref={ref} type="button" {...props} aria-label={name} aria-busy={phase === 'busy' || undefined}
+  const button = <button ref={ref} type="button" {...props} aria-label={name} aria-busy={phase === 'busy' || undefined}
     disabled={blocked} data-action-state={phase} data-completed={phase === 'completed' || undefined}
     data-important={important || undefined}
     data-suppress-hover={suppressHover || undefined}
     className={`demo-action demo-motion-button${primary ? ' demo-primary' : ''}${important ? ' demo-command-icon' : ''} ${className}`}
-    layout={false}
-    transition={reduced ? { duration: .1 } : actionSpring}
     onPointerMove={(event) => { if (suppressHover) setSuppressHover(false); onPointerMove?.(event); }}
     onClick={(event) => { if (resetHoverOnClick) setSuppressHover(true); onClick?.(event); }}>
-    {(Icon || important || phase !== 'idle') && <span className="demo-command-symbol" aria-hidden="true">
+    {(Icon || important || phase !== 'idle') && <span className="demo-command-symbol" aria-hidden="true"
+      data-overlay={!Icon && !important && !!children || undefined}>
       <AnimatePresence initial={false}>
         <motion.span key={`${phase}:${DisplayIcon?.displayName ?? ''}`} className="demo-command-glyph"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          transition={{ duration: reduced ? .08 : .18 }}>
+          transition={{ duration: reduced ? 0 : .14 }}>
           {phase === 'completed' && !important ? <motion.svg className="demo-completion-disc" viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="11" />
             <motion.path d="m6.5 12 3.5 3.5 7.5-8" fill="none" stroke="white" strokeWidth="2"
@@ -76,8 +53,8 @@ export const Action = forwardRef<HTMLButtonElement, ActionProps>(function Action
         </motion.span>
       </AnimatePresence>
     </span>}
-    {!important && children && <FoldingLabel phase={phase}>{children}</FoldingLabel>}
-  </motion.button>;
+    {!important && children && <span className="demo-command-label">{children}</span>}
+  </button>;
   return important ? <TooltipAnchor description={`${name}${stateName ? ` · ${stateName}` : ''}`} render={button} /> : button;
 });
 
@@ -90,19 +67,19 @@ export function ArtifactAction({ label, children, className = '', ...props }: Ac
   return important ? button : <TooltipAnchor description={label} render={button} />;
 }
 
-function TransitionBody({ children }: { children: ReactNode }) {
+const TransitionBody = forwardRef<HTMLDivElement, { children: ReactNode }>(function TransitionBody({ children }, ref) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
-  return <motion.div className="demo-motion-stage" data-leaving={!present || undefined}
+  return <motion.div ref={ref} className="demo-motion-stage" data-leaving={!present || undefined}
     {...(!present ? { inert: '' } : {})}
     initial={{ opacity: 0, y: reduced ? 0 : 6 }} animate={{ opacity: 1, y: 0 }}
-    exit={{ opacity: 0, y: reduced ? 0 : -6 }} transition={{ duration: reduced ? .08 : .18 }}>
+    exit={{ opacity: 0, y: reduced ? 0 : -6 }} transition={{ duration: reduced ? 0 : .18 }}>
     {children}
   </motion.div>;
-}
+});
 
 export function ContentTransition({ stage, children }: { stage: string; children: ReactNode }) {
-  return <AnimatePresence initial={false} mode="wait"><TransitionBody key={stage}>{children}</TransitionBody></AnimatePresence>;
+  return <AnimatePresence initial={false} mode="popLayout"><TransitionBody key={stage}>{children}</TransitionBody></AnimatePresence>;
 }
 
 export function Collapse({ open, children, id }: { open: boolean; children: ReactNode; id?: string }) {
@@ -139,6 +116,41 @@ export function DemoDialog({ open, onClose, title, children }: {
   </OGDialog>;
 }
 
+export type ArtifactExpansionDialogProps = {
+  title: string; workbench: boolean; opener: HTMLButtonElement | null; onClose: () => void; children: ReactNode;
+};
+export const ArtifactExpansionHost = createContext<ComponentType<ArtifactExpansionDialogProps> | null>(null);
+
+function ExpansionHeading({ title }: { title: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
+  return <OGDialogHeader><OGDialogTitle asChild>
+    <h2 ref={heading} tabIndex={-1}>{title}</h2>
+  </OGDialogTitle></OGDialogHeader>;
+}
+
+export function ArtifactExpansion({ title, trigger, workbench = false, children }: {
+  title: string; trigger: (expand: MouseEventHandler<HTMLButtonElement>) => ReactNode; workbench?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const Dialog = useContext(ArtifactExpansionHost);
+  return <>
+    {trigger(event => { opener.current = event.currentTarget; setOpen(true); })}
+    {Dialog ? open && <Dialog title={title} workbench={workbench} opener={opener.current} onClose={() => setOpen(false)}>
+      {children}
+    </Dialog> : <OGDialog open={open} onOpenChange={setOpen}>
+      <OGDialogContent title={title}
+        className={`demo-artifact-expansion text-text-primary ${workbench ? 'demo-workbench-dialog' : 'demo-motion-dialog w-11/12 max-w-3xl'}`}
+        onOpenAutoFocus={event => event.preventDefault()}
+        onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}>
+        <ExpansionHeading title={title} />
+        {workbench ? children : <div className="learning-demo demo-dialog-body" data-learning-demo>{children}</div>}
+      </OGDialogContent>
+    </OGDialog>}
+  </>;
+}
+
 export function ArtifactFrame({ id, title, kind, state = 'ready', children }: {
   id: string; title: string; kind: string; state?: string; children: ReactNode;
 }) {
@@ -152,7 +164,6 @@ export function ArtifactFrame({ id, title, kind, state = 'ready', children }: {
 export function CodeEditor({ label, value, onChange, readOnly = false, embedded = false }: {
   label: string; value: string; onChange?: (value: string) => void; readOnly?: boolean; embedded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const editor = (large = false) => <div className={`demo-editor${large ? ' demo-editor-large' : ''}`}>
     <pre aria-hidden="true" className="demo-line-numbers">{value.split('\n').map((_, index) => index + 1).join('\n')}</pre>
     <textarea aria-label={large ? `${label}（放大）` : label} value={value} readOnly={readOnly}
@@ -173,10 +184,10 @@ export function CodeEditor({ label, value, onChange, readOnly = false, embedded 
   </div>;
   return <div className={`demo-code-field${embedded ? ' demo-code-field-embedded' : ''}`}>
     {!embedded && <div className="demo-editor-heading"><span>{label}{readOnly ? ' · 只读' : ''}</span>
-      <ArtifactAction icon={Maximize2} label={`放大${label}`} onClick={() => setExpanded(true)} />
+      <ArtifactExpansion title={label} trigger={expand =>
+        <ArtifactAction icon={Maximize2} label={`放大${label}`} onClick={expand} />}>{editor(true)}</ArtifactExpansion>
     </div>}
     {editor()}
-    {!embedded && <DemoDialog open={expanded} onClose={() => setExpanded(false)} title={label}>{editor(true)}</DemoDialog>}
   </div>;
 }
 

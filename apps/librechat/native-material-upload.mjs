@@ -1,11 +1,13 @@
 export function materialFileFormat(name) {
   const extension = name.split('.').pop()?.toLowerCase();
   return ({ txt: 'text', md: 'markdown', markdown: 'markdown', html: 'html', htm: 'html',
-    pdf: 'pdf', docx: 'docx', png: 'png', jpg: 'jpeg', jpeg: 'jpeg' })[extension] ?? null;
+    py: 'text', js: 'text', ts: 'text', c: 'text', cpp: 'text', rs: 'text', go: 'text', java: 'text',
+    pdf: 'pdf', docx: 'docx', epub: 'epub', pptx: 'pptx', bib: 'bibtex', xlsx: 'xlsx',
+    png: 'png', jpg: 'jpeg', jpeg: 'jpeg' })[extension] ?? null;
 }
 
 export function materialFileIssue(file) {
-  if (!file || !materialFileFormat(file.name)) return '请选择 PDF、DOCX、TXT、Markdown、HTML 或图片文件。';
+  if (!file || !materialFileFormat(file.name)) return '请选择 EPUB、PPTX、XLSX、PDF、DOCX、BibTeX、TXT、Markdown、HTML 或图片文件。';
   if (!file.size) return '文件为空，请选择有正文的材料。';
   if (file.size > 20_000_000) return '文件超过 20 MB，请按章节拆分。';
   return '';

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { components } from '@leornian/api-contracts';
 import NativeModels, { NativeModelRoles, modelReady, newModelProfile, probeMetrics } from './NativeModels';
 import { NativeApiError } from './native-client.mjs';
 
@@ -26,7 +27,9 @@ const profile = {
   context_tokens: 65536, max_output_tokens: 8192, created_at: '2026-11-07T00:00:00Z',
 };
 const second = { ...profile, id: 'second', revision: 2, label: '另一模型', model: 'model-b' };
-let configuration: ReturnType<typeof baseConfiguration>;
+let configuration: ReturnType<typeof baseConfiguration> & {
+  protocols?: components['schemas']['ModelProtocolOption'][];
+};
 let history: Record<string, unknown>[];
 function baseConfiguration() {
   return {
@@ -241,6 +244,29 @@ test('custom material setup supports independent embedding providers', async () 
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({
     group: 'material', profile: { operation: 'embedding', embedding_dimensions: 2048 },
   });
+});
+
+test('available protocols follow the selected course operation and local Ollama needs no key', async () => {
+  configuration.protocols = [
+    { id: 'openai_responses', label: 'OpenAI Responses', operations: ['chat', 'ocr'] },
+    { id: 'ollama_embedding', label: 'Ollama /api/embed', operations: ['embedding'] },
+  ];
+  const form = await openCustom('material');
+  fireEvent.click(screen.getByRole('button', { name: '接口参数' }));
+  expect(screen.getByRole('option', { name: 'OpenAI Responses' })).toBeTruthy();
+  expect(screen.queryByRole('option', { name: 'Ollama /api/embed' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('用途'), { target: { value: 'embedding' } });
+  expect(screen.queryByRole('option', { name: 'OpenAI Responses' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('接口地址'), { target: { value: 'http://127.0.0.1:11434' } });
+  fireEvent.change(screen.getByLabelText('模型'), { target: { value: 'nomic-embed-text' } });
+  fireEvent.click(screen.getByLabelText('本机接口'));
+  expect((screen.getByLabelText('API Key') as HTMLInputElement).required).toBe(false);
+  fireEvent.click(screen.getByLabelText(consentLabel));
+  fireEvent.submit(form);
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  const saved = JSON.parse(writes()[0][1].body);
+  expect(saved.connection).toMatchObject({ protocol: 'ollama_embedding', local_endpoint: true });
+  expect(saved.connection).not.toHaveProperty('api_key');
 });
 
 test('switching identity discards a custom credential editor', async () => {

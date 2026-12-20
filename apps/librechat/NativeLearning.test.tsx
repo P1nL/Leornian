@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { NativeArtifacts, NativeComposer, NativeConversationContent, NativeLearningScope, NativeSourcePanel, NativeSync, NativeTasks, NativeThreadTail, useNativePaneView } from './NativeLearning';
+import type { NativeArtifactFrameProps } from './NativeLearning';
 import { isNativeEmptyConversation } from './native-client.mjs';
 import { practiceReceipts, submittedReviewReceipts } from './native-practice';
 
@@ -39,6 +40,7 @@ const summary = {
 };
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   native.state = { snapshot: { actor: { id: 'owner' }, turns: [] }, epoch: 0, pending: [], reader: null,
     teaching: { actorId: 'owner', conversationId: 'conversation', session: null, branches: [], loading: false, error: '' } };
   native.request.mockReset().mockImplementation(async (url: string) => {
@@ -461,7 +463,7 @@ test('multiple and ordering responses preserve public ids rather than reuse sing
   fireEvent.click(screen.getByRole('button', { name: '提交回答' }));
   await waitFor(() => expect(native.write).toHaveBeenCalledTimes(1));
   expect(native.write.mock.calls[0][1].payload).toEqual({ type: 'multiple', selected_ids: ['A', 'B'] });
-  shown.unmount(); native.write.mockClear(); sessionStorage.clear();
+  shown.unmount(); native.write.mockClear(); sessionStorage.clear(); localStorage.clear();
   showView(responseView('ordering'));
   fireEvent.click(await screen.findByRole('button', { name: 'Public B上移' }));
   fireEvent.click(screen.getByRole('button', { name: '提交回答' }));
@@ -505,6 +507,27 @@ test('prediction has an explicit empty-output command and never auto-submits on 
   fireEvent.click(empty);
   await waitFor(() => expect(native.write).toHaveBeenCalledTimes(1));
   expect(native.write.mock.calls[0][1].payload).toEqual({ type: 'prediction', text: '' });
+});
+
+test.each([
+  [false, false, null], [false, true, 'unknown'],
+  [true, false, 'unavailable'], [true, true, 'unknown'],
+] as const)('an alternative frame preserves the original state, contents and unresolved actions: %s/%s', async (unreadable, pending, issue) => {
+  if (!unreadable) {
+    native.request.mockImplementation(async (url: string) => url.split('?')[0] === path ? ownedView('knowledge_check') : [summary]);
+  }
+  if (pending) native.state.pending = [{ path: `${path}/actions` }];
+  function Frame({ id, title, state, issue, children }: NativeArtifactFrameProps) {
+    return <section aria-label={title} data-card={id} data-state={state} data-issue={issue}>{children}</section>;
+  }
+  render(<NativeArtifacts messageId="turn:assistant" frame={Frame} />);
+  const card = await screen.findByRole('region', { name: unreadable ? '工件内容暂不可读' : 'Owned composition' });
+  expect(card.getAttribute('data-card')).toBe(summary.id);
+  expect(card.getAttribute('data-state')).toBe('ready');
+  expect(card.getAttribute('data-issue')).toBe(issue);
+  expect(within(card).queryAllByRole('radio')).toHaveLength(unreadable ? 0 : 2);
+  if (pending && !unreadable) expect((within(card).getByRole('button', { name: '提交回答' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(native.write).not.toHaveBeenCalled();
 });
 
 test('an unreadable artifact keeps only public metadata', async () => {
@@ -735,6 +758,20 @@ test('task cancellation targets the exact original active run and never restarts
   fireEvent.click(screen.getByRole('button', { name: '取消本次教学' }));
   await waitFor(() => expect(native.request).toHaveBeenCalledWith('/v1/runs/original-run/cancel', { method: 'POST' }));
   expect(native.write).not.toHaveBeenCalled();
+});
+
+test('an incomplete teaching review is not a content rejection or an automatic retry', () => {
+  native.state = { ...native.state, snapshot: {
+    actor: { id: 'owner' }, turns: [], conversations: [{ id: 'conversation', goal_id: 'goal' }],
+    plans: [], packs: [], runs: [{ id: 'original-run', conversation_id: 'conversation', status: 'failed' }],
+    delivery_tasks: [{ id: 'original-task', run_id: 'original-run', status: 'blocked_protocol',
+      reason_code: 'delivery_review_incomplete', can_resume: true }],
+  } as any };
+  render(<NativeTasks />);
+  fireEvent.click(screen.getByRole('button', { name: '后台任务' }));
+  expect(screen.getByText('审核未完成，回复尚未发布；这不代表内容不合格。')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '恢复原任务' })).toBeTruthy();
+  expect(native.request).not.toHaveBeenCalled();
 });
 
 const supplyTask = {

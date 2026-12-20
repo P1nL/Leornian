@@ -52,6 +52,56 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+test('DT confirms the displayed route version and exact dependencies from the panel', async () => {
+  const { container: panel } = render(<div />);
+  render(<NativeRouteConfirmation conversationId="conversation" singleAction actionTarget={panel} />);
+  const consent = await screen.findByRole('checkbox', { name: /同时安装课程依赖/ });
+  expect((consent as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(consent);
+  const button = screen.getByRole('button', { name: '确认路线并安装所列依赖' });
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(panel.contains(button)).toBe(true);
+  expect(native.write).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('查看安装详情'));
+  expect(screen.getByText(/Flask==3.1.2/)).toBeTruthy();
+  fireEvent.click(button);
+  await waitFor(() => expect(native.navigate).toHaveBeenCalledOnce());
+  expect(native.write.mock.calls[0][1]).toEqual({ expected_revision: 1, environment_requirements: [base, flask] });
+});
+
+test('DT can confirm the exact route without granting permission to install its extra dependencies', async () => {
+  render(<NativeRouteConfirmation conversationId="conversation" singleAction />);
+  fireEvent.click(await screen.findByRole('button', { name: '仅确认路线' }));
+  await waitFor(() => expect(native.navigate).toHaveBeenCalledOnce());
+  expect(native.write.mock.calls[0][1]).toEqual({ expected_revision: 1 });
+  expect(native.write.mock.calls.some(([path]) => path.includes('/environment-demands/'))).toBe(false);
+});
+
+test('DT checks the original route confirmation even when the plan is already active', async () => {
+  native.state.snapshot.plans[0].active = native.state.snapshot.plans[0].latest;
+  native.state.pending = [{
+    key: 'original-confirm', path: '/v1/plans/plan/confirm',
+    lookup: '/v1/plans/plan/confirmations/1', status: 'unknown', body: {},
+  }];
+  render(<NativeRouteConfirmation conversationId="conversation" singleAction />);
+  fireEvent.click(screen.getByRole('button', { name: '核对上次操作' }));
+  await waitFor(() => expect(native.reconcile).toHaveBeenCalledWith('original-confirm'));
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+test('DT refreshes changed dependencies before consent and preserves a held original installation', async () => {
+  render(<NativeRouteConfirmation conversationId="conversation" singleAction />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: /同时安装课程依赖/ }));
+  const install = await screen.findByRole('button', { name: '确认路线并安装所列依赖' });
+  manifest.demands = [{ id:'unknown', requirement:flask, status:'blocked_unknown' }];
+  fireEvent.click(install);
+  expect(await screen.findByText(/课程依赖已变化/)).toBeTruthy();
+  expect(native.write).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:'确认路线，开始学习'}));
+  await waitFor(() => expect(native.navigate).toHaveBeenCalledOnce());
+  expect(native.write.mock.calls[0][1]).toEqual({ expected_revision: 1 });
+});
+
 async function open() {
   render(<NativeRouteConfirmation conversationId="conversation" />);
   const button = screen.getByRole('button', { name: '确认路线，开始学习' }) as HTMLButtonElement;

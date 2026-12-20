@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Ariakit from '@ariakit/react';
@@ -13,7 +13,7 @@ import * as UI from './LearningComponents';
 import LearningCompositionV2 from './LearningCompositionV2';
 import type { CodeWorkbenchContent, CompositionDraftV2, CompositionIntentV2, CompositionV2, ExampleWorkbench } from './LearningCompositionV2';
 import { compositionContentKey, executableCode, initialCompositionDraftV2 } from './composition-v2-runtime.mjs';
-import { isNativeEmptyConversation, nativeRequest, nativeStore, readArtifactDraft, NATIVE_CODE_REVIEW_CAPABILITY } from './native-client.mjs';
+import { isNativeEmptyConversation, nativeRequest, nativeStore, readArtifactDraft, saveAnswerDraft, NATIVE_CODE_REVIEW_CAPABILITY } from './native-client.mjs';
 import { sendTeachingTurn } from './native-intake.mjs';
 import { practiceChanged, practiceCommand, practiceReceipts, programAnswer, restorePracticeDraft, submittedReviewReceipts } from './native-practice';
 import type { PracticeCommand } from './native-practice';
@@ -44,7 +44,12 @@ export { default as NativeThinking } from './NativeThinking';
 type Snapshot = components['schemas']['Snapshot'];
 type Artifact = components['schemas']['CompositionArtifactView'] | components['schemas']['LearningArtifactView'];
 type ArtifactSummary = components['schemas']['CompositionArtifactSummary'] | components['schemas']['LearningArtifactSummary'];
+export type NativeArtifactFrameProps = Pick<ArtifactSummary, 'id' | 'kind' | 'state'> & {
+  title: string; issue?: 'unknown' | 'unavailable'; children: ReactNode;
+};
+type NativeFrame = ComponentType<NativeArtifactFrameProps>;
 type Source = components['schemas']['CompositionSourceView'];
+export type RenderArtifactSource = (content: Source | null, error?: string) => ReactNode;
 type Focus = components['schemas']['TeachingFocus'];
 const fieldClass = 'border-border-medium bg-surface-primary text-text-primary w-full min-w-0 rounded-lg border px-3 py-2 text-sm';
 export const useNative = () => useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
@@ -295,7 +300,9 @@ function legacyDefinition(view: Extract<Artifact, { schema_version: 'learning_ar
   };
 }
 
-function NativeArtifact({ view, actorId }: { view: Artifact; actorId: string }) {
+function NativeArtifact({ view, actorId, renderSource, Frame }: {
+  view: Artifact; actorId: string; renderSource?: RenderArtifactSource; Frame: NativeFrame;
+}) {
   const state = useNative(), [error, setError] = useState('');
   const practiceOnly = view.practice_only;
   const contentKey = compositionContentKey(view);
@@ -431,7 +438,7 @@ function NativeArtifact({ view, actorId }: { view: Artifact; actorId: string }) 
       };
     }
   }
-  return <ArtifactFrame id={view.id} title={view.title} kind={view.kind} state={view.state}>
+  return <Frame id={view.id} title={view.title} kind={view.kind} state={view.state} issue={unknown ? 'unknown' : undefined}>
     {practiceOnly && <p className="demo-muted">自由练习 · 可以继续尝试，不计入学习记录。</p>}
     {view.schema_version === 'learning_artifact.v1' && !exampleWorkbenches.editor && <UI.Explanation><p>{view.presentation.type === 'knowledge_check'
       ? view.presentation.question.prompt : view.presentation.task.prompt}</p></UI.Explanation>}
@@ -459,6 +466,9 @@ function NativeArtifact({ view, actorId }: { view: Artifact; actorId: string }) 
         </div> : null;
       }}
       afterComponent={(id) => {
+        if (renderSource && state.reader?.path === `${root}/sources/${id}`) {
+          return renderSource(state.reader.content ?? null, state.reader.error);
+        }
         const report = view.schema_version === 'learning_artifact.v2'
           ? view.review_reports?.find((item) => item.component_id === id) : null;
         if (report) return <NativeReviewReport report={report} blocked={busy || unknown || terminal}
@@ -487,8 +497,7 @@ function NativeArtifact({ view, actorId }: { view: Artifact; actorId: string }) 
       }}
       onDraftChange={(next) => {
         setDraft(next);
-        try { sessionStorage.setItem(saved.key, JSON.stringify(next)); }
-        catch { setError('草稿暂时只保存在当前页面，浏览器存储不可用。'); }
+        if (!saveAnswerDraft(saved.key, next)) setError('浏览器无法长期保存草稿，请保持当前页面打开。');
       }}
       onAction={(intent) => void act(intent)}
       onSource={(_, componentId) => { void nativeStore.openSource(`${root}/sources/${componentId}`); }} />
@@ -498,10 +507,12 @@ function NativeArtifact({ view, actorId }: { view: Artifact; actorId: string }) 
           : `${view.result.feedback ?? view.result.status} · ${view.result.passed_cases}/${view.result.total_cases}`} />
     }</Disclosure>}
     {error && <Notice>{error}</Notice>}
-  </ArtifactFrame>;
+  </Frame>;
 }
 
-export function NativeArtifacts({ messageId }: { messageId?: string }) {
+export function NativeArtifacts({ messageId, renderSource, frame: Frame = ArtifactFrame }: {
+  messageId?: string; renderSource?: RenderArtifactSource; frame?: NativeFrame;
+}) {
   const state = useNative(), { conversationId } = useParams();
   const [views, setViews] = useState<Artifact[]>([]), [error, setError] = useState('');
   const [unavailable, setUnavailable] = useState<{ summary: ArtifactSummary; message: string }[]>([]);
@@ -533,19 +544,19 @@ export function NativeArtifacts({ messageId }: { messageId?: string }) {
   const actorId = state.snapshot.actor.id;
   return <><NativePlanAction conversationId={conversationId} turnId={turnId} />
     {views.map((view) => <NativeArtifact key={`${actorId}:${compositionContentKey(view)}:${Boolean(view.practice_only)}`}
-    view={view} actorId={actorId} />)}
-    {unavailable.map((item) => <UnavailableArtifact key={item.summary.id} {...item} />)}
+    view={view} actorId={actorId} renderSource={renderSource} Frame={Frame} />)}
+    {unavailable.map((item) => <UnavailableArtifact key={item.summary.id} {...item} Frame={Frame} />)}
     {error && <Notice>{error}</Notice>}</>;
 }
 
-function UnavailableArtifact({ summary, message }: { summary: ArtifactSummary; message: string }) {
+function UnavailableArtifact({ summary, message, Frame }: { summary: ArtifactSummary; message: string; Frame: NativeFrame }) {
   const state = useNative();
   const path = `/v2/conversations/${summary.conversation_id}/learning-artifacts/${summary.id}`;
   const unknown = state.pending.some((pending) => pending.path === `${path}/actions`);
-  return <ArtifactFrame id={summary.id} title="工件内容暂不可读" kind={summary.kind} state={summary.state}>
+  return <Frame id={summary.id} title="工件内容暂不可读" kind={summary.kind} state={summary.state} issue={unknown ? 'unknown' : 'unavailable'}>
     <Notice>当前绑定或来源权限需重新核对，不改读其他内容：{message}</Notice>
     {unknown && <Notice>原动作尚待只读核对，不会重发。</Notice>}
-  </ArtifactFrame>;
+  </Frame>;
 }
 export function NativeLearningMenu({ className = '' }: { className?: string; [key: string]: unknown }) {
   const state = useNative(), { conversationId } = useParams();
@@ -636,7 +647,7 @@ export function NativeLearningScope() {
   </>;
 }
 
-export function NativeTaskList() {
+export function NativeTaskList({ emptyState }: { emptyState?: React.ReactNode } = {}) {
   const state = useNative(), { conversationId } = useParams();
   const [error, setError] = useState(''), [busyPack, setBusyPack] = useState<string | null>(null);
   const snapshot = state.snapshot as Snapshot | null;
@@ -656,12 +667,17 @@ export function NativeTaskList() {
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusyPack(null); }
   };
+  const jobs = snapshot?.jobs?.filter(job => job.status === 'queued') ?? [];
+  const runs = snapshot?.runs?.filter(run => run.conversation_id === conversationId &&
+    ['queued', 'running', 'blocked_unknown'].includes(run.status)) ?? [];
+  const deliveries = snapshot?.delivery_tasks.filter(task => snapshot.runs.some(run =>
+    run.id === task.run_id && run.conversation_id === conversationId)) ?? [];
   return <div>
     <Notice>{state.connection}{state.error ? ` · ${state.error}` : ''}</Notice>
-    {snapshot?.jobs?.filter((job) => job.status === 'queued').map((job) =>
+    {snapshot && !state.error && !jobs.length && !runs.length && !deliveries.length && !supplyTasks.size && !state.pending.length && emptyState}
+    {jobs.map((job) =>
       <div className="demo-task-row" key={job.id}><p>学习目标 · {statuses[job.status]}</p></div>)}
-    {snapshot?.runs?.filter((run) => run.conversation_id === conversationId &&
-      ['queued', 'running', 'blocked_unknown'].includes(run.status)).map((run) =>
+    {runs.map((run) =>
       <div className="demo-task-row" key={run.id}>
         <p>Tutor · {statuses[run.status] ?? run.status}</p>
         <Action disabled={run.cancel_requested} onClick={() => {
@@ -686,9 +702,9 @@ export function NativeTaskList() {
           busy={busyPack === pack.id} disabled={busyPack !== null}
           onClick={() => { void updateSupply(pack.id, 'automation-resume'); }}>核对后恢复原供题任务</Action>}
     </div>)}
-    {snapshot?.delivery_tasks.filter((task) => snapshot.runs.some((run) =>
-      run.id === task.run_id && run.conversation_id === conversationId)).map((task) =>
-      <div className="demo-task-row" key={task.id}><p>{statuses[task.status] ?? task.status}</p>
+    {deliveries.map((task) =>
+      <div className="demo-task-row" key={task.id}><p>{task.reason_code === 'delivery_review_incomplete'
+        ? '审核未完成，回复尚未发布；这不代表内容不合格。' : statuses[task.status] ?? task.status}</p>
         {task.reason_code === 'delivery_protocol_stalled' &&
           <Notice>原候选和检查结论已保留，可核对后恢复原任务。</Notice>}
         {task.status === 'blocked_protocol' && task.can_resume && <Action
