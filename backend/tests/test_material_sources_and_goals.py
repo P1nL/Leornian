@@ -48,6 +48,7 @@ from leornian.modules.tutor.contracts import PlanningInput
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.platform.config import Settings
 from leornian.platform.model_contracts import ModelConnectionInput, ModelProfileInput
+from leornian.platform.relay import relay_materials_once
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -1291,6 +1292,59 @@ def drive_goal(database, session, rag, settings, searcher, search, gateway):
         for part in parts:
             AgentLoop(TutorWorkflow(database, settings), gateway).run(part["run_id"])
     pytest.fail("Semantic material search did not finish")
+
+
+def test_document_waits_for_its_search_then_finishes_without_reindexing(
+    database, session, rag, material_setup, monkeypatch,
+):
+    monkeypatch.setattr("leornian.agent_runtime.gateway.resolve_destination", lambda *_: "1.1.1.1")
+    settings = replace(rag["settings"], model_enabled=True)
+    intake = MaterialIntakeWorkflow(database, settings)
+    demand = intake.create_demand(
+        session.token, str(uuid4()), MaterialDemandInput(
+            goal_id=rag["goal"].id, purpose="teaching", scope_mode="teaching_goal",
+            goal_text="Learn to iterate over a list",
+        ),
+    )
+    job = intake.submit_text(
+        session.token, demand.id, str(uuid4()),
+        MaterialTextJobInput(expected_demand_revision=1, material=material_setup[2]),
+    )
+    for _ in range(10):
+        intake.execute(job.id, transport=rag["transport"])
+        waiting = intake.job(session.token, job.id)
+        if waiting.phase == "validating":
+            break
+    assert waiting.reason_code == "semantic_coverage_pending"
+    with database.transaction() as connection:
+        search_id = connection.execute(
+            "SELECT search_id FROM knowledge.material_search_commands "
+            "WHERE actor_id=%s AND command_key=%s",
+            (session.actor.id, f"material-job-goal:{job.id}"),
+        ).fetchone()["search_id"]
+    searcher = MaterialSearchWorkflow(database, settings)
+    search = searcher.get(session.token, search_id)
+    searcher.execute(search.id, rag["transport"])
+    intake.execute(job.id, transport=rag["transport"])
+    waiting = intake.job(session.token, job.id)
+    assert waiting.state == "waiting_config"
+    dispatched = []
+    # The integration database can contain multiple earlier batches from other learners.
+    while relay_materials_once(database, dispatched.append, seconds=3600, settings=settings) == 50:
+        pass
+    assert job.id not in dispatched
+    intake.execute(job.id, transport=rag["transport"])
+    assert intake.job(session.token, job.id) == waiting
+
+    configure_goal_models(database, session, settings)
+    gateway, sent = goal_gateway(settings)
+    assert drive_goal(database, session, rag, settings, searcher, search, gateway).status == "ready"
+    calls = len(rag["sent"])
+    relay_materials_once(database, dispatched.append, seconds=3600, settings=settings)
+    assert dispatched.count(job.id) == 1
+    intake.execute(job.id, transport=rag["transport"])
+    assert intake.job(session.token, job.id).state == "ready"
+    assert len(sent) == 1 and len(rag["sent"]) == calls
 
 
 def test_semantic_goal_uses_real_owned_runtime_and_records_separate_lexical_evidence(

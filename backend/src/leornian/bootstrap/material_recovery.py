@@ -181,11 +181,13 @@ class MaterialRecoveryWorkflow:
                     )
                 intake.transition(
                     job["id"], "waiting_dependency", job["phase"],
-                    reason=job["reason_code"], issues=job["issues"],
+                    reason=None if job["reason_code"] == "unauthorized" else job["reason_code"],
+                    issues=job["issues"],
                 )
                 connection.execute(
-                    "UPDATE knowledge.material_jobs SET published_at=NULL WHERE id=%s",
-                    (job["id"],),
+                    "UPDATE knowledge.material_jobs SET published_at=NULL,session_digest=%s "
+                    "WHERE id=%s AND actor_id=%s",
+                    (Identity.digest(token), job["id"], actor.id),
                 )
                 repaired += 1
             web_calls = connection.execute(

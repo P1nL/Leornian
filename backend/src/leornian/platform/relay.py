@@ -71,22 +71,28 @@ def relay_model_tests_once(database, publish, seconds=15):
         return len(rows)
 
 
-def relay_materials_once(database, publish, seconds=15):
+def relay_materials_once(database, publish, seconds=15, *, settings=None):
+    from leornian.bootstrap.material_processing import PROCESSING_DUE, configuration_ready
     from leornian.modules.knowledge.intake import MaterialIntake
     from leornian.modules.knowledge.source_acquisition import MaterialSources
 
-    with database.transaction() as connection:
-        rows = connection.execute(
-            "SELECT id FROM knowledge.material_jobs "
-            "WHERE (state='queued' OR (state IN ('parsing','processing') AND lease_until<now()) "
-            "OR (state IN ('waiting_dependency','waiting_config','blocked_unknown') "
-            "AND document_id IS NOT NULL)) "
+    settings = settings or Settings()
+    published = 0
+    with database.transaction() as connection, connection.cursor(name="material_jobs") as rows:
+        # A missing optional model must not consume a slot in the next dispatch batch.
+        rows.itersize = 50
+        rows.execute(
+            "SELECT id,state,phase,session_digest,upload_id FROM knowledge.material_jobs j "
+            "WHERE (state='queued' OR (state='parsing' AND lease_until<now()) "
+            f"OR ({PROCESSING_DUE})) "
             "AND next_run_at<=now() AND NOT background_deferred "
             "AND (published_at IS NULL OR published_at<now()-make_interval(secs=>%s)) "
-            "ORDER BY next_run_at,updated_at,id LIMIT 50 FOR UPDATE SKIP LOCKED",
+            "ORDER BY next_run_at,updated_at,id FOR UPDATE OF j SKIP LOCKED",
             (seconds,),
-        ).fetchall()
+        )
         for row in rows:
+            if not configuration_ready(connection, settings, row):
+                continue
             if not MaterialSources(connection).job_selected(row["id"]):
                 MaterialIntake(connection).defer_background(row["id"])
                 continue
@@ -95,7 +101,10 @@ def relay_materials_once(database, publish, seconds=15):
                 "UPDATE knowledge.material_jobs SET published_at=now() WHERE id=%s",
                 (row["id"],),
             )
-        return len(rows)
+            published += 1
+            if published == 50:
+                break
+        return published
 
 
 def relay_material_searches_once(database, publish, seconds=15):
@@ -104,7 +113,7 @@ def relay_material_searches_once(database, publish, seconds=15):
             "SELECT id FROM knowledge.material_searches "
             "WHERE (status IN ('queued','waiting_config','waiting_dependency','blocked_unknown') "
             "OR (status='processing' AND lease_until<now())) "
-            "AND error_code IS DISTINCT FROM 'node_material_review_failed' "
+            "AND coalesce(error_code,'') NOT IN ('node_material_review_failed','unauthorized') "
             "AND (published_at IS NULL OR published_at<now()-make_interval(secs=>%s)) "
             "ORDER BY published_at NULLS FIRST,created_at,id LIMIT 50 FOR UPDATE SKIP LOCKED",
             (seconds,),
@@ -229,6 +238,7 @@ def main(stopped=None) -> None:
                     delivery_mode=2,
                 ),
                 settings.redispatch_seconds,
+                settings=settings,
             )
             relay_model_tests_once(
                 database,

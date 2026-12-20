@@ -311,7 +311,7 @@ class MaterialDiscoveryWorkflow:
             "SELECT * FROM knowledge.material_discovery_jobs WHERE id=%s",
             (discovery_id,),
         ).fetchone()
-        if not seed:
+        if not seed or seed["error_code"] == "unauthorized":
             return None
         actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate_digest(
             seed["session_digest"]
@@ -561,6 +561,7 @@ class MaterialDiscoveryWorkflow:
                     in {
                         "source_not_current",
                         "stale_version",
+                        "unauthorized",
                         "unauthenticated",
                         "session_expired",
                     }
@@ -1468,15 +1469,15 @@ class MaterialDiscoveryWorkflow:
 def scan_material_discovery_once(database, *, limit=20):
     with database.transaction() as connection:
         rows = connection.execute(
-                "SELECT id FROM knowledge.material_discovery_jobs "
-                "WHERE status IN ('queued','processing','waiting_config','waiting_dependency',"
-                "'blocked_unknown') "
+            "SELECT id FROM knowledge.material_discovery_jobs "
+            "WHERE status IN ('queued','processing','waiting_config','waiting_dependency',"
+            "'blocked_unknown') "
             "AND COALESCE(error_code,'') NOT IN "
-            "('material_discovery_exhausted','node_material_review_failed') "
-                "AND next_run_at<=now() "
-                "AND (lease_until IS NULL OR lease_until<=now()) ORDER BY next_run_at,id LIMIT %s "
-                "FOR UPDATE SKIP LOCKED",
-                (limit,),
+            "('material_discovery_exhausted','node_material_review_failed','unauthorized') "
+            "AND next_run_at<=now() "
+            "AND (lease_until IS NULL OR lease_until<=now()) ORDER BY next_run_at,id LIMIT %s "
+            "FOR UPDATE SKIP LOCKED",
+            (limit,),
         ).fetchall()
         for row in rows:
             connection.execute(

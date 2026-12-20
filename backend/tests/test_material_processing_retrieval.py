@@ -36,7 +36,7 @@ from leornian.platform.config import Settings
 from leornian.platform.material_models import MaterialModelGateway
 from leornian.platform.model_contracts import ModelConnectionInput, ModelProfileInput
 from leornian.platform.models import MaterialProbeConfiguration
-from leornian.platform.relay import relay_material_searches_once
+from leornian.platform.relay import relay_material_searches_once, relay_materials_once
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -265,7 +265,16 @@ def test_unknown_material_embedding_is_not_resent_after_redelivery_or_key_rotati
 
     transport = httpx.MockTransport(timeout)
     intake.execute(job.id, transport)
-    assert intake.job(session.token, job.id).state == "blocked_unknown"
+    blocked = intake.job(session.token, job.id)
+    assert blocked.state == "blocked_unknown"
+    with database.transaction() as db:
+        db.execute(
+            "UPDATE knowledge.material_jobs SET published_at=NULL,next_run_at=now() WHERE id=%s",
+            (job.id,),
+        )
+    dispatched = []
+    relay_materials_once(database, dispatched.append, seconds=0)
+    assert job.id not in dispatched
     from leornian.platform.model_contracts import ModelConnectionPatch
 
     rag["configuration"].patch_connection(
@@ -275,6 +284,7 @@ def test_unknown_material_embedding_is_not_resent_after_redelivery_or_key_rotati
     )
     intake.execute(job.id, transport)
     assert len(sent) == 1
+    assert intake.job(session.token, job.id).revision == blocked.revision
     with database.transaction(snapshot=True) as connection:
         facts = connection.execute(
             "SELECT status,applied FROM runtime.external_calls WHERE actor_id=%s",

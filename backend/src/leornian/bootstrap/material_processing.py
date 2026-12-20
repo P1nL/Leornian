@@ -8,6 +8,7 @@ from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_calls import consume_material_call, prepare_material_call
 from leornian.bootstrap.material_intake import MaterialIntakeWorkflow
+from leornian.bootstrap.material_policy import available
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.knowledge.file_parser import extract_file
@@ -19,6 +20,54 @@ from leornian.modules.knowledge.retrieval import Retrieval
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
 from leornian.vendor.deeptutor.embedding_wire import embedding_batch_limit
+
+# Shared by the relay and the worker. A frozen check cannot improve by submitting
+# the same command again. Only a changed child result can resume its parent.
+PROCESSING_DUE = """
+    j.document_id IS NOT NULL AND NOT j.background_deferred AND (
+        (j.state='processing' AND j.lease_until<=now()) OR
+        (j.state IN ('waiting_dependency','waiting_config','blocked_unknown') AND CASE
+            WHEN j.reason_code IN (
+                'unauthorized','stale_version','source_not_current',
+                'semantic_material_coverage_gap','automatic_repair_exhausted',
+                'material_nontext_processing_required','material_replacement_source_required'
+            ) THEN false
+            WHEN j.phase='validating' AND j.reason_code IS NOT NULL
+                AND j.reason_code<>'coverage_gap' THEN EXISTS (
+                SELECT FROM knowledge.material_search_commands cmd
+                JOIN knowledge.material_searches s ON s.id=cmd.search_id AND s.actor_id=j.actor_id
+                WHERE cmd.actor_id=j.actor_id AND cmd.command_key='material-job-goal:'||j.id::text
+                AND (s.status IN ('ready','cancelled') OR (
+                    s.status IN ('waiting_dependency','waiting_config','blocked_unknown')
+                    AND (s.status<>j.state OR
+                        coalesce(s.error_code,'semantic_coverage_pending')<>j.reason_code)
+                ))
+            )
+            WHEN j.state='blocked_unknown' THEN EXISTS (
+                SELECT FROM knowledge.material_operations op
+                JOIN runtime.external_calls c ON c.operation_ref=op.id
+                WHERE op.job_id=j.id AND NOT op.retired AND NOT c.applied
+                HAVING bool_and(c.status IN ('result_recorded','failed_known'))
+            )
+            WHEN j.state='waiting_config' THEN j.phase IN ('ocr','indexing')
+            ELSE true
+        END)
+    )
+"""
+
+
+def configuration_ready(connection, settings, job):
+    if job["state"] != "waiting_config" or job["phase"] == "validating":
+        return True
+    if job["phase"] == "ocr" and connection.execute(
+        "SELECT FROM knowledge.material_uploads WHERE id=%s "
+        "AND specification->'parse_policy'->>'ocr'='off'", (job["upload_id"],),
+    ).fetchone():
+        return False
+    actor = PgIdentityStore(connection).authenticate(job["session_digest"])
+    return bool(actor and available(
+        connection, settings, actor, "ocr" if job["phase"] == "ocr" else "embedding"
+    ))
 
 
 class MaterialProcessingWorkflow:
@@ -81,19 +130,22 @@ class MaterialProcessingWorkflow:
         return operation_id
 
     def execute(self, job_id, transport=None):
-        lease = None
+        seed = lease = None
         try:
             with self.database.transaction() as connection:
                 seed = connection.execute(
-                    "SELECT session_digest FROM knowledge.material_jobs WHERE id=%s", (job_id,)
+                    "SELECT session_digest,revision FROM knowledge.material_jobs j "
+                    f"WHERE j.id=%s AND ({PROCESSING_DUE})", (job_id,)
                 ).fetchone()
                 if not seed:
                     return
                 actor = Identity(
                     PgIdentityStore(connection, serialize_actor=True)
                 ).authenticate_digest(seed["session_digest"])
-                row, _demand = self.current(connection, actor, job_id)
-                if row["state"] == "processing" and row["lease_until"] > datetime.now(UTC):
+                row, demand = self.current(connection, actor, job_id)
+                if row["revision"] != seed["revision"] or row["background_deferred"]:
+                    return
+                if not configuration_ready(connection, self.settings, row):
                     return
                 lease = uuid4()
                 MaterialIntake(connection).transition(
@@ -105,6 +157,8 @@ class MaterialProcessingWorkflow:
                 )
             if row["phase"] == "ocr":
                 self.ocr(actor, row, lease, transport)
+            elif row["phase"] == "validating" and demand.scope_mode == "teaching_goal":
+                self.semantic_validation(actor, row, lease)
             elif row["issues"]:
                 from leornian.bootstrap.material_repairs import MaterialRepairWorkflow
 
@@ -114,11 +168,13 @@ class MaterialProcessingWorkflow:
         except (BusinessError, ModelProtocolError) as error:
             with self.database.transaction() as connection:
                 row = connection.execute(
-                    "SELECT state,phase,issues,lease_token FROM knowledge.material_jobs "
+                    "SELECT state,phase,issues,lease_token,revision FROM knowledge.material_jobs "
                     "WHERE id=%s FOR UPDATE",
                     (job_id,),
                 ).fetchone()
                 if not row or (lease is not None and row["lease_token"] != lease):
+                    return
+                if lease is None and (not seed or row["revision"] != seed["revision"]):
                     return
                 if row["state"] in {"cancelled", "ready"}:
                     return
@@ -283,6 +339,11 @@ class MaterialProcessingWorkflow:
         )
         with self.database.transaction() as connection:
             current, demand = self.current(connection, actor, row["id"], lease)
+            if search.status == "cancelled":
+                MaterialIntake(connection).transition(
+                    row["id"], "cancelled", "validating", reason=search.error_code
+                )
+                return
             sufficient = False
             if search.status == "ready":
                 selection = Retrieval(connection).selection(actor, search.selection_id)

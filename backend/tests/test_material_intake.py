@@ -317,13 +317,35 @@ def test_relay_filters_future_jobs_before_limiting(database, session, intake_set
     service.cancel(session.token, second.id)
 
 
-def test_backend_readiness_requires_the_learning_profiles_migration(database, monkeypatch):
+@pytest.mark.parametrize("reason", ["semantic_material_coverage_gap", "unauthorized"])
+def test_parked_material_ignores_relay_and_duplicate_delivery(
+    database, session, intake_setup, reason,
+):
+    service, demand, request, _ = intake_setup
+    job = service.submit_text(session.token, demand.id, str(uuid4()), request)
+    service.execute(job.id)
+    with database.transaction() as db:
+        db.execute(
+            "UPDATE knowledge.material_jobs SET phase=%s,reason_code=%s, "
+            "published_at=NULL,next_run_at=now() WHERE id=%s",
+            ("validating" if reason == "semantic_material_coverage_gap" else "checking",
+             reason, job.id),
+        )
+    before = service.job(session.token, job.id)
+    dispatched = []
+    relay_materials_once(database, dispatched.append, seconds=0)
+    assert job.id not in dispatched
+    service.execute(job.id)
+    assert service.job(session.token, job.id) == before
+
+
+def test_backend_readiness_requires_all_workspace_migrations(database, monkeypatch):
     assert database.ready()
     connection = Mock()
     connection.execute.return_value.fetchone.return_value = {"ok": False}
     monkeypatch.setattr(database, "transaction", lambda: nullcontext(connection))
     assert not database.ready()
-    assert "version = '0101'" in connection.execute.call_args.args[0]
+    assert "version BETWEEN '0101' AND '0107'" in connection.execute.call_args.args[0]
 
 
 def test_api_returns_durable_task_and_reads_do_not_parse(database, session, intake_setup):

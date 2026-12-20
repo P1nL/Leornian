@@ -331,7 +331,8 @@ class MaterialSourceWorkflow:
     def claim(self, observation_id):
         with self.database.transaction() as connection:
             seed = connection.execute(
-                "SELECT actor_id,session_digest FROM knowledge.source_observations WHERE id=%s",
+                "SELECT actor_id,session_digest FROM knowledge.source_observations WHERE id=%s "
+                "AND error_code IS DISTINCT FROM 'unauthorized'",
                 (observation_id,),
             ).fetchone()
             if not seed:
@@ -348,10 +349,14 @@ class MaterialSourceWorkflow:
                 and row["original_id"] is not None
                 and not row["content_purged"]
             )
-            if row["status"] in TERMINAL or (
-                row["status"] == "waiting_dependency" and not recorded_storage_wait
-            ):
+            if row["status"] in TERMINAL:
                 return None
+            if row["status"] == "waiting_dependency" and not recorded_storage_wait:
+                if not row["job_id"] or not connection.execute(
+                    "SELECT FROM knowledge.material_jobs WHERE id=%s AND actor_id=%s "
+                    "AND state='ready'", (row["job_id"], actor.id),
+                ).fetchone():
+                    return None
             if row["lease_until"] and row["lease_until"] > datetime.now(UTC):
                 return None
             if row["status"] == "fetching" and row["dispatched_at"] and not row["recorded_at"]:
@@ -830,6 +835,7 @@ class MaterialSourceWorkflow:
                     in {
                         "stale_version",
                         "source_not_current",
+                        "unauthorized",
                         "unauthenticated",
                         "session_expired",
                         "source_task_cancelled",
@@ -1069,7 +1075,7 @@ def scan_material_sources_once(database, settings, *, limit=20):
             "AND recorded_at IS NOT NULL AND original_id IS NOT NULL AND NOT content_purged) "
             "OR (status='waiting_dependency' AND EXISTS("
             "SELECT 1 FROM knowledge.material_jobs j WHERE j.id=o.job_id AND j.state='ready'))) "
-            "AND next_run_at<=now() "
+            "AND o.error_code IS DISTINCT FROM 'unauthorized' AND next_run_at<=now() "
             "AND (lease_until IS NULL OR lease_until<=now()) ORDER BY next_run_at,id LIMIT %s "
             "FOR UPDATE SKIP LOCKED",
             (limit,),
