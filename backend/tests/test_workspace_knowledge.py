@@ -16,6 +16,26 @@ from leornian.entrypoints.workspace_knowledge import (
 from leornian.shared_kernel.errors import BusinessError
 
 
+def test_missing_embedding_does_not_activate_setup_on_first_chat(workspace_home):
+    from deeptutor.capabilities.setup import binding
+    from deeptutor.capabilities.setup.capability import SetupCapability
+
+    install_workspace_knowledge()
+    state = {}
+    context = SimpleNamespace(
+        active_capability="chat", user_message="请演示一条二次函数曲线。",
+        conversation_history=[], extension=lambda name: state.setdefault(name, {}),
+    )
+    setup = SetupCapability()
+    assert not setup.is_active(context)
+    assert setup.system_block(context, language="zh", prompts={}) is None
+    state.clear()
+    context.user_message = "帮我配置嵌入模型"
+    assert setup.is_active(context)
+    gap, = [gap for gap in binding.cached_gaps(context) if gap.key == "catalog.embedding"]
+    assert not gap.blocking and "local text lookup" in gap.remedy
+
+
 def test_local_research_limits_equal_score_hits_and_reuses_only_selected_pages(monkeypatch):
     from leornian.modules.knowledge import local_research
 

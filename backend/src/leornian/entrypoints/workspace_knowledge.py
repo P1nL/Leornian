@@ -4,7 +4,7 @@ import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import wraps
 
 from leornian.modules.knowledge.local_research import LocalResearch
@@ -211,11 +211,26 @@ def _remember_sources(turn, name, result):
 
 
 def install_workspace_knowledge():
+    from deeptutor.capabilities.setup import binding
     from deeptutor.tools import rag_tool
 
     original = rag_tool.rag_search
     if getattr(original, "leornian_local", False):
         return
+    original_gaps = binding.setup_gaps
+
+    @wraps(original_gaps)
+    def setup_gaps():
+        # Leornian can read selected originals without a semantic index. The setup
+        # capability still describes the optional upgrade when explicitly requested.
+        return tuple(
+            replace(
+                gap, blocking=False,
+                remedy="Optional for semantic search. Authorized local text lookup is available.",
+            ) if gap.key == "catalog.embedding" else gap for gap in original_gaps()
+        )
+
+    binding.setup_gaps = setup_gaps
 
     @wraps(original)
     async def search(query, kb_name, provider=None, kb_base_dir=None, event_sink=None, **kwargs):
