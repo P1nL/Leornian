@@ -4,6 +4,146 @@
  */
 
 export interface paths {
+    "/v1/collaboration/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Collaboration Defaults */
+        get: operations["collaboration_defaults_v1_collaboration_defaults_get"];
+        /** Save Collaboration Defaults */
+        put: operations["save_collaboration_defaults_v1_collaboration_defaults_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/collaboration/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Collaboration State */
+        get: operations["collaboration_state_v1_collaboration_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        /** End Collaboration */
+        delete: operations["end_collaboration_v1_collaboration_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Collaboration */
+        patch: operations["change_collaboration_v1_collaboration_sessions__session_id__patch"];
+        trace?: never;
+    };
+    "/v1/host/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Local */
+        post: operations["open_local_v1_host_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Detach Local */
+        delete: operations["detach_local_v1_host_works__work_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local Tree */
+        get: operations["local_tree_v1_host_works__work_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local File */
+        get: operations["local_file_v1_host_works__work_id__file_get"];
+        /** Write Local File */
+        put: operations["write_local_file_v1_host_works__work_id__file_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/git": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View Git */
+        get: operations["view_git_v1_host_works__work_id__git_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/collaboration/context/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Select Work Context */
+        put: operations["select_work_context_v1_collaboration_context__session_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/course-material-engines": {
         parameters: {
             query?: never;
@@ -908,6 +1048,129 @@ export interface paths {
         put?: never;
         /** Request Index */
         post: operations["request_index_v1_rag_index_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Works */
+        get: operations["list_works_v1_works_get"];
+        put?: never;
+        /** Create Work */
+        post: operations["create_work_v1_works_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Work */
+        post: operations["open_work_v1_works__work_id__open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Work Thread */
+        post: operations["work_thread_v1_works__work_id__threads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Associate Work */
+        put: operations["associate_work_v1_works__work_id__links_put"];
+        post?: never;
+        /** Remove Work Link */
+        delete: operations["remove_work_link_v1_works__work_id__links_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Work */
+        get: operations["read_work_v1_works__work_id__document_get"];
+        /** Save Work */
+        put: operations["save_work_v1_works__work_id__document_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Work Versions */
+        get: operations["list_work_versions_v1_works__work_id__versions_get"];
+        put?: never;
+        /** Publish Work Version */
+        post: operations["publish_work_version_v1_works__work_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/works/{work_id}/versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Work Version */
+        get: operations["read_work_version_v1_works__work_id__versions__version_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5496,7 +5759,7 @@ export interface components {
              * @default python
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Source */
             source?: string | null;
         };
@@ -6221,6 +6484,70 @@ export interface components {
             type: "code_workspace";
             task: components["schemas"]["PythonQuestion"];
         };
+        /** CollaborationDefaults */
+        CollaborationDefaults: {
+            /**
+             * Approval
+             * @default ask
+             * @enum {string}
+             */
+            approval: "ask" | "existing";
+            /**
+             * Access
+             * @default work
+             * @enum {string}
+             */
+            access: "read" | "work" | "extended";
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+        };
+        /** CollaborationState */
+        CollaborationState: {
+            /**
+             * Approval
+             * @default ask
+             * @enum {string}
+             */
+            approval: "ask" | "existing";
+            /**
+             * Access
+             * @default work
+             * @enum {string}
+             */
+            access: "read" | "work" | "extended";
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "guide" | "co_create" | "direct";
+            /** Defaults Revision */
+            defaults_revision: number;
+            /** Generation */
+            generation?: string | null;
+        };
+        /** CollaborationUpdate */
+        CollaborationUpdate: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Defaults Revision */
+            defaults_revision: number;
+            /** Generation */
+            generation?: string | null;
+            /** Mode */
+            mode?: ("guide" | "co_create" | "direct") | null;
+            /** Approval */
+            approval?: ("ask" | "existing") | null;
+            /** Access */
+            access?: ("read" | "work" | "extended") | null;
+        };
         /**
          * CombinationInput
          * @description Positive subset sum: each input position is considered at most once.
@@ -6267,6 +6594,8 @@ export interface components {
             criteria: string;
             /** Evidence */
             evidence: string;
+            /** Engineering Dimension */
+            engineering_dimension?: ("computing" | "reading" | "design" | "verification" | "leadership") | null;
             /**
              * Prerequisites
              * @default []
@@ -6474,7 +6803,7 @@ export interface components {
             review_reports?: components["schemas"]["ReviewReportView"][];
             /** Example Runners */
             example_runners?: {
-                [key: string]: ("python" | "javascript" | "typescript" | "java" | "go" | "csharp")[];
+                [key: string]: ("python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash")[];
             };
             example_run_surface?: components["schemas"]["ExampleRunSurface"] | null;
         };
@@ -6800,6 +7129,16 @@ export interface components {
             conversation_id: string;
             /** Turns */
             turns: components["schemas"]["Turn"][];
+        };
+        /** CourseAcceptance */
+        CourseAcceptance: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "pending" | "needs_review";
+            /** Criteria */
+            criteria: components["schemas"]["TargetResult"][];
         };
         /** CourseCallUsage */
         CourseCallUsage: {
@@ -7645,7 +7984,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Source */
             source: string;
         };
@@ -7893,7 +8232,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "html-css" | "sql";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash" | "html-css" | "sql";
             /** Dialect */
             dialect: string;
             /** Runtime Version */
@@ -7934,7 +8273,7 @@ export interface components {
              */
             profile: "project-stdio.v1" | "web-check.v1" | "sql-query.v1" | "project-http.v1";
             /** Language */
-            language?: ("python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "html-css" | "sql") | null;
+            language?: ("python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash" | "html-css" | "sql") | null;
             /** Dialect */
             dialect?: ("sqlite" | "postgresql" | "mysql") | null;
             /** Runtime Version */
@@ -7955,7 +8294,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "html-css" | "sql";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash" | "html-css" | "sql";
             /** Dialect */
             dialect?: ("sqlite" | "postgresql" | "mysql") | null;
             /** Title */
@@ -8206,6 +8545,8 @@ export interface components {
             ai?: string | null;
             /** Transfer */
             transfer?: string | null;
+            /** Verification */
+            verification?: ("concept" | "execution" | "transfer" | "outcome") | null;
         };
         /** ExampleFile */
         ExampleFile: {
@@ -8242,7 +8583,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Code */
             code: string;
             /**
@@ -8278,6 +8619,8 @@ export interface components {
             /** Error Code */
             error_code?: string | null;
             terminal?: components["schemas"]["ExampleTerminalView"] | null;
+            /** Result Quote */
+            result_quote?: string | null;
         };
         /** ExampleRunSurface */
         ExampleRunSurface: {
@@ -8351,7 +8694,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /**
              * Stdin
              * @default
@@ -8508,6 +8851,15 @@ export interface components {
              * Format: uuid
              */
             conversation_id: string;
+        };
+        /** FileEntry */
+        FileEntry: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Directory */
+            directory: boolean;
         };
         /** FileMaterialInput */
         FileMaterialInput: {
@@ -8819,6 +9171,11 @@ export interface components {
             type: "geometry";
             /** Points */
             points: components["schemas"]["Point"][];
+        };
+        /** GitView */
+        GitView: {
+            /** Output */
+            output: string;
         };
         /** Goal */
         Goal: {
@@ -9610,6 +9967,7 @@ export interface components {
             revision: number;
             /** Nodes */
             nodes: components["schemas"]["NodeLearningProfile"][];
+            acceptance?: components["schemas"]["CourseAcceptance"] | null;
         };
         /** LearningReflection */
         LearningReflection: {
@@ -9743,6 +10101,20 @@ export interface components {
             /** Annotations */
             annotations: components["schemas"]["LineAnnotation"][];
         };
+        /** LocalEdit */
+        LocalEdit: {
+            /** Path */
+            path: string;
+            /** Content */
+            content: string;
+            /** Expected Revision */
+            expected_revision: string | null;
+            /**
+             * Command Id
+             * Format: uuid
+             */
+            command_id: string;
+        };
         /** LocalSessionRequest */
         LocalSessionRequest: {
             /** Display Name */
@@ -9761,6 +10133,24 @@ export interface components {
              * @enum {string}
              */
             basis: "learner_goal" | "planning_evidence";
+        };
+        /** LocalText */
+        LocalText: {
+            /** Path */
+            path: string;
+            /** Content */
+            content: string;
+            /** Revision */
+            revision: string;
+        };
+        /** LocalTree */
+        LocalTree: {
+            /** Path */
+            path: string;
+            /** Entries */
+            entries: components["schemas"]["FileEntry"][];
+            /** Git */
+            git: boolean;
         };
         /** MarkdownBlock */
         MarkdownBlock: {
@@ -12052,6 +12442,16 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** OpenLocation */
+        OpenLocation: {
+            /** Path */
+            path: string;
+            /**
+             * Create
+             * @default false
+             */
+            create: boolean;
+        };
         /** OpenTeachingSession */
         OpenTeachingSession: {
             /**
@@ -12841,6 +13241,11 @@ export interface components {
              * Format: uuid
              */
             plan_id: string;
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
             /** Revision */
             revision: number;
         };
@@ -13181,6 +13586,11 @@ export interface components {
              * Format: uuid
              */
             plan_id: string;
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
             /** Version */
             version: number;
             /**
@@ -13211,6 +13621,11 @@ export interface components {
              * Format: uuid
              */
             plan_id: string;
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
             /** Version */
             version: number;
             /**
@@ -13253,6 +13668,10 @@ export interface components {
              * @default
              */
             sources: string;
+            /** Local Files */
+            local_files?: {
+                [key: string]: string;
+            } | null;
         };
         /** PracticeAssistanceReceipt */
         PracticeAssistanceReceipt: {
@@ -13869,7 +14288,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Runtime Version */
             runtime_version: string;
             /**
@@ -13896,7 +14315,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Files */
             files: components["schemas"]["ProgramFile"][];
             /** Entrypoint */
@@ -13957,7 +14376,7 @@ export interface components {
              * Language
              * @enum {string}
              */
-            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp";
+            language: "python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash";
             /** Files */
             files: components["schemas"]["ProgramFile"][];
             /** Entrypoint */
@@ -16011,6 +16430,35 @@ export interface components {
             /** Rows */
             rows: string[][];
         };
+        /** TargetResult */
+        TargetResult: {
+            /** Node Key */
+            node_key: string;
+            /** Competency */
+            competency: string;
+            /**
+             * Responsibility
+             * @enum {string}
+             */
+            responsibility: "independent" | "supervise" | "delegate" | "collaborate";
+            /** Criterion */
+            criterion: string;
+            /** Verification */
+            verification: ("concept" | "execution" | "transfer" | "outcome") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "met" | "pending" | "needs_review";
+            /** Detail */
+            detail: string;
+            /** Receipt Id */
+            receipt_id?: string | null;
+            /** Work Id */
+            work_id?: string | null;
+            /** Version Id */
+            version_id?: string | null;
+        };
         /** TaskChange */
         TaskChange: {
             /**
@@ -17006,6 +17454,336 @@ export interface components {
              */
             comparison_profile: "web-check.v1";
         };
+        /** WorkAnchor */
+        WorkAnchor: {
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Start Offset
+             * @default 0
+             */
+            start_offset: number;
+            /**
+             * Selection Length
+             * @default 0
+             */
+            selection_length: number;
+            /**
+             * Revision
+             * @default
+             */
+            revision: string;
+        };
+        /** WorkContext */
+        WorkContext: {
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
+            /** Path */
+            path?: string | null;
+            selection?: components["schemas"]["WorkSelection"] | null;
+            /** Revision */
+            revision?: string | null;
+            /** Plan Id */
+            plan_id?: string | null;
+        };
+        /** WorkCreate */
+        WorkCreate: {
+            /** Title */
+            title: string;
+            link?: components["schemas"]["WorkLink"] | null;
+        };
+        /** WorkDocument */
+        WorkDocument: {
+            /** Parent Version Id */
+            parent_version_id: string | null;
+            /** Reused Version Id */
+            reused_version_id?: string | null;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            project?: components["schemas"]["ProjectSource"] | null;
+            /**
+             * Decisions
+             * @default
+             */
+            decisions: string;
+            /**
+             * Verification
+             * @default
+             */
+            verification: string;
+            /**
+             * Assistance
+             * @default unknown
+             * @enum {string}
+             */
+            assistance: "independent" | "ai_assisted" | "other_help" | "unknown";
+            /**
+             * Assistance Details
+             * @default
+             */
+            assistance_details: string;
+            /**
+             * Scope
+             * @default unknown
+             * @enum {string}
+             */
+            scope: "simulation" | "local" | "real" | "unknown";
+            /**
+             * Sources
+             * @default
+             */
+            sources: string;
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
+            /** Id */
+            id: string | null;
+            /** Revision */
+            revision: number;
+            link: components["schemas"]["WorkLink"] | null;
+        };
+        /** WorkLink */
+        WorkLink: {
+            /** Plan Revision */
+            plan_revision: number;
+            /** Node Key */
+            node_key: string;
+            /**
+             * Plan Id
+             * Format: uuid
+             */
+            plan_id: string;
+        };
+        /** WorkPublish */
+        WorkPublish: {
+            /** Parent Version Id */
+            parent_version_id: string | null;
+            /** Reused Version Id */
+            reused_version_id?: string | null;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            project?: components["schemas"]["ProjectSource"] | null;
+            /**
+             * Decisions
+             * @default
+             */
+            decisions: string;
+            /**
+             * Verification
+             * @default
+             */
+            verification: string;
+            /**
+             * Assistance
+             * @default unknown
+             * @enum {string}
+             */
+            assistance: "independent" | "ai_assisted" | "other_help" | "unknown";
+            /**
+             * Assistance Details
+             * @default
+             */
+            assistance_details: string;
+            /**
+             * Scope
+             * @default unknown
+             * @enum {string}
+             */
+            scope: "simulation" | "local" | "real" | "unknown";
+            /**
+             * Sources
+             * @default
+             */
+            sources: string;
+            /** Expected Revision */
+            expected_revision: number;
+            link?: components["schemas"]["WorkLink"] | null;
+            /** Local Revisions */
+            local_revisions?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** WorkSave */
+        WorkSave: {
+            /** Parent Version Id */
+            parent_version_id: string | null;
+            /** Reused Version Id */
+            reused_version_id?: string | null;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            project?: components["schemas"]["ProjectSource"] | null;
+            /**
+             * Decisions
+             * @default
+             */
+            decisions: string;
+            /**
+             * Verification
+             * @default
+             */
+            verification: string;
+            /**
+             * Assistance
+             * @default unknown
+             * @enum {string}
+             */
+            assistance: "independent" | "ai_assisted" | "other_help" | "unknown";
+            /**
+             * Assistance Details
+             * @default
+             */
+            assistance_details: string;
+            /**
+             * Scope
+             * @default unknown
+             * @enum {string}
+             */
+            scope: "simulation" | "local" | "real" | "unknown";
+            /**
+             * Sources
+             * @default
+             */
+            sources: string;
+            /** Expected Revision */
+            expected_revision: number;
+            link?: components["schemas"]["WorkLink"] | null;
+        };
+        /** WorkSelection */
+        WorkSelection: {
+            /** Start Offset */
+            start_offset: number;
+            /** Before Text */
+            before_text: string;
+        };
+        /** WorkSummary */
+        WorkSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "internal" | "local";
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Links */
+            links: components["schemas"]["WorkLink"][];
+        };
+        /** WorkThread */
+        WorkThread: {
+            /** Session Id */
+            session_id: string;
+        };
+        /** WorkVersion */
+        WorkVersion: {
+            /** Parent Version Id */
+            parent_version_id: string | null;
+            /** Reused Version Id */
+            reused_version_id?: string | null;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            project?: components["schemas"]["ProjectSource"] | null;
+            /**
+             * Decisions
+             * @default
+             */
+            decisions: string;
+            /**
+             * Verification
+             * @default
+             */
+            verification: string;
+            /**
+             * Assistance
+             * @default unknown
+             * @enum {string}
+             */
+            assistance: "independent" | "ai_assisted" | "other_help" | "unknown";
+            /**
+             * Assistance Details
+             * @default
+             */
+            assistance_details: string;
+            /**
+             * Scope
+             * @default unknown
+             * @enum {string}
+             */
+            scope: "simulation" | "local" | "real" | "unknown";
+            /**
+             * Sources
+             * @default
+             */
+            sources: string;
+            /**
+             * Work Id
+             * Format: uuid
+             */
+            work_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            link: components["schemas"]["WorkLink"] | null;
+            /** Local Files */
+            local_files?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** WorkVersionSummary */
+        WorkVersionSummary: {
+            /** Parent Version Id */
+            parent_version_id: string | null;
+            /** Reused Version Id */
+            reused_version_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            link: components["schemas"]["WorkLink"] | null;
+        };
         /** WorkspaceModelInput */
         WorkspaceModelInput: {
             /** Provider Id */
@@ -17135,6 +17913,389 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    collaboration_defaults_v1_collaboration_defaults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationDefaults"];
+                };
+            };
+        };
+    };
+    save_collaboration_defaults_v1_collaboration_defaults_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationDefaults"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationDefaults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collaboration_state_v1_collaboration_sessions__session_id__get: {
+        parameters: {
+            query: {
+                surface: "chat" | "course" | "work" | "course_work" | "reading" | "notes";
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_collaboration_v1_collaboration_sessions__session_id__delete: {
+        parameters: {
+            query: {
+                generation: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_collaboration_v1_collaboration_sessions__session_id__patch: {
+        parameters: {
+            query: {
+                surface: "chat" | "course" | "work" | "course_work" | "reading" | "notes";
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_local_v1_host_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenLocation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_local_v1_host_works__work_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_tree_v1_host_works__work_id__tree_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalTree"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_file_v1_host_works__work_id__file_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_local_file_v1_host_works__work_id__file_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_git_v1_host_works__work_id__git_get: {
+        parameters: {
+            query: {
+                view: "status" | "history" | "diff";
+            };
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    select_work_context_v1_collaboration_context__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkContext"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     material_engines_v1_course_material_engines_get: {
         parameters: {
             query?: never;
@@ -18939,6 +20100,363 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaterialJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_works_v1_works_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"][];
+                };
+            };
+        };
+    };
+    create_work_v1_works_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_work_v1_works__work_id__open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    work_thread_v1_works__work_id__threads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkAnchor"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThread"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    associate_work_v1_works__work_id__links_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_work_link_v1_works__work_id__links_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_work_v1_works__work_id__document_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkDocument"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_work_v1_works__work_id__document_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkDocument"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_work_versions_v1_works__work_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkVersionSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_work_version_v1_works__work_id__versions_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkPublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_work_version_v1_works__work_id__versions__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkVersion"];
                 };
             };
             /** @description Validation Error */

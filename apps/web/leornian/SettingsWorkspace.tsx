@@ -24,6 +24,7 @@ import { Expand } from "./Expand";
 import { useCopy, ReadState } from "./CourseSettings";
 import { LocationSettings } from "./Programming";
 import { EnvironmentSettings } from "./SettingsEnvironment";
+import { CollaborationDefaultsSection } from "./CollaborationControl";
 import { discoverWorkspaceData, labels } from "@/features/settings/sections/DataMigrationSettingsSection";
 import { formatFileSize } from "@/lib/knowledge-helpers";
 
@@ -247,12 +248,14 @@ export default function SettingsWorkspace({ actions }: { actions: HTMLDivElement
   const blocked = saving || applying || autoSavePending || hasUnsavedChanges || busy;
   useEffect(() => {
     let active = true;
-    setError("");
     getWorkspaceCatalog().then(data => { if (active) setCatalog(data); })
       .catch(reason => { if (active) setError(reason.message); });
     return () => { active = false; };
   }, [revision]);
-  if (!catalog) return <ReadState error={error} reload={() => setRevision(value => value + 1)} />;
+  if (!catalog) return <ReadState error={error} reload={() => {
+    setError("");
+    setRevision(value => value + 1);
+  }} />;
   const current = catalog.workspaces.find(row => scope ? row.workspace_id === scope : row.kind === "general");
   async function run(action: () => Promise<WorkspaceCatalog>) {
     if (busy) return;
@@ -292,6 +295,7 @@ export default function SettingsWorkspace({ actions }: { actions: HTMLDivElement
         <StorageUsage />
       </SettingSection>
     </fieldset>
+    <CollaborationDefaultsSection />
     <EnvironmentSettings />
   </>;
 }

@@ -5,6 +5,602 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/v1/collaboration/defaults": {
+      "get": {
+        "summary": "Collaboration Defaults",
+        "operationId": "collaboration_defaults_v1_collaboration_defaults_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationDefaults"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Save Collaboration Defaults",
+        "operationId": "save_collaboration_defaults_v1_collaboration_defaults_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationDefaults"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationDefaults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/collaboration/sessions/{session_id}": {
+      "get": {
+        "summary": "Collaboration State",
+        "operationId": "collaboration_state_v1_collaboration_sessions__session_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "chat",
+                "course",
+                "work",
+                "course_work",
+                "reading",
+                "notes"
+              ],
+              "type": "string",
+              "title": "Surface"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change Collaboration",
+        "operationId": "change_collaboration_v1_collaboration_sessions__session_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "chat",
+                "course",
+                "work",
+                "course_work",
+                "reading",
+                "notes"
+              ],
+              "type": "string",
+              "title": "Surface"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "End Collaboration",
+        "operationId": "end_collaboration_v1_collaboration_sessions__session_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Generation"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/host/open": {
+      "post": {
+        "summary": "Open Local",
+        "operationId": "open_local_v1_host_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/host/works/{work_id}": {
+      "delete": {
+        "summary": "Detach Local",
+        "operationId": "detach_local_v1_host_works__work_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/host/works/{work_id}/tree": {
+      "get": {
+        "summary": "Local Tree",
+        "operationId": "local_tree_v1_host_works__work_id__tree_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalTree"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/host/works/{work_id}/file": {
+      "get": {
+        "summary": "Local File",
+        "operationId": "local_file_v1_host_works__work_id__file_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalText"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Write Local File",
+        "operationId": "write_local_file_v1_host_works__work_id__file_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalText"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/host/works/{work_id}/git": {
+      "get": {
+        "summary": "View Git",
+        "operationId": "view_git_v1_host_works__work_id__git_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "status",
+                "history",
+                "diff"
+              ],
+              "type": "string",
+              "title": "View"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/collaboration/context/{session_id}": {
+      "put": {
+        "summary": "Select Work Context",
+        "operationId": "select_work_context_v1_collaboration_context__session_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkContext"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/course-material-engines": {
       "get": {
         "summary": "Material Engines",
@@ -2824,6 +3420,560 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/v1/works": {
+      "get": {
+        "summary": "List Works",
+        "operationId": "list_works_v1_works_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkSummary"
+                  },
+                  "title": "Response List Works V1 Works Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Work",
+        "operationId": "create_work_v1_works_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/open": {
+      "post": {
+        "summary": "Open Work",
+        "operationId": "open_work_v1_works__work_id__open_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/threads": {
+      "post": {
+        "summary": "Work Thread",
+        "operationId": "work_thread_v1_works__work_id__threads_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkAnchor"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkThread"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/links": {
+      "put": {
+        "summary": "Associate Work",
+        "operationId": "associate_work_v1_works__work_id__links_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Work Link",
+        "operationId": "remove_work_link_v1_works__work_id__links_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/document": {
+      "get": {
+        "summary": "Read Work",
+        "operationId": "read_work_v1_works__work_id__document_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Work",
+        "operationId": "save_work_v1_works__work_id__document_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/versions": {
+      "get": {
+        "summary": "List Work Versions",
+        "operationId": "list_work_versions_v1_works__work_id__versions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkVersionSummary"
+                  },
+                  "title": "Response List Work Versions V1 Works  Work Id  Versions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Publish Work Version",
+        "operationId": "publish_work_version_v1_works__work_id__versions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkPublish"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/works/{work_id}/versions/{version_id}": {
+      "get": {
+        "summary": "Read Work Version",
+        "operationId": "read_work_version_v1_works__work_id__versions__version_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/plans/{plan_id}/portfolio/draft": {
@@ -18626,7 +19776,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language",
             "default": "python"
@@ -20463,6 +21617,177 @@
         ],
         "title": "CodeWorkspacePresentation"
       },
+      "CollaborationDefaults": {
+        "properties": {
+          "approval": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "existing"
+            ],
+            "title": "Approval",
+            "default": "ask"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "work",
+              "extended"
+            ],
+            "title": "Access",
+            "default": "work"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CollaborationDefaults"
+      },
+      "CollaborationState": {
+        "properties": {
+          "approval": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "existing"
+            ],
+            "title": "Approval",
+            "default": "ask"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "work",
+              "extended"
+            ],
+            "title": "Access",
+            "default": "work"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "default": 0
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "guide",
+              "co_create",
+              "direct"
+            ],
+            "title": "Mode"
+          },
+          "defaults_revision": {
+            "type": "integer",
+            "title": "Defaults Revision"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "defaults_revision"
+        ],
+        "title": "CollaborationState"
+      },
+      "CollaborationUpdate": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "defaults_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Defaults Revision"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guide",
+                  "co_create",
+                  "direct"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "existing"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
+          },
+          "access": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "work",
+                  "extended"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "defaults_revision"
+        ],
+        "title": "CollaborationUpdate"
+      },
       "CombinationInput": {
         "properties": {
           "type": {
@@ -20578,6 +21903,24 @@
           "evidence": {
             "type": "string",
             "title": "Evidence"
+          },
+          "engineering_dimension": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "computing",
+                  "reading",
+                  "design",
+                  "verification",
+                  "leadership"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engineering Dimension"
           },
           "prerequisites": {
             "items": {
@@ -20992,7 +22335,11 @@
                   "typescript",
                   "java",
                   "go",
-                  "csharp"
+                  "csharp",
+                  "c",
+                  "cpp",
+                  "rust",
+                  "bash"
                 ]
               },
               "type": "array"
@@ -21908,6 +23255,33 @@
           "turns"
         ],
         "title": "ConversationTurns"
+      },
+      "CourseAcceptance": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "pending",
+              "needs_review"
+            ],
+            "title": "Status"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/TargetResult"
+            },
+            "type": "array",
+            "title": "Criteria"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "criteria"
+        ],
+        "title": "CourseAcceptance"
       },
       "CourseCallUsage": {
         "properties": {
@@ -24131,7 +25505,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -24690,7 +26068,7 @@
               "type": "string"
             },
             "type": "object",
-            "maxProperties": 12,
+            "maxProperties": 24,
             "title": "Toolchains"
           },
           "verification": {
@@ -24784,6 +26162,10 @@
               "java",
               "go",
               "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash",
               "html-css",
               "sql"
             ],
@@ -24891,6 +26273,10 @@
                   "java",
                   "go",
                   "csharp",
+                  "c",
+                  "cpp",
+                  "rust",
+                  "bash",
                   "html-css",
                   "sql"
                 ]
@@ -24966,6 +26352,10 @@
               "java",
               "go",
               "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash",
               "html-css",
               "sql"
             ],
@@ -25638,6 +27028,23 @@
               }
             ],
             "title": "Transfer"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "concept",
+                  "execution",
+                  "transfer",
+                  "outcome"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification"
           }
         },
         "additionalProperties": false,
@@ -25743,7 +27150,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -25838,6 +27249,17 @@
                 "type": "null"
               }
             ]
+          },
+          "result_quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Quote"
           }
         },
         "additionalProperties": false,
@@ -26007,7 +27429,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -26364,6 +27790,30 @@
           "conversation_id"
         ],
         "title": "FeedbackRow"
+      },
+      "FileEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "directory": {
+            "type": "boolean",
+            "title": "Directory"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "directory"
+        ],
+        "title": "FileEntry"
       },
       "FileMaterialInput": {
         "properties": {
@@ -27310,6 +28760,20 @@
         ],
         "title": "GeometryInput",
         "description": "Orientation of three points by the signed cross product."
+      },
+      "GitView": {
+        "properties": {
+          "output": {
+            "type": "string",
+            "title": "Output"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output"
+        ],
+        "title": "GitView"
       },
       "Goal": {
         "properties": {
@@ -29541,6 +31005,16 @@
             },
             "type": "array",
             "title": "Nodes"
+          },
+          "acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -29908,6 +31382,46 @@
         ],
         "title": "LineResponse"
       },
+      "LocalEdit": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000000,
+            "title": "Content"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "command_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Command Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "content",
+          "expected_revision",
+          "command_id"
+        ],
+        "title": "LocalEdit"
+      },
       "LocalSessionRequest": {
         "properties": {
           "display_name": {
@@ -29962,6 +31476,57 @@
           "basis"
         ],
         "title": "LocalTeachingFramework"
+      },
+      "LocalText": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "content",
+          "revision"
+        ],
+        "title": "LocalText"
+      },
+      "LocalTree": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "git": {
+            "type": "boolean",
+            "title": "Git"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "entries",
+          "git"
+        ],
+        "title": "LocalTree"
       },
       "MarkdownBlock": {
         "properties": {
@@ -35985,6 +37550,27 @@
         ],
         "title": "NumberState"
       },
+      "OpenLocation": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "create": {
+            "type": "boolean",
+            "title": "Create",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "OpenLocation"
+      },
       "OpenTeachingSession": {
         "properties": {
           "client_action_id": {
@@ -38068,7 +39654,6 @@
           "content": {
             "type": "string",
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Content"
           },
           "project": {
@@ -38137,6 +39722,11 @@
             "format": "uuid",
             "title": "Plan Id"
           },
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
           "revision": {
             "type": "integer",
             "title": "Revision"
@@ -38152,6 +39742,7 @@
           "content",
           "id",
           "plan_id",
+          "work_id",
           "revision"
         ],
         "title": "PortfolioDraft"
@@ -38201,7 +39792,6 @@
           "content": {
             "type": "string",
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Content"
           },
           "project": {
@@ -38902,7 +40492,6 @@
           "content": {
             "type": "string",
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Content"
           },
           "project": {
@@ -39025,6 +40614,11 @@
             "format": "uuid",
             "title": "Plan Id"
           },
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -39044,6 +40638,7 @@
           "title",
           "id",
           "plan_id",
+          "work_id",
           "version",
           "created_at"
         ],
@@ -39101,6 +40696,11 @@
             "format": "uuid",
             "title": "Plan Id"
           },
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -39113,7 +40713,6 @@
           "content": {
             "type": "string",
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Content"
           },
           "project": {
@@ -39171,6 +40770,20 @@
             "maxLength": 4000,
             "title": "Sources",
             "default": ""
+          },
+          "local_files": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Files"
           }
         },
         "additionalProperties": false,
@@ -39182,6 +40795,7 @@
           "title",
           "id",
           "plan_id",
+          "work_id",
           "version",
           "created_at",
           "content"
@@ -41049,7 +42663,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -41113,7 +42731,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -41280,7 +42902,11 @@
               "typescript",
               "java",
               "go",
-              "csharp"
+              "csharp",
+              "c",
+              "cpp",
+              "rust",
+              "bash"
             ],
             "title": "Language"
           },
@@ -46497,6 +48123,110 @@
         ],
         "title": "TableProps"
       },
+      "TargetResult": {
+        "properties": {
+          "node_key": {
+            "type": "string",
+            "title": "Node Key"
+          },
+          "competency": {
+            "type": "string",
+            "title": "Competency"
+          },
+          "responsibility": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "supervise",
+              "delegate",
+              "collaborate"
+            ],
+            "title": "Responsibility"
+          },
+          "criterion": {
+            "type": "string",
+            "title": "Criterion"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "concept",
+                  "execution",
+                  "transfer",
+                  "outcome"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "met",
+              "pending",
+              "needs_review"
+            ],
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "receipt_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Id"
+          },
+          "work_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Id"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_key",
+          "competency",
+          "responsibility",
+          "criterion",
+          "verification",
+          "status",
+          "detail"
+        ],
+        "title": "TargetResult"
+      },
       "TaskChange": {
         "properties": {
           "id": {
@@ -49422,6 +51152,843 @@
           "sample"
         ],
         "title": "WebQuestion"
+      },
+      "WorkAnchor": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Path",
+            "default": ""
+          },
+          "start_offset": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Start Offset",
+            "default": 0
+          },
+          "selection_length": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Selection Length",
+            "default": 0
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Revision",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WorkAnchor"
+      },
+      "WorkContext": {
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "work_id"
+        ],
+        "title": "WorkContext"
+      },
+      "WorkCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "WorkCreate"
+      },
+      "WorkDocument": {
+        "properties": {
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "reused_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused Version Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Content"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisions": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Decisions",
+            "default": ""
+          },
+          "verification": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Verification",
+            "default": ""
+          },
+          "assistance": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "ai_assisted",
+              "other_help",
+              "unknown"
+            ],
+            "title": "Assistance",
+            "default": "unknown"
+          },
+          "assistance_details": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Assistance Details",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "simulation",
+              "local",
+              "real",
+              "unknown"
+            ],
+            "title": "Scope",
+            "default": "unknown"
+          },
+          "sources": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Sources",
+            "default": ""
+          },
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parent_version_id",
+          "title",
+          "content",
+          "work_id",
+          "id",
+          "revision",
+          "link"
+        ],
+        "title": "WorkDocument"
+      },
+      "WorkLink": {
+        "properties": {
+          "plan_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Plan Revision"
+          },
+          "node_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+            "title": "Node Key"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan_revision",
+          "node_key",
+          "plan_id"
+        ],
+        "title": "WorkLink"
+      },
+      "WorkPublish": {
+        "properties": {
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "reused_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused Version Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Content"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisions": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Decisions",
+            "default": ""
+          },
+          "verification": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Verification",
+            "default": ""
+          },
+          "assistance": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "ai_assisted",
+              "other_help",
+              "unknown"
+            ],
+            "title": "Assistance",
+            "default": "unknown"
+          },
+          "assistance_details": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Assistance Details",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "simulation",
+              "local",
+              "real",
+              "unknown"
+            ],
+            "title": "Scope",
+            "default": "unknown"
+          },
+          "sources": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Sources",
+            "default": ""
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_revisions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "minProperties": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Revisions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parent_version_id",
+          "title",
+          "content",
+          "expected_revision"
+        ],
+        "title": "WorkPublish"
+      },
+      "WorkSave": {
+        "properties": {
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "reused_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused Version Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Content"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisions": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Decisions",
+            "default": ""
+          },
+          "verification": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Verification",
+            "default": ""
+          },
+          "assistance": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "ai_assisted",
+              "other_help",
+              "unknown"
+            ],
+            "title": "Assistance",
+            "default": "unknown"
+          },
+          "assistance_details": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Assistance Details",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "simulation",
+              "local",
+              "real",
+              "unknown"
+            ],
+            "title": "Scope",
+            "default": "unknown"
+          },
+          "sources": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Sources",
+            "default": ""
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parent_version_id",
+          "title",
+          "content",
+          "expected_revision"
+        ],
+        "title": "WorkSave"
+      },
+      "WorkSelection": {
+        "properties": {
+          "start_offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Offset"
+          },
+          "before_text": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1,
+            "title": "Before Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_offset",
+          "before_text"
+        ],
+        "title": "WorkSelection"
+      },
+      "WorkSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "internal",
+              "local"
+            ],
+            "title": "Kind"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/WorkLink"
+            },
+            "type": "array",
+            "title": "Links"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "opened_at",
+          "links"
+        ],
+        "title": "WorkSummary"
+      },
+      "WorkThread": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session_id"
+        ],
+        "title": "WorkThread"
+      },
+      "WorkVersion": {
+        "properties": {
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "reused_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused Version Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Content"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisions": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Decisions",
+            "default": ""
+          },
+          "verification": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Verification",
+            "default": ""
+          },
+          "assistance": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "ai_assisted",
+              "other_help",
+              "unknown"
+            ],
+            "title": "Assistance",
+            "default": "unknown"
+          },
+          "assistance_details": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Assistance Details",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "simulation",
+              "local",
+              "real",
+              "unknown"
+            ],
+            "title": "Scope",
+            "default": "unknown"
+          },
+          "sources": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Sources",
+            "default": ""
+          },
+          "work_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Work Id"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_files": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parent_version_id",
+          "title",
+          "content",
+          "work_id",
+          "id",
+          "version",
+          "created_at",
+          "link"
+        ],
+        "title": "WorkVersion"
+      },
+      "WorkVersionSummary": {
+        "properties": {
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "reused_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused Version Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parent_version_id",
+          "title",
+          "id",
+          "version",
+          "created_at",
+          "link"
+        ],
+        "title": "WorkVersionSummary"
       },
       "WorkspaceModelInput": {
         "properties": {
