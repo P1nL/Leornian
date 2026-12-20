@@ -9,7 +9,7 @@ from test_concept_gates import gate_setup as gate_setup
 from test_item_supply import supply_setup as supply_setup
 from test_learning_artifacts import learning_setup as learning_setup
 from test_learning_artifacts import selected
-from test_teaching_delivery import body, drain, provider
+from test_teaching_delivery import body, course_payload, drain, provider
 from test_tutor_runtime import calls
 
 from leornian.agent_runtime.contracts import Receipt, TurnAccepted
@@ -143,14 +143,17 @@ def automatic(scene, session, database):
 
 
 @pytest.mark.parametrize("mode", ["guided", "free_reading"])
-def test_existing_manual_and_free_reading_sessions_do_not_start_continuations(
+def test_manual_override_and_free_reading_do_not_start_continuations(
     database, session, continuation_scene, mode,
 ):
     scene = continuation_scene
-    assert scene.opened.continuation_policy == "manual"
     if mode == "free_reading":
         control(scene, session, SetTeachingMode, action="set_mode", mode=mode)
-        enable(scene, session)
+    else:
+        control(
+            scene, session, SetContinuationPolicy,
+            action="set_continuation_policy", policy="manual",
+        )
     before = scene.tutor.turn_history(session.token, scene.conversation.id)
     result, _ = respond(scene, session)
     assert result.result_id
@@ -163,7 +166,7 @@ def test_committed_choice_creates_one_checked_automatic_turn_without_self_trigge
     database, workflow, session, continuation_scene, monkeypatch,
 ):
     scene = continuation_scene
-    enable(scene, session)
+    assert scene.opened.continuation_policy == "after_result.v1"
     result, command = respond(scene, session)
     assert scene.flow.action(
         session.token, scene.conversation.id, scene.artifact.id, command,
@@ -209,10 +212,10 @@ def test_committed_choice_creates_one_checked_automatic_turn_without_self_trigge
     assert drain(scene.tutor, scene.settings, accepted, gateway, session.token).status == "accepted"
     assert len(sent) == 2 and len(reviews) == 1
     assert "server-issued guided continuation" in sent[0]["messages"][0]["content"]
-    facts = json.loads(sent[0]["messages"][1]["content"].split("(data): ", 1)[1])
+    facts = course_payload(sent[0])
     assert str(result.result_id) in json.dumps(facts["observations"]["public_result"])
     assert facts["origin"]["trigger_ref"].endswith(str(result.result_id))
-    review = json.loads(sent[-1]["messages"][-1]["content"])
+    review = course_payload(sent[-1])
     assert review["turn_evidence"]["learner_messages"] == []
     assert all(
         message.get("content") != turn.user_text

@@ -30,16 +30,36 @@ from leornian.platform.config import Settings
 from leornian.shared_kernel.errors import BusinessError
 
 
+def authored_reply(value, task):
+    """Attach the private author contract to the existing typed question fixtures."""
+    return {
+        **value, "base_pack_id": task["base_pack_id"],
+        "blueprints": [
+            {
+                "slot": slot, "skill": "iteration", "objective": "Reason about the operation",
+                "observable": "Predict the outcome in " + slot,
+                "misconception": "Skipping an input", "prerequisites": [],
+                "independence": "Check the distinct inputs and decision for " + slot,
+            } for slot in task["write_slots"]
+        ],
+    }
+
+
 def run_model(tutor, settings, run_id, value, observe=None):
     def respond(request):
+        wire = json.loads(request.content)
         if observe:
-            observe(json.loads(request.content))
+            observe(wire)
+        reply = value
+        if (isinstance(value, dict) and "items" in value and "blueprints" not in value
+                and "author_task.write_slots" in wire["messages"][0]["content"]):
+            reply = authored_reply(value, json.loads(wire["messages"][1]["content"])["author_task"])
         return httpx.Response(
             200,
             json={
                 "choices": [
                     {
-                        "message": {"role": "assistant", "content": json.dumps(value)},
+                        "message": {"role": "assistant", "content": json.dumps(reply)},
                         "finish_reason": "stop",
                     }
                 ],
@@ -51,7 +71,7 @@ def run_model(tutor, settings, run_id, value, observe=None):
 
 
 @pytest.fixture
-def supply_setup(database, workflow, session):
+def supply_setup(database, workflow, session, request):
     accepted = workflow.submit(
         session.token, str(uuid4()), GoalInput(title="Python concept checks")
     )
@@ -89,6 +109,7 @@ def supply_setup(database, workflow, session):
             valid_until=datetime.now(UTC) + timedelta(days=1),
         ),
     )
+    design = getattr(request, "param", {})
     conversation = tutor.conversation(session.token, goal.id)
     planned = tutor.submit_plan(
         session.token,
@@ -104,6 +125,7 @@ def supply_setup(database, workflow, session):
             "title": "Loop route",
             "summary": "Understand iteration.",
             "assumptions": [],
+            **({"curriculum": design["curriculum"]} if design else {}),
             "nodes": [
                 {
                     "key": "loops",
@@ -112,6 +134,7 @@ def supply_setup(database, workflow, session):
                     "estimated_minutes": 20,
                     "prerequisite_keys": [],
                     "source_refs": [{"source_id": str(source.id), "revision": 1}],
+                    **({"competencies": design["competencies"]} if design else {}),
                 }
             ],
         },
@@ -563,10 +586,13 @@ def test_revision_has_new_document_new_blind_and_new_six_role_reports(
         context = json.loads(request["messages"][-1]["content"])
         observed[role] = context
         if role in REVIEW_ROLES:
-            assert context["revision_baseline"] == {
-                "pack_id": str(first.pack_id), "revision": 1, "kind": "choice",
-                "document": parent_document,
-            }
+            baseline = context["revision_baseline"]
+            assert baseline["pack_id"] == str(first.pack_id)
+            assert baseline["revision"] == 1 and baseline["kind"] == "choice"
+            assert baseline["unchanged_slots"] == [slot for slot in SLOTS if slot != "assessment_1"]
+            assert baseline["document"]["items"] == [parent_document["items"][2]]
+            assert context["candidate"]["items"][2] != parent_document["items"][2]
+            assert "key_in_options" in context["host_checks"]
             assert context["revision_scope"] == {
                 "predecessor_id": str(first.pack_id), "automatic": False,
                 "instruction_inherited": True, "predecessor_published": False,
@@ -576,6 +602,7 @@ def test_revision_has_new_document_new_blind_and_new_six_role_reports(
             assert "review_feedback" not in context and "blind_validation" not in context
         else:
             assert role == "blind"
+            assert "host_checks" not in context
             assert "revision_baseline" not in context and "previous_document" not in context
             assert "revision_scope" not in context
 

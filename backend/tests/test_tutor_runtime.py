@@ -138,6 +138,30 @@ def test_complete_native_turn_and_multiturn_history(database, workflow, session,
     records = calls(database, run.id)
     assert all(record["status"] == "result_recorded" and record["applied"] for record in records)
     assert all(record["usage"]["completion_tokens"] == 40 for record in records)
+    history = TestClient(create_app(settings)).get(
+        f"/v1/conversations/{conversation.id}/usage",
+        headers={"Authorization": f"Bearer {session.token}"},
+    )
+    assert history.is_success
+    assert len(history.json()) == 2
+    client = TestClient(create_app(settings))
+    client.headers["Authorization"] = f"Bearer {session.token}"
+    path = f"/v1/conversations/{conversation.id}/usage/calls"
+    recent = client.get(path).json()
+    assert [entry["call_id"] for entry in recent] == [entry["call_id"] for entry in history.json()]
+    assert recent[0]["turn_id"] == str(run.turn_id) and "estimated_context_tokens" not in recent[0]
+    assert client.get(path, params={"before": recent[0]["call_id"]}).json() == recent[1:]
+    assert client.get(path, params={"before": recent[1]["call_id"]}).json() == []
+    detail = client.get(f"/v1/call-receipts/{recent[0]['call_id']}").json()
+    assert detail["estimated_context_tokens"]["tool_definitions"] > 0
+    assert detail["estimated_context_tokens"]["tool_exchange"] > 0
+    other = {"Authorization": f"Bearer {workflow.create_session('Other learner').token}"}
+    assert client.get(path, headers=other, params={"before": recent[0]["call_id"]}).json() == []
+    assert client.get(f"/v1/call-receipts/{recent[0]['call_id']}", headers=other).status_code == 404
+    for entry in history.json():
+        assert entry["timing"]["duration_seconds"] > 0
+        assert entry["timing"]["ttft_seconds"] is None
+        assert entry["timing"]["generation_seconds"] is None
     assert "owned-offline-token" not in json.dumps(records, default=str)
     second = submit(tutor, session, conversation)
     sent2 = []

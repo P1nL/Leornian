@@ -12,7 +12,7 @@ from test_material_lifecycle import material_setup as material_setup
 from test_material_processing_retrieval import rag as rag
 from test_material_sources_and_goals import advance_consumer_materials
 from test_route_curriculum import curriculum_consumer as curriculum_consumer
-from test_teaching_delivery import drain, provider
+from test_teaching_delivery import course_payload, drain, provider
 
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_consumers import (
@@ -24,13 +24,13 @@ from leornian.bootstrap.material_goal_coverage import MaterialGoalCoverageWorkfl
 from leornian.bootstrap.material_search import MaterialSearchWorkflow
 from leornian.bootstrap.material_web import MaterialWebWorkflow
 from leornian.bootstrap.model_configuration import ModelConfigurationWorkflow
-from leornian.bootstrap.node_turn_context import CONTEXT_PREFIX
 from leornian.bootstrap.planning_materials import PlanningMaterials
 from leornian.bootstrap.teaching_context import TeachingContext
 from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.modules.identity.application import Identity
 from leornian.modules.knowledge.intake import MaterialIntake
 from leornian.modules.knowledge.intake_contracts import MaterialDemandInput, MaterialTextJobInput
+from leornian.modules.knowledge.retrieval import Retrieval
 from leornian.modules.knowledge.retrieval_contracts import MaterialSearchInput
 from leornian.modules.knowledge.source_acquisition import MaterialSources
 from leornian.modules.knowledge.source_candidates import ranked_candidates
@@ -38,6 +38,7 @@ from leornian.modules.knowledge.source_contracts import MaterialSourceInput
 from leornian.modules.learning.contracts import PlanDocument
 from leornian.modules.learning.planning import Plans
 from leornian.modules.tutor.contracts import TeachingFocus, TurnInput
+from leornian.modules.tutor.deliveries import Deliveries
 from leornian.platform.material_search_configuration import TavilyConfigurationInput
 from leornian.shared_kernel.errors import BusinessError
 
@@ -205,6 +206,55 @@ def test_node_followup_reuses_the_prepared_demand_and_coverage(
         ).fetchone()["n"] == 1
 
 
+def test_next_node_reuses_only_checked_topics_and_rechecks_new_ones(
+    database, session, curriculum_consumer,
+):
+    tutor, settings, conversation, _, goal, _, _, document, _ = curriculum_consumer
+    raw = deepcopy(document)
+    first = raw["nodes"][0]
+    first.update(project_milestone=None, material_plan={"topics": ["Iteration", "Sequences"]})
+    for key, topics in (("repeat", ["Iteration"]), ("extend", ["Iteration", "Break"])):
+        raw["nodes"].append({
+            **first, "key": key, "prerequisite_keys": ["iteration"],
+            "material_plan": {"topics": topics},
+        })
+    plan, _, _ = draft((*curriculum_consumer[:7], raw, curriculum_consumer[8]), session)
+    tutor.confirm_plan(session.token, plan.id, 1)
+
+    def prepare(key):
+        focus = TeachingFocus(
+            kind="node", plan_id=plan.id, expected_plan_revision=1, node_key=key,
+        )
+        with database.transaction() as connection:
+            demand = prepare_consumer_in(
+                connection, session.actor, conversation, SimpleNamespace(id=uuid4()),
+                "teaching", focus, session_digest=Identity.digest(session.token),
+            )
+        advance_consumer_materials(database, session, settings, goal.id)
+        with database.transaction() as connection:
+            row = connection.execute(
+                "SELECT s.id,s.scope,d.search_id FROM knowledge.material_discovery_jobs d "
+                "JOIN knowledge.material_selections s ON d.selection_id=s.id "
+                "WHERE d.demand_id=%s", (demand.id,),
+            ).fetchone()
+            return row, Retrieval(connection).selection(session.actor, row["id"])
+
+    original, previous = prepare("iteration")
+    reused, current = prepare("repeat")
+    assert not reused["search_id"]
+    assert reused["scope"]["reused_selection_id"] == str(original["id"])
+    assert current.id != previous.id and current.demand_id != previous.demand_id
+    assert [item.facet for item in current.coverage.required] == ["Iteration"]
+    assert current.coverage.synopsis is None
+    assert {item.ref.selection_id for item in current.evidence} == {current.id}
+    assert {item.ref.block_id for item in current.evidence} == {
+        ref.block_id for ref in previous.coverage.required[0].evidence
+    }
+    expanded, checked = prepare("extend")
+    assert expanded["search_id"] and "reused_selection_id" not in expanded["scope"]
+    assert [item.facet for item in checked.coverage.required] == ["Iteration", "Break"]
+
+
 def test_node_requests_keep_stable_prefixes_across_questions_and_search_states(
     database, session, consumer,
 ):
@@ -240,25 +290,29 @@ def test_node_requests_keep_stable_prefixes_across_questions_and_search_states(
         author, reviewer = sent
         authors.append(author["messages"])
         raw = reviewer["messages"][-1]["content"]
-        reviews.append(raw)
+        reviews.append(reviewer)
         payload = json.loads(raw)
         evidence = payload["turn_evidence"]
         assert list(payload)[-2:] == ["candidate", "candidate_call_id"]
-        assert list(evidence)[-2:] == ["learner_messages", "origin"]
+        assert list(evidence)[-2:] == ["origin", "learner_messages"]
         assert evidence["learner_messages"] == [question]
-        assert evidence["origin"]["turn_id"] == str(turn.turn_id)
+        assert evidence["origin"] == {"kind": "learner_message"}
+        with database.transaction(snapshot=True) as connection:
+            stored = Deliveries(connection).for_run(turn.run_id)["candidate_input"]
+        assert stored["origin"]["turn_id"] == str(turn.turn_id)
 
     assert authors[0][0] == authors[1][0] == authors[2][0]
-    materials = [json.loads(messages[1]["content"].removeprefix(CONTEXT_PREFIX))["materials"]
-                 for messages in authors]
+    materials = [course_payload({"messages": messages})["materials"] for messages in authors]
     assert "material_preparation" not in materials[0]
     assert materials[2]["material_preparation"]["status"] == "search_exhausted"
-    initial = json.loads(reviews[0])["turn_evidence"]
+    initial = course_payload(reviews[0])["turn_evidence"]
     assert initial["materials"]["bound_materials"]
-    stable = {key: initial[key] for key in ("materials", "node")}
-    prefix = '"turn_evidence":' + json.dumps(stable, ensure_ascii=False, separators=(",", ":"))[:-1]
-    before, marker, _ = reviews[0].partition(prefix + ",")
-    assert marker and reviews[1].startswith(before + marker)
+    again = course_payload(reviews[1])["turn_evidence"]
+    assert initial["node"]["confirmed_node"] == again["node"]["confirmed_node"]
+    first, second = (wire["messages"] for wire in reviews[:2])
+    assert first[0] == second[0]
+    prefix, marker, _ = first[-1]["content"].partition(',"workspace":')
+    assert marker and second[-1]["content"].startswith(prefix + marker)
 
 
 @pytest.mark.parametrize("supply", ["partial_reading", "checked_excerpt", "bound_book",
@@ -329,7 +383,7 @@ def test_node_teaches_with_available_material_or_an_original_example(
     history = tutor.turn_history(session.token, conversation.id)
     assert next(item for item in history if item.id == turn.turn_id).assistant_text == reply
     author, reviewer = requests
-    facts = json.loads(author["messages"][1]["content"].removeprefix(CONTEXT_PREFIX))
+    facts = course_payload(author)
     assert "an example you design" in author["messages"][0]["content"]
     if supply == "partial_reading":
         assert facts["materials"]["material_goal_coverage"]["status"] == "partial"
@@ -346,7 +400,7 @@ def test_node_teaches_with_available_material_or_an_original_example(
         }
     else:
         assert not cited and not facts["materials"].get("bound_materials")
-    review = json.loads(reviewer["messages"][-1]["content"])["turn_evidence"]
+    review = course_payload(reviewer)["turn_evidence"]
     assert review["learner_messages"] == [question]
     assert review["materials"].get("material_citations", []) == cited
     with database.transaction() as connection:

@@ -482,7 +482,15 @@ def test_native_full_capability_run_fits_original_budget_without_weakening_valid
             REGISTRY[name].arguments.model_json_schema()
         )
     tools = {item["function"]["name"]: item["function"]["parameters"] for item in calls[0]["tools"]}
-    assert "LearningCompositionV2" in tools["prepare_learning_composition"]["$defs"]
+    index = tools["prepare_learning_composition"]["$defs"]
+    assert "LearningCompositionV2" not in index
+    props = index["CompositionWireComponent"]["properties"]
+    assert "get_learning_component_contracts" in props["props"]["description"]
+    assert "AlgorithmPlayer" in props["component"]["enum"]
+    base = REGISTRY["prepare_learning_composition"]
+    assert "LearningCompositionV2" in base.wire()["function"]["parameters"]["$defs"]
+    with pytest.raises(ValidationError):
+        base.validate({"command_key": "strict-component-props", "definition": invalid})
     for name in names - {"prepare_learning_composition"}:
         if not name.startswith("prepare_learning_"):
             continue

@@ -11,12 +11,13 @@ from test_multilanguage_runner import engineering_release
 from test_multilanguage_runner import runner as runner
 from test_node_teaching_pacing import deliver, greeting_editor
 from test_node_teaching_pacing import node_scene as node_scene
-from test_teaching_delivery import body, drain, provider, report
+from test_teaching_delivery import body, course_payload, drain, provider, report, scope_decision
 from test_tutor_runtime import response
 from test_tutor_runtime import setup_tutor as setup_tutor
 
 from leornian.agent_runtime.contracts import TurnAccepted
 from leornian.agent_runtime.gateway import ChatCompletionsGateway
+from leornian.agent_runtime.loop import AgentLoop
 from leornian.bootstrap.example_runs import ExampleRuns
 from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
 from leornian.bootstrap.journey import JourneyWorkflow
@@ -68,9 +69,9 @@ def runnable_greeting(node_scene, session, database, request):
     )
     delivered = drain(tutor, settings, TurnAccepted(**accepted.json()), gateway, session.token)
     assert delivered.status == "accepted"
-    authored = json.loads(calls[0]["messages"][1]["content"].removeprefix(CONTEXT_PREFIX))
+    authored = course_payload(calls[1])
     assert authored["workspace"]["learner_example_run_languages"] == [language]
-    review = json.loads(calls[-1]["messages"][-1]["content"])
+    review = course_payload(calls[-1])
     for facts in (authored, review["turn_evidence"]):
         assert facts["workspace"]["example_run_surface"] == example_surface(capability).model_dump()
     assert review["turn_evidence"]["selected_artifact"]["example_runners"] == {
@@ -244,7 +245,13 @@ def test_anchor_question_uses_current_controls_and_only_pre_question_run_facts(
     def handle(request):
         wire = json.loads(request.content)
         wires.append(wire)
-        if len(wires) == 1:
+        if decide := scope_decision(wire):
+            schema, _ = json.JSONDecoder().raw_decode(
+                wire["messages"][0]["content"].split(" Schema: ", 1)[1],
+            )
+            assert schema["properties"]["surface"]["enum"] == ["conversation", "quiet", "anchor"]
+            reply = decide
+        elif len(wires) == 2:
             reply = response()
         elif "Independently review" in wire["messages"][0]["content"]:
             reply = body(json.dumps(report(json.loads(wire["messages"][-1]["content"]))))
@@ -257,9 +264,9 @@ def test_anchor_question_uses_current_controls_and_only_pre_question_run_facts(
 
     gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))
     delivered = drain(tutor, settings, TurnAccepted(**submitted.json()), gateway, session.token)
-    assert delivered.status == "accepted" and len(wires) == 3
-    review = json.loads(wires[-1]["messages"][-1]["content"])
-    initial = json.loads(wires[0]["messages"][1]["content"].removeprefix(CONTEXT_PREFIX))
+    assert delivered.status == "accepted" and len(wires) == 4
+    review = course_payload(wires[-1])
+    initial = course_payload(wires[1])
     assert "actual_author_input" not in review and "composition_checks" not in review
     assert review["turn_evidence"]["learner_messages"] == ["怎么会说这个名字没定义？"]
     for facts in (initial, review["turn_evidence"]):
@@ -281,7 +288,7 @@ def test_anchor_question_uses_current_controls_and_only_pre_question_run_facts(
                        for row in observed["by_outcome"])
         else:
             assert "example_runners" not in anchor and "example_runs" not in facts["observations"]
-    result = json.loads(next(msg["content"] for msg in wires[1]["messages"]
+    result = json.loads(next(msg["content"] for msg in wires[2]["messages"]
                              if msg["role"] == "tool"))
     assert result == {"relative_to": "initial_node_turn", "changes": []}
     assert "tool_observations" not in review["turn_evidence"]
@@ -289,6 +296,59 @@ def test_anchor_question_uses_current_controls_and_only_pre_question_run_facts(
     assert all(value not in serialized for value in (
         "private_draft", "private_input", "private_output", "private_diagnostic", later,
     ))
+
+
+@pytest.mark.parametrize("node_scene", ["python-standard.v1"], indirect=True)
+def test_corrective_hint_is_withdrawn_if_the_learner_fixed_the_example_during_review(
+    node_scene, runnable_greeting, session, database,
+):
+    client, session_path, focus, conversation, tutor, settings = node_scene
+    _, release, artifact, root = runnable_greeting
+    journey = JourneyWorkflow(database)
+
+    def run(code, exit_code):
+        command = {"command_id": str(uuid4()), "component_id": "greeting_editor",
+                   "expected_artifact_revision": artifact["revision"], "language": "python",
+                   "code": code, "stdin": ""}
+        assert client.post(root + "/example-runs", json=command).status_code == 202
+        job = journey.claim("debug-runner", [ProjectEnvironment(**release.environment())])
+        journey.report(job.job_id, RunnerReport(claim_token=job.claim_token, cases=[{
+            "outcome": "completed", "exit_code": exit_code, "stdout": "", "stderr": "",
+        }]))
+        return command["command_id"]
+
+    failure = run("print(missing)", 1)
+    work = client.post(f"/v1/conversations/{conversation.id}/turns",
+                       headers={"Idempotency-Key": str(uuid4())}, json={
+                           "text": "没有跑通，只给个方向", "focus": focus, "node_pacing": True,
+                           "teaching_session_revision": client.get(session_path).json()["revision"],
+                           "presentation_capabilities": {"versions": ["learning_composition.v2"],
+                                                         "actions": ["learning_example_runs.v1"]},
+                       })
+    accepted = TurnAccepted(**work.json())
+    draft = {"text": "先看看传入的名字在哪里定义。", "interaction": {"type": "none"},
+             "pacing": {"next_step": "wait_for_reply", "resume_at": "变量名"},
+             "debug_help": {"mode": "hint", "source": "request", "quote": "只给个方向",
+                            "failed_run_id": failure}}
+    gateway, _, _ = provider(settings, json.dumps(draft), scope={
+        "surface": "quiet", "debug_help": {
+            "fallback": "hint", "request": {"mode": "hint", "quote": "只给个方向"},
+            "failed_run_id": failure,
+        }, "observation": {"offer_quote": None, "limit_quote": None, "uncertain": False,
+                           "reason": "学员主动选择方向。"},
+    })
+    AgentLoop(tutor, gateway).run(accepted.run_id)
+    AgentLoop(tutor, gateway).run(accepted.run_id)
+    assert tutor.delivery_task(session.token, accepted.delivery_task_id).status == "checking"
+    run("print('fixed')", 0)
+    AgentLoop(tutor, gateway).run(accepted.run_id)
+    assert tutor.delivery_task(session.token, accepted.delivery_task_id).status == "superseded"
+    with database.transaction(snapshot=True) as connection:
+        state = connection.execute(
+            "SELECT assistant_text,debug_help_choice FROM tutor.turns WHERE id=%s",
+            (accepted.turn_id,),
+        ).fetchone()
+    assert state == {"assistant_text": None, "debug_help_choice": None}
 
 
 @pytest.mark.parametrize(("node_scene", "share"), [
@@ -387,9 +447,9 @@ def test_next_node_uses_only_attributed_example_code(
               "pacing": {"next_step": "can_continue", "resume_at": "变量"}}
     gateway, sent, _ = provider(settings, author=json.dumps(answer))
     accepted = drain(tutor, settings, TurnAccepted(**asked), gateway, session.token)
-    assert accepted.status == "accepted" and len(sent) == 2
-    author = json.loads(sent[0]["messages"][1]["content"].removeprefix(CONTEXT_PREFIX))
-    review = json.loads(sent[1]["messages"][-1]["content"])["turn_evidence"]
+    assert accepted.status == "accepted" and len(sent) == 3
+    author = course_payload(sent[1])
+    review = course_payload(sent[2])["turn_evidence"]
     work = author["observations"]["project_state"]["example_work"]
     assert work == review["observations"]["project_state"]["example_work"]
     assert all(("example_run_surface" in facts["workspace"]) == (not share)

@@ -101,8 +101,10 @@ def test_text_preparation_deduplicates_and_is_not_a_corpus_release(
         assert row["input_text"] is None and "text" not in row["request_identity"]["material"]
     service.execute(job.id)
     waiting = service.job(session.token, job.id)
-    assert waiting.state == "waiting_config"
-    assert waiting.reason_code == "model_unavailable"
+    assert demand.index_mode == "lexical"
+    assert waiting.state == "waiting_dependency"
+    assert waiting.reason_code == "coverage_gap"
+    assert waiting.issues == ["Iteration over a sequence"]
     assert waiting.document_id == prepared.document_id
 
 
@@ -315,13 +317,13 @@ def test_relay_filters_future_jobs_before_limiting(database, session, intake_set
     service.cancel(session.token, second.id)
 
 
-def test_backend_readiness_requires_the_material_job_migration(database, monkeypatch):
+def test_backend_readiness_requires_the_learning_profiles_migration(database, monkeypatch):
     assert database.ready()
     connection = Mock()
     connection.execute.return_value.fetchone.return_value = {"ok": False}
     monkeypatch.setattr(database, "transaction", lambda: nullcontext(connection))
     assert not database.ready()
-    assert "version = '0066'" in connection.execute.call_args.args[0]
+    assert "version = '0101'" in connection.execute.call_args.args[0]
 
 
 def test_api_returns_durable_task_and_reads_do_not_parse(database, session, intake_setup):

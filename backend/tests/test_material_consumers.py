@@ -82,6 +82,42 @@ def draft(consumer, session):
     return plan, accepted, sent
 
 
+def test_dt_node_binding_scope_and_original_receipt(database, workflow, session, consumer):
+    from fastapi.testclient import TestClient
+
+    from leornian.entrypoints.api import create_app
+
+    tutor, _, _, materials, goal, version, _, _, _ = consumer
+    plan, _, _ = draft(consumer, session)
+    tutor.confirm_plan(session.token, plan.id, 1)
+    client = TestClient(create_app(Settings(database_url=database.url)))
+    headers = {"Authorization": f"Bearer {session.token}"}
+    documents = client.get(f"/v1/goals/{goal.id}/materials", headers=headers).json()
+    assert any(d["document_id"] == str(version.document_id) for d in documents)
+    refs = [b.ref for b in materials.blocks(session.token, version.document_id, 1, "lesson").blocks]
+    scope = dict(goal_id=str(goal.id), plan_id=str(plan.id), plan_revision=1,
+                 node_key="iteration", purpose="lesson")
+    key = str(uuid4())
+    body = dict(**scope, expected_binding_revision=0, refs=[refs[0].model_dump(mode="json")])
+    first = client.post("/v1/material-bindings", headers={**headers, "Idempotency-Key": key},
+                        json=body)
+    assert first.is_success, first.text
+    body.update(expected_binding_revision=1, refs=[r.model_dump(mode="json") for r in refs[:2]])
+    latest = client.post(
+        "/v1/material-bindings", headers={**headers, "Idempotency-Key": str(uuid4())}, json=body,
+    )
+    assert latest.is_success, latest.text
+    listed = client.get("/v1/material-bindings", params=scope, headers=headers).json()
+    assert listed == [latest.json()]
+    assert client.get("/v1/material-bindings", params={**scope, "purpose":"teaching"},
+                      headers=headers).json() == []
+    receipt = f"/v1/material-bindings/commands/{key}"
+    assert client.get(receipt, headers=headers).json() == first.json()
+    foreign = workflow.create_session("Other learner")
+    other = client.get(receipt, headers={"Authorization": f"Bearer {foreign.token}"})
+    assert other.status_code == 404
+
+
 def test_plan_and_lesson_consume_exact_material_citations_with_automatic_demands(
     database, workflow, session, consumer
 ):
@@ -149,9 +185,11 @@ def test_plan_and_lesson_consume_exact_material_citations_with_automatic_demands
     advance_consumer_materials(database, session, settings, goal.id)
     gateway, wires, _ = provider(settings)
     assert drain(tutor, settings, turn, gateway, session.token).status == "accepted"
-    context = json.loads(
-        wires[0]["messages"][1]["content"].removeprefix("Learning context (data): ")
-    )
+    prefix = "Learning context (data): "
+    context, = [
+        json.loads(message["content"].removeprefix(prefix))
+        for message in wires[0]["messages"] if message["content"].startswith(prefix)
+    ]
     assert context["node"]["selected_lesson"]["id"] == str(saved.id)
     citations = context["materials"]["material_citations"]
     assert citations and all(c["purpose"] == "teaching" for c in citations)

@@ -270,6 +270,13 @@ def test_direct_answer_rollback_then_original_answer_preserves_assistance(
     assert answered.component_bindings[0].result.correct
     assert answered.component_bindings[0].assistance_receipt == reference
     assert not workflow.snapshot(session.token).node_progress
+    from leornian.bootstrap.learning_evidence import LearningEvidenceWorkflow
+
+    course = workflow.snapshot(session.token).plans[0].active
+    profile = LearningEvidenceWorkflow(database).profile(session.token, course.id)
+    _, independence, collaboration, outcome = profile.nodes[0].dimensions
+    assert reference.id in {r.receipt_id for r in collaboration.evidence}
+    assert not independence.evidence and outcome.evidence
 
 
 @pytest.mark.parametrize("assisted_setup", ["choice"], indirect=True)

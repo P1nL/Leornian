@@ -6,6 +6,7 @@ from uuid import UUID
 
 from leornian.platform.config import Settings
 from leornian.platform.database import Database
+from leornian.platform.diagnostics import configure_logging, event
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,8 @@ def relay_runs_once(database: Database, publish: Callable[[UUID], None], seconds
         ).fetchall()
         for row in rows:
             # Wakeups request coordination only. Runtime rechecks leases and call facts.
-            publish(row["run_id"])
+            result = publish(row["run_id"])
+            event("relay.teach_enqueued", run_id=row["run_id"], task_id=getattr(result, "id", None))
             connection.execute(
                 "UPDATE runtime.wakeups SET published_at = now(), "
                 "delivery_count = delivery_count + 1 "
@@ -154,16 +156,18 @@ def relay_material_updates_once(database, publish, seconds=15):
         return len(rows)
 
 
-def main() -> None:
+def main(stopped=None) -> None:
     # Composition belongs to entrypoints, not the shared relay implementation.
     from leornian.bootstrap.automatic_supply import AutomaticSupply
     from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
+    from leornian.bootstrap.handbook_jobs import HandbookJobs
     from leornian.bootstrap.journey import JourneyWorkflow
     from leornian.bootstrap.material_discovery import scan_material_discovery_once
     from leornian.bootstrap.material_intake import MaterialIntakeWorkflow
     from leornian.bootstrap.material_repreparations import MaterialRepreparationWorkflow
     from leornian.bootstrap.material_sources import scan_material_sources_once
     from leornian.bootstrap.model_tests import ModelTestWorkflow
+    from leornian.bootstrap.note_suggestions import NoteSuggestions
     from leornian.bootstrap.proactive_teaching import ProactiveTeachingWorkflow
     from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
     from leornian.bootstrap.tutor import TutorWorkflow
@@ -171,20 +175,22 @@ def main() -> None:
         check_material_source,
         create_goal,
         discover_material,
+        organize_handbook,
         prepare_material,
         prepare_material_update,
         review_material_change,
         search_material,
+        suggest_note,
         teach,
         test_model_connection,
     )
 
     settings = Settings()
     database = Database(settings.database_url)
-    stopped = threading.Event()
+    stopped = stopped if stopped is not None else threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
-    logging.basicConfig(level=logging.INFO)
+    configure_logging("relay")
 
     def publish(event_id: UUID) -> None:
         create_goal.apply_async(args=[str(event_id)], retry=False, delivery_mode=2)
@@ -230,6 +236,18 @@ def main() -> None:
                     args=[str(test_id)],
                     retry=False,
                     delivery_mode=2,
+                ),
+                settings.redispatch_seconds,
+            )
+            NoteSuggestions(database, settings).relay(
+                lambda request_id: suggest_note.apply_async(
+                    args=[str(request_id)], retry=False, delivery_mode=2,
+                ),
+                settings.redispatch_seconds,
+            )
+            HandbookJobs(database, settings).relay(
+                lambda job_id: organize_handbook.apply_async(
+                    args=[str(job_id)], retry=False, delivery_mode=2,
                 ),
                 settings.redispatch_seconds,
             )

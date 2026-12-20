@@ -129,7 +129,9 @@ def test_negative_review_creates_one_changed_successor_and_automatically_publish
         item["prompt"] = "Changed real decision: " + item["prompt"]
     run_model(tutor, settings, summary.pending_run_id, value, observe=observed.append)
     author_context = json.loads(observed[0]["messages"][1]["content"])
-    assert len(author_context["review_feedback"]) == 6
+    assert [report["role"] for report in author_context["review_feedback"]] == ["technical"]
+    assert all(item["verdict"] != "pass" for report in author_context["review_feedback"]
+               for item in report["report"]["items"])
     assert author_context["revision_scope"] == {
         "predecessor_id": str(accepted.pack_id), "automatic": True,
         "instruction_inherited": True, "predecessor_published": False,
@@ -227,6 +229,38 @@ def test_current_authority_is_rechecked_before_automatic_publication(
         ).fetchone()
     assert task["status"] == "waiting"
     assert task["reason"] == ("unauthorized" if revocation == "session" else "source_not_current")
+
+
+def test_automatic_review_payment_rejection_waits_until_explicit_resume(
+    database, session, supply_setup,
+):
+    supply, tutor, settings, _, source = supply_setup
+    accepted = automatic_request(session, supply_setup)
+    run_model(tutor, settings, accepted.run_id, document(source))
+    run_model(tutor, settings, supply.get(session.token, accepted.pack_id).pending_run_id, blind())
+    review_run = supply.get(session.token, accepted.pack_id).pending_run_id
+    rejected = ChatCompletionsGateway(
+        settings,
+        httpx.MockTransport(lambda request: httpx.Response(402, json={"error": "balance"})),
+    )
+    AgentLoop(tutor, rejected).run(review_run)
+    automatic = AutomaticSupply(database, settings)
+    assert automatic.advance(accepted.pack_id) == 0
+    paused = supply.get(session.token, accepted.pack_id)
+    assert paused.automation_status == "waiting" and paused.automation_action == "configure_model"
+    assert automatic.advance(accepted.pack_id) == 0
+    supply.resume_automation(session.token, accepted.pack_id)
+    assert automatic.advance(accepted.pack_id) == 1
+    assert supply.get(session.token, accepted.pack_id).pending_run_id == review_run
+    run_model(tutor, settings, review_run, review())
+    with database.transaction(snapshot=True) as connection:
+        rejected, resumed = connection.execute(
+            "SELECT request,status,http_status FROM runtime.external_calls "
+            "WHERE run_id=%s ORDER BY step", (review_run,),
+        ).fetchall()
+    assert rejected["status"] == "failed_known" and rejected["http_status"] == 402
+    assert resumed["request"]["messages"] == rejected["request"]["messages"]
+    assert child(database, accepted.pack_id) is None
 
 
 def test_automatic_unknown_never_resends_and_cancellation_stops_the_chain(

@@ -4,21 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
-from leornian.bootstrap.journey import JourneyWorkflow
-from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
-from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
-from leornian.bootstrap.tutor import TutorWorkflow
-from leornian.modules.assessment.assistance import PracticeAssistance
-from leornian.modules.tutor.composition_delivery_contracts import (
-    CompositionRespondAction,
-    CompositionRunAction,
-)
-from leornian.modules.tutor.contracts import TeachingFocus, TurnInput
-from leornian.modules.tutor.learning_artifacts import LearningArtifacts
-from leornian.modules.tutor.teaching_session_contracts import (
-    OpenTeachingSession,
-    SetContinuationPolicy,
-)
 from test_composition_practice import current, definition_for, introduce_owned
 from test_composition_practice import owned_setup as owned_setup
 from test_concept_gates import gate_setup as gate_setup
@@ -34,6 +19,22 @@ from test_practice_hints import current as hint_current
 from test_python_execution import owned_claim, program, receipt
 from test_python_execution import python_setup as python_setup
 from test_teaching_delivery import drain, provider
+
+from leornian.bootstrap.journey import JourneyWorkflow
+from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
+from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
+from leornian.bootstrap.tutor import TutorWorkflow
+from leornian.modules.assessment.assistance import PracticeAssistance
+from leornian.modules.tutor.composition_delivery_contracts import (
+    CompositionRespondAction,
+    CompositionRunAction,
+)
+from leornian.modules.tutor.contracts import TeachingFocus, TurnInput
+from leornian.modules.tutor.learning_artifacts import LearningArtifacts
+from leornian.modules.tutor.teaching_session_contracts import (
+    OpenTeachingSession,
+    SetContinuationPolicy,
+)
 
 
 def enable(database, session, conversation_id, focus=None):
@@ -94,6 +95,7 @@ def test_demo_start_end_are_not_completion_and_one_report_continues_without_mast
     assert not snapshot.node_progress and not snapshot.execution_progress
 
 
+@pytest.mark.parametrize("demo_scene", ["two_ports"], indirect=True)
 def test_new_demo_generation_keeps_old_report_but_retires_its_pending_continuation(
     database, session, demo_scene,
 ):
@@ -199,8 +201,9 @@ def test_execution_only_captures_committed_result_and_new_attempt_retires_old_tr
 def test_user_admission_waits_for_original_acceptance_without_conversation_lock_inversion(
     database, session, learning_setup, monkeypatch,
 ):
-    from leornian.modules.tutor.learning_artifact_contracts import RespondAction
     from test_learning_artifacts import introduce
+
+    from leornian.modules.tutor.learning_artifact_contracts import RespondAction
 
     setup = learning_setup
     candidate = selected(session, setup)

@@ -5,10 +5,11 @@ from uuid import uuid4
 import pytest
 from test_dynamic_plans import document
 from test_route_discussion import discuss
-from test_teaching_delivery import drain, provider
+from test_teaching_delivery import course_payload, drain, provider
 from test_teaching_delivery import managed as managed
 from test_tutor_runtime import setup_tutor as setup_tutor
 
+from leornian.bootstrap.route_design import SHARED_DESIGN_RULES
 from leornian.bootstrap.teaching_context import TeachingContext
 from leornian.bootstrap.teaching_delivery import TeachingDelivery
 from leornian.modules.execution.environment_contracts import EngineObservationInput
@@ -27,6 +28,70 @@ def observe(connection, status):
     Environments(connection).observe_engine(EngineObservationInput(
         runner_id="owned-test-controller", status=status, detail="Actual test observation",
     ))
+
+
+def test_planner_shares_only_identical_recipe_fields_and_keeps_current_readiness():
+    recipes = [
+        {"recipe_id": "one", "cost": "free", "install_location": "local", "services": []},
+        {"recipe_id": "two", "cost": "paid", "install_location": "local", "services": ["db"]},
+    ]
+    context = {"goal": {"title": "Read code"}, "execution_environments": {
+        "engine": {"status": "stopped"}, "recipes": recipes, "automatic_recipe_ids": ["one"],
+    }}
+    role = Tutor(None).planning_role(context, SimpleNamespace(user_text="Read only."))
+    facts = json.loads(role.messages[1]["content"])
+    assert next(iter(facts)) == "execution_environments"
+    catalog = facts["execution_environments"]
+    assert next(iter(catalog)) == "recipes"
+    defaults = catalog.pop("recipe_defaults")
+    assert defaults == {"install_location": "local"}
+    assert all(not defaults.keys() & item.keys() for item in catalog["recipes"])
+    catalog["recipes"] = [{**defaults, **item} for item in catalog["recipes"]]
+    assert facts == context
+    assert role.messages[2]["content"] == "Read only."
+
+
+def test_direct_python_trace_uses_one_recipe_without_requiring_external_reading(
+    managed, session, workflow,
+):
+    from leornian.bootstrap.material_consumers import node_evidence_level
+    from leornian.modules.learning.planning import Plans
+
+    tutor, settings, conversation = managed
+    request = tutor.submit_plan(
+        session.token, conversation.id, str(uuid4()),
+        PlanningInput(text="Trace a Python loop without external readings.", expected_revision=0),
+    )
+    draft = {
+        "title": "Trace a sum", "summary": "Trace the updates and check one example.",
+        "assumptions": ["Only built-in arithmetic is needed."],
+        "environment_recipes": ["python-standard.v1"],
+        "curriculum": {
+            "basis": "model_knowledge", "texts": [], "technologies": [{"name": "Python"}],
+            "learning_design": {"mode": "capability", "framework": "concept",
+                                "outcome": "Explain the result after changing the initial sum."},
+        },
+        "nodes": [{
+            "key": "trace", "title": "Loop", "objective": "Trace a running total.",
+            "estimated_minutes": 15, "competencies": [{
+                "name": "Trace updates", "depth": 3, "priority": "core",
+                "responsibility": "independent", "evidence": "Explain each updated total.",
+                "definition_id": "concept.application", "definition_version": "1",
+            }],
+        }],
+    }
+    gateway, sent, _ = provider(settings, author=json.dumps(draft))
+    assert drain(tutor, settings, request, gateway, session.token).status == "accepted"
+    assert len(sent) == 2
+    assert "Use concept for standalone code" in sent[0]["messages"][0]["content"]
+    for wire in sent:
+        assert "infers a sole curriculum technology" in str(wire["messages"])
+    plan, = workflow.snapshot(session.token).plans
+    document = plan.latest.document
+    node, = document.nodes
+    assert not document.curriculum.project and node.material_plan is None
+    assert Plans.node_material_plan(document, node)["technologies"][0]["name"] == "Python"
+    assert node_evidence_level(document, node) == "none"
 
 
 @pytest.fixture
@@ -54,8 +119,11 @@ def first_program(managed, session, workflow):
         "text": "Here is the complete proposed route.", "route": route,
     }))
     assert drain(tutor, settings, proposed, gateway, session.token).status == "accepted"
-    assert SANDBOX_PLANNING_POLICY in sent[0]["messages"][0]["content"]
-    assert INTERACTIVE_TEACHING_POLICY not in sent[0]["messages"][0]["content"]
+    planning_instructions = "\n".join(
+        message["content"] for message in sent[0]["messages"] if message["role"] == "system"
+    )
+    assert SHARED_DESIGN_RULES in planning_instructions
+    assert INTERACTIVE_TEACHING_POLICY not in planning_instructions
     plan = workflow.snapshot(session.token).plans[0]
     assert plan.active is None
     tutor.confirm_plan(session.token, plan.id, plan.latest.revision)
@@ -86,11 +154,7 @@ def test_first_program_author_and_review_get_small_steps_and_actual_sandbox_stat
     author = sent[0]["messages"][0]["content"]
     assert INTERACTIVE_TEACHING_POLICY in author
     assert SANDBOX_LEARNING_POLICY in author
-    context = json.loads(next(
-        message["content"].removeprefix("Learning context (data): ")
-        for message in sent[0]["messages"]
-        if message["content"].startswith("Learning context (data): ")
-    ))
+    context = course_payload(sent[0])
     assert context["node"]["confirmed_node"]["objective"] == plan.latest.document.nodes[0].objective
     environments = context["workspace"]["execution_environments"]
     assert environments["engine"]["status"] == engine_status
@@ -99,7 +163,7 @@ def test_first_program_author_and_review_get_small_steps_and_actual_sandbox_stat
     assert environments["usable_environments"] == []
     assert environments["demands"] == []
     assert any(item["recipe_id"] == "python-standard.v1" for item in environments["recipes"])
-    review = json.loads(sent[1]["messages"][-1]["content"])
+    review = course_payload(sent[1])
     assert review["teaching_turn_checks"] == INTERACTIVE_TEACHING_POLICY
     assert review["execution_environment_checks"] == SANDBOX_LEARNING_POLICY
     assert review["candidate"] == reply

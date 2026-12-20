@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 from test_concept_gates import gate_setup as gate_setup
 from test_dynamic_plans import document, run
 from test_dynamic_plans import setup_planner as setup_planner
@@ -14,6 +15,8 @@ from test_python_execution import python_setup as python_setup
 from test_python_practice import complete
 from test_python_practice import practice_setup as practice_setup
 
+from leornian.agent_runtime.course_prompt import APPEND_ONLY_HISTORY_LAYOUT
+from leornian.agent_runtime.tools import CourseContextRead
 from leornian.bootstrap.teaching_context import TeachingContext
 from leornian.bootstrap.teaching_memory import TeachingMemory, encoded_size
 from leornian.modules.assessment.python_contracts import PythonPracticeSubmission
@@ -27,6 +30,7 @@ from leornian.modules.learning.planning import Plans
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.contracts import PlanningInput, TeachingFocus
 from leornian.modules.tutor.infrastructure import PgTutorStore
+from leornian.modules.tutor.learning_memory import LearningMemory
 from leornian.modules.tutor.route_requirements import RouteRequirementChange, RouteRequirements
 from leornian.shared_kernel.errors import BusinessError
 
@@ -210,6 +214,189 @@ def test_large_history_fits_budget_and_retains_exact_references(memory_setup):
         item["excerpt"]["truncated"] and item["excerpt"]["start"] == 0
         for item in memory["delivered_teaching"][0]["extracts"]
     )
+
+
+def test_continuous_history_appends_full_public_dialogue_across_node_revisits(memory_setup):
+    state = memory_setup
+    state.focus = state.focus.model_copy(update={"node_key": "paths"})
+    question = "Exact learner input " * 80
+    reply = "Exact published teaching " * 160
+    first = [save_turn(state, text=f"{index} {question}", reply=f"{index} {reply}")
+             for index in range(3)]
+    before = save_turn(state, node="paths", complete=False)
+    initial, initial_manifest = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=before, max_chars=4500,
+    )
+    assert [item["turn_id"] for item in initial["conversation_history"]] == [
+        str(turn_id) for turn_id in first
+    ]
+    assert initial["conversation_history"][0]["learner_text"] == f"0 {question}"
+    assert initial["conversation_history"][0]["tutor_text"] == f"0 {reply}"
+    assert len(initial_manifest["turn_ids"]) == 2
+    assert initial_manifest["conversation_history_version"] == 1
+    assert list(initial["teaching_events"]) == [str(first[0])]
+    later = [
+        save_turn(state, text="Another exact request.", reply="Another published reply."),
+        save_turn(state, node="organizer", text="Later node request.", reply="Later node reply."),
+    ]
+    current = save_turn(state, node="paths", complete=False)
+    following, manifest = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current, max_chars=4500,
+    )
+    history = following["conversation_history"]
+    assert history[:len(first)] == initial["conversation_history"]
+    assert [item["turn_id"] for item in history] == [str(turn_id) for turn_id in [*first, *later]]
+    assert history[-1]["focus"]["node_key"] == "organizer"
+    assert {str(turn_id) for turn_id in [*first, *later]} <= set(manifest["prior_turn_ids"])
+
+
+def test_continuous_history_obeys_publication_passage_revision_and_branch_boundaries(memory_setup):
+    state = memory_setup
+    at = datetime.now(UTC) - timedelta(minutes=5)
+    old = save_turn(state, reply="VISIBLE EARLIER REPLY", at=at)
+    selected = save_turn(state, reply="PASSAGE-BOUND REPLY", at=at + timedelta(seconds=10))
+    late = save_turn(state, reply="PUBLISHED AFTER REQUEST", at=at + timedelta(seconds=20))
+    save_turn(state, reply="UNPUBLISHED REPLY", complete=False, at=at + timedelta(seconds=30))
+    save_turn(state, reply="OTHER PLAN REVISION", revision=2, at=at + timedelta(seconds=40))
+    current = save_turn(state, node="organizer", complete=False, at=at + timedelta(minutes=1))
+    save_turn(state, reply="LATER REQUEST", at=at + timedelta(minutes=2))
+    passage = {
+        "document_id": str(uuid4()), "document_revision": 1, "block_id": str(uuid4()),
+        "span": {"start": 0, "end": 10}, "content_digest": "0" * 64,
+    }
+    with state.database.transaction() as connection:
+        connection.execute("UPDATE tutor.turns SET selected_passage=%s WHERE id=%s",
+                           (Jsonb(passage), selected))
+        connection.execute("UPDATE tutor.turns SET completed_at=%s WHERE id=%s",
+                           (at + timedelta(minutes=2), late))
+    memory, manifest = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    assert [item["turn_id"] for item in memory["conversation_history"]] == [str(old)]
+    assert memory["conversation_history"][0]["tutor_text"] == "VISIBLE EARLIER REPLY"
+    assert manifest["prior_turn_ids"] == [str(old)]
+    with state.database.transaction() as connection:
+        assert LearningMemory(connection).delivered(
+            state.actor, state.conversation.id, state.focus, branch_id=uuid4(),
+            before_turn_id=current, node_dialogue=True, all_history=True,
+        ) == []
+
+
+def test_continuous_history_rechecks_revoked_sources_after_recent_window_moves(memory_setup):
+    state = memory_setup
+    ids = [save_turn(state, reply=f"EARLIER AUTHORIZED REPLY {index}") for index in range(4)]
+    current = save_turn(state, node="organizer", complete=False)
+    memory, frozen = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    assert [item["turn_id"] for item in memory["conversation_history"]] == [
+        str(turn_id) for turn_id in ids
+    ]
+    with state.database.transaction() as connection:
+        Knowledge(connection).revoke(state.actor, state.sources[0].id, 1)
+    fresh, manifest = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    assert fresh["conversation_history"] == []
+    assert fresh["teaching_events"] == {}
+    assert manifest["conversation_history_version"] == 1
+    assert manifest["prior_turn_ids"] == []
+    with state.database.transaction() as connection:
+        with pytest.raises(BusinessError, match=".+"):
+            TeachingMemory.require_current_in(
+                connection, state.actor, state.conversation.goal_id, frozen,
+            )
+
+
+def test_continuous_history_binds_node_sources_beyond_the_current_route_node(
+    memory_setup, monkeypatch,
+):
+    state = memory_setup
+    state.focus = state.focus.model_copy(update={"node_key": "paths"})
+    old = save_turn(state, node="organizer", reply="PUBLISHED LATER-NODE REPLY")
+    current = save_turn(state, node="paths", complete=False)
+
+    def public_turn(connection, actor, goal_id, row, delivery, node, run_id):
+        return {
+            "turn_id": str(row["id"]), "completed_at": row["completed_at"].isoformat(),
+            "focus": row["context_focus"], "sources": [], "material_citations": [],
+        }
+
+    monkeypatch.setattr(TeachingMemory, "_turn", staticmethod(public_turn))
+    memory, frozen = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    assert memory["conversation_history"][0]["turn_id"] == str(old)
+    assert {"source_id": str(state.sources[1].id), "revision": 1} in frozen["sources"]
+    with state.database.transaction() as connection:
+        Knowledge(connection).revoke(state.actor, state.sources[1].id, 1)
+    fresh, _ = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    assert fresh["conversation_history"] == []
+    with state.database.transaction() as connection:
+        with pytest.raises(BusinessError, match=".+"):
+            TeachingMemory.require_current_in(
+                connection, state.actor, state.conversation.goal_id, frozen,
+            )
+
+
+@pytest.mark.parametrize("revoked_source", [0, 1])
+@pytest.mark.parametrize(
+    "layout", ["append-only-history.v9", "append-only-history.v10", "append-only-history.v11",
+               "append-only-history.v12", "append-only-history.v13", "append-only-history.v14",
+               "append-only-history.v15", "append-only-history.v16", APPEND_ONLY_HISTORY_LAYOUT],
+)
+def test_published_recall_reads_only_frozen_cross_node_origins_with_current_permission(
+    memory_setup, monkeypatch, revoked_source, layout,
+):
+    from leornian.bootstrap import course_context_recall
+
+    state = memory_setup
+    old = save_turn(state, reply="EXACT CROSS-NODE ORIGINAL")
+    current = save_turn(state, node="organizer", complete=False)
+    _, memory = build(
+        state, node_dialogue=True, continuous_history=True, before_turn_id=current,
+    )
+    task = {
+        "id": uuid4(), "author_messages": [],
+        "context_manifest": {"node_turn_contract": 1, "learning_memory": memory},
+    }
+    frozen = SimpleNamespace(context_manifest={
+        **task["context_manifest"], "course_prompt_layout": layout,
+    })
+    monkeypatch.setattr(course_context_recall.Runs, "latest", lambda *_: frozen)
+    monkeypatch.setattr(course_context_recall.Runs, "turn_run_ids", lambda *_: {})
+    monkeypatch.setattr(course_context_recall.Deliveries, "for_run", lambda *_: task)
+    rebound = []
+    monkeypatch.setattr(
+        course_context_recall.Deliveries, "context",
+        lambda self, task_id, messages, manifest: rebound.append(manifest),
+    )
+    row = {"id": uuid4(), "input_ref": current}
+    args = CourseContextRead(turn_id=old)
+    with state.database.transaction() as connection:
+        result = course_context_recall.recall(
+            connection, state.actor, state.conversation, row, state.focus, args,
+        )
+        assert result["text"] == "EXACT CROSS-NODE ORIGINAL"
+        assert rebound[-1]["course_recall"]["turn_ids"] == [str(old)]
+        listing = course_context_recall.recall(
+            connection, state.actor, state.conversation, row, state.focus,
+            CourseContextRead(query="CROSS-NODE"),
+        )
+        assert listing["items"] == []
+        frozen.context_manifest["course_prompt_layout"] = "stable-history.v8"
+        with pytest.raises(BusinessError, match="No permitted original"):
+            course_context_recall.recall(
+                connection, state.actor, state.conversation, row, state.focus, args,
+            )
+        frozen.context_manifest["course_prompt_layout"] = layout
+        Knowledge(connection).revoke(state.actor, state.sources[revoked_source].id, 1)
+        with pytest.raises(BusinessError, match=".+"):
+            course_context_recall.recall(
+                connection, state.actor, state.conversation, row, state.focus, args,
+            )
 
 
 def test_actual_submitted_code_and_failed_result_obey_the_request_boundary(

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from uuid import uuid4
 
 import httpx
@@ -10,6 +11,7 @@ from test_material_sources_and_goals import source_case as source_case
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_discovery import MaterialDiscoveryWorkflow
 from leornian.bootstrap.material_recovery import MaterialRecoveryWorkflow
+from leornian.bootstrap.material_sources import MaterialSourceWorkflow
 from leornian.bootstrap.material_web import MaterialWebWorkflow
 from leornian.bootstrap.model_configuration import ModelConfigurationWorkflow
 from leornian.modules.identity.application import Identity
@@ -21,12 +23,13 @@ from leornian.platform.material_search_configuration import TavilyConfigurationI
 from leornian.shared_kernel.errors import BusinessError
 
 
-def setup_search(database, session, source_case, *, examples=False):
+def setup_search(database, session, source_case, *, examples=False, legacy=True):
     _workflow, settings, source, _key = source_case
-    config = ModelConfigurationWorkflow(database, settings)
-    config.save_tavily(session.token, TavilyConfigurationInput(
-        expected_revision=0, enabled=True, api_key="tvly-owned-test-key",
-    ))
+    if legacy:
+        config = ModelConfigurationWorkflow(database, settings)
+        config.save_tavily(session.token, TavilyConfigurationInput(
+            expected_revision=0, enabled=True, api_key="tvly-owned-test-key",
+        ))
     with database.transaction() as connection:
         demand = MaterialIntake(connection).ensure_consumer_demand(
             session.actor, f"planning-batch:{uuid4()}",
@@ -392,3 +395,48 @@ def test_manual_repair_rebinds_only_unsent_search_after_key_change(
         ).fetchall()
     assert len(calls) == 2 and all(call["status"] == "prepared" for call in calls)
     assert next(call for call in calls if call["id"] == original)["retired"]
+
+
+@pytest.mark.parametrize("was_sent", [False, True])
+def test_dt_takeover_of_legacy_extraction_preserves_uncertain_dispatch(
+    database, session, source_case, tmp_path, was_sent,
+):
+    _, settings, source, _ = source_case
+    config = ModelConfigurationWorkflow(database, settings)
+    config.save_tavily(session.token, TavilyConfigurationInput(
+        expected_revision=0, enabled=True, api_key="test-legacy-extract",
+    ))
+    with database.transaction() as db:
+        sources = MaterialSources(db)
+        url = "https://source.invalid/approved/old"
+        resource = sources.add_resource(source.id, url, 1, label="Prior candidate", order=1)
+        db.execute("UPDATE knowledge.material_source_resources SET acquisition_provider='tavily' "
+                   "WHERE id=%s", (resource["id"],))
+        obs = sources.schedule(session.actor, source.id, Identity.digest(session.token),
+                               str(uuid4()), resource_id=resource["id"])
+        op = MaterialWebWorkflow.prepare(
+            db, session.actor, settings, "extract", {"urls": [url], "extract_depth": "basic",
+            "format": "markdown", "include_images": True}, observation=obs.id,
+        )
+        if was_sent:
+            journal = Runs(db)
+            assert journal.dispatch(journal.operation(op).id)
+            journal.record(journal.operation(op).id, unknown=True)
+    file = tmp_path / "identity.json"
+    file.write_text(json.dumps({"actor": str(session.actor.id)}))
+    workflow = MaterialSourceWorkflow(database, replace(
+        settings, workspace_home=str(tmp_path), workspace_owner_file=str(file),
+    ))
+    workflow.execute(obs.id, httpx.MockTransport(lambda _: pytest.fail("repeated old extraction")))
+    with database.transaction() as db:
+        call = Runs(db).operation(op)
+        next_reads = db.execute(
+            "SELECT request_identity FROM knowledge.source_observations "
+            "WHERE resource_id=%s AND id<>%s", (resource["id"], obs.id),
+        ).fetchall()
+    if was_sent:
+        assert call.status == "unknown" and not next_reads
+        assert workflow.observation(session.token, obs.id).status == "blocked_unknown"
+    else:
+        assert call.status == "not_sent" and len(next_reads) == 1
+        assert next_reads[0]["request_identity"].get("acquisition_provider", "direct") == "direct"

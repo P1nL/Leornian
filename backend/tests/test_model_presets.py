@@ -10,6 +10,7 @@ from leornian.entrypoints.api import create_app
 from leornian.platform.config import Settings
 from leornian.platform.model_contracts import (
     CHAT_ROLES,
+    ModelConnectionInput,
     ModelConnectionPatch,
     ModelConnectionUseInput,
     ModelCustomProviderInput,
@@ -47,6 +48,7 @@ def test_key_only_preset_is_atomic_private_enabled_idempotent_and_secret_safe(
     key = str(uuid4())
     data = revision_input(service.configuration(session.token))
     first = service.apply_preset(session.token, key, preset_id, data)
+    assert first.protocol == ("openai_responses" if preset_id == "deepseek" else "dashscope")
     saved = service.configuration(session.token)
     assert first.enabled and first.credential_present and first.credential_version == 1
     assert len(saved.connections) == 1 and len(saved.profiles) == profile_count
@@ -78,6 +80,20 @@ def test_key_only_preset_is_atomic_private_enabled_idempotent_and_secret_safe(
                 api_key="offline-changed-key", allow_private_material=True
             ).api_key}),
         )
+
+
+def test_existing_deepseek_chat_preset_keeps_its_protocol_when_rotating_keys(session, presets):
+    service, _ = presets
+    old = service.create_connection(session.token, str(uuid4()), ModelConnectionInput(
+        label="DeepSeek", protocol="chat_completions", base_url="https://api.deepseek.com",
+        region="global", enabled=True, api_key="old-offline-key",
+    ))
+    updated = service.apply_preset(session.token, str(uuid4()), "deepseek", revision_input(
+        service.configuration(session.token), connection_id=old.id,
+        expected_connection_revision=old.revision,
+    ))
+    assert updated.id == old.id and updated.protocol == "chat_completions"
+    assert updated.credential_version == old.credential_version + 1
 
 
 def test_qwen_preserves_teaching_and_key_rotation_reuses_profiles(database, session, presets):

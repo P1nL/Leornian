@@ -190,7 +190,9 @@ def test_sql_diff_and_project_keep_fixed_sources_and_independent_results_and_att
     assert [attempt.id for attempt in owners(final)["editor"].attempts.attempts] == [
         second.result_id, first.result_id,
     ]
-    assert owners(final)["project_editor"] == project_result
+    assert final.practice_only
+    locked_project = project_result.model_copy(update={"allowed_actions": []})
+    assert owners(final)["project_editor"] == locked_project
     protected = run_action(
         session, setup, "project_editor", parent=project_run.result_id,
     ).model_dump(mode="json")

@@ -147,6 +147,53 @@ def request_review(session, submitted, *, key=None, capability=True, focus=None)
     return accepted, data
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_exhausted_code_review_can_only_recheck_once_in_verified_mode(
+    database, session, submitted, monkeypatch, complete,
+):
+    settings = replace(submitted["settings"], model_thinking="enabled",
+                       model_stage_thinking='{"tutor.v1":"disabled"}')
+    tutor = TutorWorkflow(database, settings)
+    accepted, _ = request_review(session, {**submitted, "tutor": tutor})
+    author, _, _ = review_provider(settings)
+    monkeypatch.setattr("leornian.agent_runtime.policies.VERIFIED_REVIEW_CHANNELS", {
+        (settings.model_protocol, author.endpoint, settings.model_name),
+    })
+    reviews = []
+
+    def handle(request):
+        wire = json.loads(request.content)
+        if "Independently review" not in wire["messages"][0]["content"]:
+            return author.transport.handle_request(request)
+        payload = json.loads(wire["messages"][-1]["content"])
+        reviews.append(payload)
+        assert len(reviews) <= 2 and "tools" not in wire
+        assert wire["thinking"] == {"type": "enabled" if len(reviews) == 1 else "disabled"}
+        if len(reviews) == 1:
+            output = body(None, "length")
+            output["choices"][0]["message"]["reasoning_content"] = "private-review-trace"
+        else:
+            assert "private-review-trace" not in json.dumps(wire)
+            assert reviews[1]["candidate_call_id"] == reviews[0]["candidate_call_id"]
+            assert set(reviews[1]["required_checks"]) == set(reviews[0]["required_checks"])
+            assert "format_repair" not in payload
+            result = report(payload)
+            if not complete:
+                result["checks"].pop()
+            output = body(json.dumps(result))
+        return httpx.Response(200, json=output)
+
+    gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))
+    task = drain(tutor, settings, accepted, gateway, session.token)
+    assert len(reviews) == 2
+    assert task.status == ("accepted" if complete else "blocked_protocol")
+    assert task.reason_code == (None if complete else "delivery_review_incomplete")
+    published = LearningArtifactWorkflow(database).list_v2(
+        session.token, submitted["conversation"].id,
+    )
+    assert bool(published) == complete
+
+
 def read_review(database, session, submitted):
     flow = LearningArtifactWorkflow(database)
     summary = flow.list_v2(session.token, submitted["conversation"].id)[0]

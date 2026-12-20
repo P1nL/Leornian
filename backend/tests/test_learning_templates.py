@@ -44,7 +44,7 @@ def deliver_template(scene, session, content, description):
     )
     task = drain(tutor, settings, TurnAccepted(**accepted.json()), gateway, session.token)
     assert task.status == "accepted", task
-    assert "prepare_learning_template" in [tool["function"]["name"] for tool in calls[0]["tools"]]
+    assert "prepare_learning_template" in [tool["function"]["name"] for tool in calls[1]["tools"]]
     evidence = json.loads(calls[-1]["messages"][-1]["content"])["turn_evidence"]
     selected = evidence["selected_artifact"]
     root = f"/v2/conversations/{conversation.id}/learning-artifacts"

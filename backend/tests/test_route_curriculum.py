@@ -107,6 +107,82 @@ def exact_citation():
     )
 
 
+def test_numbered_planning_citations_restore_only_frozen_evidence():
+    from leornian.bootstrap.route_discussion import route_candidate
+
+    citation = exact_citation()
+    route = curriculum_document(citation).model_dump(mode="json")
+    task = {"context_manifest": {"planning_requested": True,
+                                 "material_context_citations": [citation.model_dump(mode="json")]}}
+    route["nodes"][0]["material_citations"] = [1]
+    route["curriculum"]["texts"][0]["material_citations"] = [1]
+    reply = route_candidate(task, json.dumps({"text": "Draft", "route": route}))
+    assert reply.route.nodes[0].material_citations == [citation]
+    assert reply.route.curriculum.texts[0].material_citations == [citation]
+    for invalid in (0, -1, 2, True):
+        route["nodes"][0]["material_citations"] = [invalid]
+        with pytest.raises(ValueError):
+            route_candidate(task, json.dumps({"text": "Draft", "route": route}))
+
+
+def test_compact_design_assembles_exact_books_and_prerequisites_before_review():
+    from leornian.bootstrap.route_discussion import route_candidate
+
+    citation = exact_citation()
+    other = exact_citation()
+    document_id = str(citation.ref.document_id)
+    source = {
+        "title": "Sequence guide", "source_url": None, "evidence_document_ids": [document_id],
+        "chapters": [{"title": "Iteration", "document_id": document_id, "source_url": None}],
+    }
+    manifest = {
+        "planning_requested": True, "planning_policy": "model-first.v1", "route_design": 1,
+        "design_requirements_complete": True,
+        "material_context_citations": [item.model_dump(mode="json") for item in (citation, other)],
+        "rag_batches": {"curriculum_sources": [source]},
+    }
+    design = {
+        "title": "Iteration", "summary": "Study sequences", "primary_book": 1,
+        "technologies": [{"name": "Python"}],
+        "project": {"title": "Organizer", "outcome": "Inspect file paths."},
+        "nodes": [
+            {"title": "List", "objective": "List files", "minutes": 15,
+             "chapters": [1], "cites": [1]},
+            {"title": "Iterate", "objective": "Visit each file", "minutes": 20,
+             "chapters": [1], "cites": [1], "after": [1]},
+        ],
+    }
+
+    def parse_route(route):
+        return route_candidate(
+            {"context_manifest": manifest}, json.dumps({"text": "Draft", "route": route}),
+        ).route
+
+    route = parse_route(design)
+    reply = route_candidate(
+        {"context_manifest": manifest}, json.dumps({"text": "Draft", "route": design}),
+    )
+    assert reply.ready_for_route and not reply.request_plan and reply.plan_request_quote is None
+    with pytest.raises(ValueError, match="already recorded"):
+        route_candidate({"context_manifest": manifest}, json.dumps({
+            "text": "Draft", "route": design, "request_plan": True,
+        }))
+    assert route.nodes[1].prerequisite_keys == [route.nodes[0].key]
+    assert route.nodes[1].estimated_minutes == 20
+    assert route.nodes[1].material_citations == [citation]
+    assert route.curriculum.texts[0].material_citations == [citation]
+    assert route.curriculum.texts[0].role == "primary"
+    assert route.nodes[0].curriculum_chapters[0].text_key == route.curriculum.texts[0].key
+    assert route.nodes[0].curriculum_chapters[0].document_id == citation.ref.document_id
+    for invalid in ({"after": [2]}, {"cites": [2]}, {"cites": [3]}, {"chapters": [2]},
+                    {"chapters": [True]}, {"chapters": []}, {"cites": [1, 1]}):
+        broken = deepcopy(design)
+        broken["nodes"][1].update(invalid)
+        with pytest.raises(ValueError):
+            parse_route(broken)
+    assert "chapter_number" not in source["chapters"][0]
+
+
 def test_clean_ranges_must_stay_inside_each_exact_frozen_version():
     selected, other = exact_citation().ref, exact_citation().ref
     fields = dict(demand_id=uuid4(), expected_demand_revision=1, query="types", mode="lexical",
@@ -451,6 +527,29 @@ def test_stage_chunk_map_persists_once_and_serves_another_node(
             (plan.id,),
         ).fetchall()
         assert len(rows) == 1 and set(rows[0]["node_sections"]) == {"iteration", "sequences"}
+
+
+def test_short_planning_handout_keeps_middle_chapter_and_evidence_levels():
+    from leornian.bootstrap.material_consumers import node_evidence_level
+    from leornian.modules.knowledge.retrieval import planning_evidence_rows
+
+    rows = [{"id": index, "document_id": "handout", "document_revision": 1,
+             "kind": "heading" if index % 2 == 0 else "paragraph",
+             "text": f"Chapter {index}"} for index in range(8)]
+    assert planning_evidence_rows(rows, "first and last") == rows
+    raw = curriculum_document(exact_citation()).model_dump(mode="json")
+    raw["curriculum"].update(basis="model_knowledge", texts=[])
+    for technology in raw["curriculum"]["technologies"]:
+        technology["version"] = None
+    node = raw["nodes"][0]
+    node.update(material_citations=[], curriculum_chapters=[], material_plan=None)
+    for expected, proposal in [
+        ("none", None), ("optional", {"topics": ["iteration"]}),
+        ("required", {"technologies": [raw["curriculum"]["technologies"][0]["name"]]}),
+    ]:
+        node["material_plan"] = proposal
+        plan = PlanDocument(**raw)
+        assert node_evidence_level(plan, plan.nodes[0]) == expected
 
 
 def test_model_curriculum_allows_original_nodes_but_validates_selected_source_chapters():

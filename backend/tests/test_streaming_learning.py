@@ -1,10 +1,12 @@
 import json
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
 
+from leornian.agent_runtime import call_diagnostics
 from leornian.agent_runtime.contracts import RoleSpec
 from leornian.agent_runtime.gateway import ChatCompletionsGateway, DeliveryUnknown
 from leornian.agent_runtime.streaming import CompletionStream
@@ -16,11 +18,13 @@ from leornian.platform.model_contracts import ModelProfileParameters
 from leornian.shared_kernel.errors import BusinessError
 
 
-def frames(*deltas):
+def frames(*deltas, usage=None):
     result = b""
     for delta in deltas:
         result += ("data: " + json.dumps({"choices": [{"index": 0, **delta}]},
                                         ensure_ascii=False) + "\n\n").encode()
+    if usage is not None:
+        result += f'data: {json.dumps({"choices": [], "usage": usage})}\n\n'.encode()
     return result + b"data: [DONE]\n\n"
 
 
@@ -126,9 +130,124 @@ def test_gateway_streams_once_and_records_normalized_complete_receipt(asynchrono
     assert len(calls) == 1
     assert json.loads(receipt.body)["choices"][0]["message"]["content"] == "先学习循环。"
     assert "".join(thinking).strip() == "先了解循环，再安排查找。"
+    assert receipt.timing.ttft_seconds is not None
+    assert receipt.timing.generation_seconds is None
 
 
-def test_incomplete_provider_stream_is_unknown_and_never_retried():
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_model_clock_uses_output_chunks_not_headers_or_usage_trailers(monkeypatch, asynchronous):
+    started = now = 100
+    monkeypatch.setattr(call_diagnostics, "time", SimpleNamespace(
+        monotonic=time.monotonic, perf_counter=lambda: now,
+    ))
+    parts = [b": heartbeat", *frames(
+        {"delta": {"role": "assistant", "content": ""}},
+        {"delta": {"reasoning_content": "analysis"}},
+        {"delta": {"content": "answer"}},
+        {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}},
+        {"delta": {}, "finish_reason": "tool_calls"},
+        usage={"completion_tokens": 10},
+    ).split(b"\n\n")[:-1]]
+
+    def chunks():
+        nonlocal now
+        for elapsed, part in enumerate(parts, 1):
+            now = started + elapsed
+            yield part + b"\n\n"
+
+    async def async_chunks():
+        for part in chunks():
+            yield part
+
+    gateway = ChatCompletionsGateway(Settings(
+        model_enabled=True, model_name="fixture", model_api_key="offline",
+        model_base_url="https://provider.invalid",
+    ), httpx.MockTransport(lambda _: httpx.Response(
+        200, headers={"content-type": "text/event-stream"},
+        content=async_chunks() if asynchronous else chunks(),
+    )))
+    policy = {"timeout_seconds": 10, "connect_timeout_seconds": 2, "response_bytes": 50000}
+    receipt = gateway.send(gateway.endpoint, {"model": "fixture", "stream": True},
+                           policy=policy if asynchronous else None)
+    assert receipt.timing.model_dump() == {
+        "ttft_seconds": 3, "generation_seconds": 2, "duration_seconds": 8,
+    }
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("response_size", [8_192_000, 8_192_001])
+def test_gateway_counts_sse_bytes_separately_from_the_model_budget(asynchronous, response_size):
+    usage = {"prompt_tokens": 50, "prompt_cache_hit_tokens": 40, "completion_tokens": 12}
+    completion = frames(
+        {"delta": {"content": "Start with loops."}},
+        {"delta": {}, "finish_reason": "stop"},
+        usage=usage,
+    )
+    heartbeat = b":" + b" " * 1021 + b"\n\n"
+    count, remainder = divmod(response_size - len(completion), len(heartbeat))
+    body = heartbeat * count + b"\n" * remainder + completion
+    sent = []
+
+    def chunks():
+        for offset in range(0, len(body), 16_384):
+            yield body[offset:offset + 16_384]
+
+    async def async_chunks():
+        for chunk in chunks():
+            yield chunk
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"},
+            content=async_chunks() if asynchronous else chunks(),
+        )
+
+    settings = Settings(
+        model_enabled=True, model_base_url="https://provider.invalid/v1",
+        model_name="owned-model", model_api_key="owned-secret", model_thinking="enabled",
+        model_stage_thinking="{}", model_context_tokens=128000, model_max_output_tokens=4096,
+    )
+    gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))
+    messages = [{"role": "user", "content": "Teach me about loops."}]
+    policy = gateway.policy(RoleSpec(policy_version="delivery_review.v1", messages=messages))
+    request = gateway.request(messages, require_tool=False, allowed_tools=(), policy=policy)
+    assert request["max_tokens"] == 4096
+    assert policy["response_bytes"] == 512_000
+    transport_policy = policy if asynchronous else None
+    if response_size == 8_192_001:
+        with pytest.raises(DeliveryUnknown, match="^response_too_large$"):
+            gateway.send(gateway.endpoint, request, policy=transport_policy)
+    else:
+        receipt = gateway.send(gateway.endpoint, request, policy=transport_policy)
+        result = json.loads(receipt.body)
+        assert result["choices"][0]["message"]["content"] == "Start with loops."
+        assert result["usage"] == usage
+    assert sent == [request]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    ("status", "content_type"), [(200, "application/json"), (429, "text/event-stream")],
+)
+def test_gateway_keeps_original_limit_for_non_sse(asynchronous, status, content_type):
+    def handle(_request):
+        return httpx.Response(
+            status, headers={"content-type": content_type},
+            json={"message": "x" * 512_000},
+        )
+
+    gateway = ChatCompletionsGateway(Settings(
+        model_enabled=True, model_base_url="https://provider.invalid/v1",
+        model_name="test", model_api_key="owned-secret",
+    ), httpx.MockTransport(handle))
+    policy = {"timeout_seconds": 10, "connect_timeout_seconds": 2, "response_bytes": 512_000}
+    with pytest.raises(DeliveryUnknown, match="^response_too_large$"):
+        gateway.send(gateway.endpoint, {"model": "test"}, policy=policy if asynchronous else None)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_incomplete_provider_stream_is_unknown_and_never_retried(asynchronous):
     sent = []
     def handle(request):
         sent.append(request)
@@ -139,8 +258,10 @@ def test_incomplete_provider_stream_is_unknown_and_never_retried():
         model_enabled=True, model_base_url="https://provider.invalid/v1",
         model_name="test", model_api_key="owned-secret",
     ), httpx.MockTransport(handle))
+    policy = {"timeout_seconds": 10, "connect_timeout_seconds": 2, "response_bytes": 512_000}
     with pytest.raises(DeliveryUnknown, match="incomplete"):
-        gateway.send(gateway.endpoint, {"model": "test", "stream": True})
+        gateway.send(gateway.endpoint, {"model": "test", "stream": True},
+                     policy=policy if asynchronous else None)
     assert len(sent) == 1
 
 

@@ -1208,6 +1208,17 @@ def test_identical_checked_task_reuses_text_index_and_verdict_without_provider_c
     assert status.status == "ready"
     settings, goal, demand, _discovery = automatic
     with database.transaction() as connection:
+        unrelated = MaterialIntake(connection).ensure_consumer_demand(
+            session.actor, f"planning-batch:{uuid4()}",
+            demand_input(goal.id).model_copy(update={"goal_text": "A different objective"}),
+        )
+        connection.execute(
+            "INSERT INTO knowledge.material_selections "
+            "(id,actor_id,goal_id,demand_id,purpose,query,facets,mode,refs,coverage,scope) "
+            "SELECT gen_random_uuid(),actor_id,goal_id,%s,purpose,query,facets,mode,refs,"
+            "coverage,scope FROM knowledge.material_selections CROSS JOIN generate_series(1,20) "
+            "WHERE id=%s", (unrelated.id, status.selection_id),
+        )
         next_demand = MaterialIntake(connection).ensure_consumer_demand(
             session.actor, f"planning-batch:{uuid4()}", demand_input(goal.id),
         )
@@ -1312,6 +1323,11 @@ def coverage_gateway(settings, *, defect=None, page_threshold=None):
 
     def check(request):
         data = json.loads(json.loads(request.content)["messages"][1]["content"])
+        documents = {item["document_number"]: item for item in data["source_documents"]
+                     if "document_number" in item}
+        for part in data["source_parts"]:
+            if "document_number" in part:
+                part["source_url"] = documents[part["document_number"]]["source_url"]
         seen.append(data)
         children = data["complete_child_summaries"]
         first = any("first.invalid" in item["source_url"] for item in data["source_parts"])

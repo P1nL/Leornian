@@ -73,7 +73,7 @@ def test_preparing_a_model_and_assigning_one_role_are_separate(
     configuration = service.configuration(session.token)
     assert configuration.capabilities == [
         "explicit-role-assignment.v1", "provider-presets.v1",
-        "provider-presets.v2", "provider-presets.v3",
+        "provider-presets.v2", "provider-presets.v3", "material-web-search.v1",
     ]
     assert configuration.profiles == [profile] and configuration.mappings == []
     assert not profile.allow_private_material
@@ -666,7 +666,7 @@ def test_http_model_storage_does_not_assign_roles_when_explicitly_requested(
     configuration = client.get("/v1/model-configuration", headers=headers).json()
     assert configuration["capabilities"] == [
         "explicit-role-assignment.v1", "provider-presets.v1",
-        "provider-presets.v2", "provider-presets.v3",
+        "provider-presets.v2", "provider-presets.v3", "material-web-search.v1",
     ]
     assert len(configuration["profiles"]) == 1 and configuration["mappings"] == []
     conflict = client.post(

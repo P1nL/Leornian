@@ -19,6 +19,7 @@ from leornian.bootstrap.concept_gate import ConceptGate
 from leornian.bootstrap.evaluation import EvaluationWorkflow
 from leornian.bootstrap.example_runs import ExampleRuns
 from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
+from leornian.bootstrap.handbook import HandbookWorkflow
 from leornian.bootstrap.item_supply import ItemSupply
 from leornian.bootstrap.journey import JourneyWorkflow
 from leornian.bootstrap.knowledge import KnowledgeWorkflow
@@ -38,6 +39,8 @@ from leornian.bootstrap.materials import MaterialWorkflow
 from leornian.bootstrap.model_configuration import ModelConfigurationWorkflow
 from leornian.bootstrap.model_tests import ModelTestWorkflow
 from leornian.bootstrap.notifications import NotificationsWorkflow
+from leornian.bootstrap.portfolio import PortfolioWorkflow
+from leornian.bootstrap.portfolio_review import PortfolioReviewWorkflow
 from leornian.bootstrap.proactive_teaching import ProactiveTeachingWorkflow
 from leornian.bootstrap.program_execution import ProgramWorkflow
 from leornian.bootstrap.python_execution import PythonWorkflow
@@ -46,16 +49,23 @@ from leornian.bootstrap.services import GoalWorkflow
 from leornian.bootstrap.supply_demand import SupplyWorkflow
 from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
 from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
+from leornian.bootstrap.transcript_import import CourseTranscript
 from leornian.bootstrap.transfer import TransferWorkflow
 from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.delivery.contracts import LessonView, Snapshot
 from leornian.delivery.notification_contracts import Notification
+from leornian.entrypoints.http_diagnostics import RequestDiagnostics, accepted_turn, api_lifespan
 from leornian.modules.assessment.contracts import Attempt, ResponseResult, Submission
 from leornian.modules.assessment.gate_contracts import (
     GateRequest,
     GateSubmission,
     GateSummary,
     GateView,
+)
+from leornian.modules.assessment.portfolio_contracts import (
+    PortfolioReview,
+    PortfolioReviewInput,
+    ReviewLevel,
 )
 from leornian.modules.assessment.program_contracts import (
     ProgramGateSubmission,
@@ -113,7 +123,12 @@ from leornian.modules.identity.contracts import LocalSessionRequest, Session
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.item_bank.contracts import PublicProgramQuestion
 from leornian.modules.item_bank.demand_contracts import SupplyDemand, SupplyRequest, SupplyRevision
-from leornian.modules.item_bank.generation_contracts import BankNode, GenerationReport
+from leornian.modules.item_bank.generation_contracts import (
+    BankNode,
+    GenerationReport,
+    QuestionFeedback,
+    QuestionQuality,
+)
 from leornian.modules.item_bank.python_contracts import PythonQuestion
 from leornian.modules.item_bank.response_contracts import ResponsePracticeSet, ResponseSubmission
 from leornian.modules.item_bank.supply_contracts import (
@@ -175,6 +190,7 @@ from leornian.modules.knowledge.update_contracts import (
     MaterialUpdatePrepareInput,
 )
 from leornian.modules.learning.contracts import (
+    CompetencyDefinition,
     ConfirmDynamicPlan,
     GeneratedLesson,
     Goal,
@@ -184,6 +200,7 @@ from leornian.modules.learning.contracts import (
     LessonRequestInput,
     PlanConfirmation,
     PlanRevision,
+    competency_catalog,
 )
 from leornian.modules.learning.evidence_contracts import LearningEvidenceProjection
 from leornian.modules.learning.journey_contracts import ConfirmPlan, Track, TrackInput
@@ -196,6 +213,16 @@ from leornian.modules.learning.material_update_contracts import (
     MaterialRepreparation,
     MaterialUpdateDecision,
     MaterialUpdateDecisionInput,
+)
+from leornian.modules.learning.portfolio_contracts import (
+    PortfolioHistory,
+    PortfolioSubmission,
+    PortfolioVersion,
+)
+from leornian.modules.learning.profile_contracts import (
+    LearningProfile,
+    NodeLearningProfile,
+    UpdateNodeLearningProfile,
 )
 from leornian.modules.learning.review_contracts import (
     PresentReview,
@@ -220,12 +247,14 @@ from leornian.modules.tutor.composition_delivery_contracts import (
 from leornian.modules.tutor.contracts import (
     Conversation,
     ConversationInput,
+    CourseConversation,
     PlanningInput,
     Turn,
     TurnInput,
 )
 from leornian.modules.tutor.deliveries import DeliveryResume, DeliveryTask
 from leornian.modules.tutor.demo_contracts import DemoActionReceipt, DemoHistory
+from leornian.modules.tutor.handbook_contracts import HandbookChange, TutorHandbook
 from leornian.modules.tutor.learning_artifact_contracts import (
     LearningActionReceipt,
     LearningArtifactAction,
@@ -275,6 +304,9 @@ from leornian.platform.model_contracts import (
     ModelRole,
     ModelRoleAssignmentInput,
     ModelRoleMapping,
+    WorkspaceModelInput,
+    WorkspaceModelTest,
+    WorkspaceModelTestInput,
 )
 from leornian.shared_kernel.contracts import ErrorResponse
 from leornian.shared_kernel.errors import BusinessError
@@ -290,12 +322,12 @@ def bearer(
     return credentials.credentials
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, lifespan=None) -> FastAPI:
     settings = settings or Settings()
     database = Database(settings.database_url)
     workflow = GoalWorkflow(database)
     tutor = TutorWorkflow(database, settings)
-    journey = JourneyWorkflow(database)
+    journey = JourneyWorkflow(database, workspace_owner_file=settings.workspace_owner_file)
     knowledge = KnowledgeWorkflow(database)
     materials = MaterialWorkflow(database, settings)
     material_intake = MaterialIntakeWorkflow(database, settings)
@@ -321,9 +353,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     execution_environments = ExecutionEnvironmentWorkflow(database)
     reviews = ReviewsWorkflow(database)
     learning_evidence = LearningEvidenceWorkflow(database)
+    portfolio = PortfolioWorkflow(database)
+    portfolio_reviews = PortfolioReviewWorkflow(database, settings)
+    handbooks = HandbookWorkflow(database)
     proactive_teaching = ProactiveTeachingWorkflow(database)
     artifacts = ArtifactWorkflow(database, settings)
-    app = FastAPI(title="Leornian API", version="0.1.0")
+    if settings.workspace_home:
+        from contextlib import AsyncExitStack, asynccontextmanager
+
+        from leornian.entrypoints.workspace_api import install_workspace, workspace_lifespan
+
+        @asynccontextmanager
+        async def product_lifespan(product):
+            async with AsyncExitStack() as stack:
+                if lifespan:
+                    await stack.enter_async_context(lifespan(product))
+                await stack.enter_async_context(workspace_lifespan(product, database))
+                yield
+
+    app = FastAPI(
+        title="Leornian API", version="0.1.0",
+        lifespan=product_lifespan if settings.workspace_home else lifespan,
+    )
+    if settings.workspace_home:
+        install_workspace(app, settings, database, bearer, tutor)
+    from leornian.entrypoints.dialogue import install_dialogue_routes
+    from leornian.entrypoints.portfolio_runs import install_portfolio_runs
+    from leornian.entrypoints.rag import install as install_rag
+    from leornian.entrypoints.study_tools import install as install_study_tools
+
+    install_study_tools(app, database, bearer, material_files, settings)
+    install_dialogue_routes(app, database, bearer, settings, tutor)
+    install_rag(app, database, bearer, settings)
+    install_portfolio_runs(app, database, bearer, settings)
 
     @app.post("/v1/material-demands", status_code=201, response_model=MaterialDemand)
     def create_material_demand(
@@ -352,6 +414,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/material-demands/{demand_id}", response_model=MaterialDemand)
     def material_demand(demand_id: UUID, token: Annotated[str, Depends(bearer)]):
         return material_intake.demand(token, demand_id)
+
+    @app.get(
+        "/v1/material-demands/{demand_id}/progress", response_model=MaterialPreparationProgress,
+    )
+    def material_demand_progress(demand_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return material_intake.progress(token, demand_id)
 
     @app.post("/v1/material-demands/{demand_id}/texts", status_code=202, response_model=MaterialJob)
     def prepare_text_material(
@@ -890,9 +958,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def model_connection_tests(token: Annotated[str, Depends(bearer)]):
         return model_tests.list(token)
 
+    @app.post("/v1/workspace-model-tests", status_code=202, response_model=WorkspaceModelTest)
+    def test_workspace_model(
+        data: WorkspaceModelTestInput,
+        token: Annotated[str, Depends(bearer)],
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+    ):
+        return model_tests.submit_workspace(token, key, data)
+
+    @app.get("/v1/workspace-model-tests/{test_id}", response_model=WorkspaceModelTest)
+    def workspace_model_test(test_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return model_tests.workspace_tests(token, test_id)[0]
+
+    @app.get("/v1/workspace-model-tests", response_model=list[WorkspaceModelTest])
+    def workspace_model_tests(token: Annotated[str, Depends(bearer)]):
+        return model_tests.workspace_tests(token)
+
     @app.get("/v1/model-configuration", response_model=ModelConfiguration)
     def model_configuration(token: Annotated[str, Depends(bearer)]):
         return models.configuration(token)
+
+    @app.post("/v1/workspace-models", response_model=ModelConnection)
+    def use_workspace_model(
+        data: WorkspaceModelInput,
+        token: Annotated[str, Depends(bearer)],
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+    ):
+        return models.use_workspace_model(token, key, data)
 
     @app.get("/v1/material-search-configuration", response_model=TavilyConfiguration)
     def tavily_configuration(token: Annotated[str, Depends(bearer)]):
@@ -1006,6 +1098,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return materials.import_legacy(token, source_id, data.expected_revision)
 
+    @app.get("/v1/goals/{goal_id}/materials", response_model=list[DocumentVersion])
+    def goal_material_versions(
+        goal_id: UUID, token: Annotated[str, Depends(bearer)],
+        after: UUID | None = None, limit: int = Query(default=50, ge=1, le=100),
+    ):
+        return materials.goal_documents(token, goal_id, after, limit)
+
     @app.get("/v1/documents/{document_id}/versions/{revision}", response_model=DocumentVersion)
     def document_version(document_id: UUID, revision: int, token: Annotated[str, Depends(bearer)]):
         return materials.version(token, document_id, revision)
@@ -1042,6 +1141,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ):
         return materials.bind(token, key, data)
+
+    @app.get("/v1/material-bindings", response_model=list[MaterialBinding])
+    def node_material_bindings(
+        goal_id: UUID, purpose: MaterialPurpose, plan_id: UUID, plan_revision: int,
+        node_key: str, token: Annotated[str, Depends(bearer)],
+    ):
+        return materials.scope_bindings(token, goal_id, purpose, plan_id, plan_revision, node_key)
+
+    @app.get("/v1/material-bindings/commands/{request_key}", response_model=MaterialBinding)
+    def material_binding_receipt(request_key: str, token: Annotated[str, Depends(bearer)]):
+        return materials.binding_receipt(token, request_key)
 
     @app.get("/v1/material-bindings/{binding_id}", response_model=MaterialBinding)
     def material_binding(
@@ -1156,7 +1266,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID"],
+        expose_headers=["X-Request-ID"],
     )
+    app.add_middleware(RequestDiagnostics)
+
+    @app.exception_handler(Exception)
+    async def server_error(request: Request, _error: Exception):
+        return Response("Internal Server Error", status_code=500, media_type="text/plain",
+                        headers={"X-Request-ID": request.state.request_id})
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
@@ -1187,6 +1304,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "source_not_current": 409,
             "invalid_plan_output": 409,
             "invalid_lesson_output": 409,
+            "invalid_request": 422,
             "invalid_item_output": 409,
             "invalid_gate_output": 409,
             "assessment_not_independent": 409,
@@ -1274,8 +1392,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return workflow.snapshot(token)
 
     @app.get("/v1/tutor/availability", response_model=ModelAvailability)
-    def tutor_availability(token: Annotated[str, Depends(bearer)]) -> ModelAvailability:
-        return models.availability(token)
+    def tutor_availability(
+        token: Annotated[str, Depends(bearer)],
+        role: Literal["planner.v1", "tutor.v1"] | None = None,
+    ) -> ModelAvailability:
+        return models.availability(token, role=role)
 
     @app.post("/v1/conversations", status_code=201, response_model=Conversation)
     def create_conversation(
@@ -1289,6 +1410,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     def hide_conversation(conversation_id: UUID, token: Annotated[str, Depends(bearer)]):
         return tutor.hide_conversation(token, conversation_id)
+
+    @app.put("/v1/conversations/{conversation_id}/recent-entry", response_model=Conversation)
+    def restore_conversation(conversation_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return tutor.hide_conversation(token, conversation_id, hidden=False)
+
+    @app.get("/v1/course-conversations", response_model=list[CourseConversation])
+    def course_directory(token: Annotated[str, Depends(bearer)]):
+        return tutor.course_directory(token)
+
+    @app.get("/v1/course-conversations/{conversation_id}", response_model=CourseConversation)
+    def course_record(conversation_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return tutor.course_record(token, conversation_id)
+
+    @app.get(
+        "/v1/course-conversations/{conversation_id}/transcript", response_model=CourseTranscript
+    )
+    def course_transcript(conversation_id: UUID, token: Annotated[str, Depends(bearer)]):
+        doc = CourseTranscript(**tutor.course_record(token, conversation_id, transcript=True))
+        return JSONResponse(
+            doc.model_dump(mode="json"),
+            headers={"Cache-Control": "no-store", "Content-Disposition":
+                     f'attachment; filename="course-{conversation_id}.json"'},
+        )
 
     @app.get(
         "/v2/conversations/{conversation_id}/teaching-session",
@@ -1304,9 +1448,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def continue_node(
         conversation_id: UUID, data: ContinueNode, token: Annotated[str, Depends(bearer)],
     ):
-        return TeachingContinuationWorkflow(database, settings).continue_node(
+        return accepted_turn(TeachingContinuationWorkflow(database, settings).continue_node(
             token, conversation_id, data,
-        )
+        ))
 
     @app.get(
         "/v1/conversations/{conversation_id}/teaching-intents",
@@ -1382,7 +1526,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: Annotated[str, Depends(bearer)],
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ) -> TurnAccepted:
-        return tutor.submit(token, conversation_id, key, data)
+        return accepted_turn(tutor.submit(token, conversation_id, key, data))
 
     @app.get(
         "/v1/conversations/{conversation_id}/turn-requests/{request_key}",
@@ -1405,7 +1549,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: Annotated[str, Depends(bearer)],
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ) -> TurnAccepted:
-        return tutor.submit_plan(token, conversation_id, key, data)
+        return accepted_turn(tutor.submit_plan(token, conversation_id, key, data))
 
     @app.get("/v1/plans/{plan_id}", response_model=LearningPlan)
     def get_dynamic_plan(plan_id: UUID, token: Annotated[str, Depends(bearer)]) -> LearningPlan:
@@ -1454,7 +1598,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: Annotated[str, Depends(bearer)],
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ) -> TurnAccepted:
-        return tutor.submit_lesson(token, plan_id, key, data)
+        return accepted_turn(tutor.submit_lesson(token, plan_id, key, data))
 
     @app.get("/v1/lessons/{lesson_id}", response_model=GeneratedLesson)
     def get_generated_lesson(
@@ -1475,6 +1619,59 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_pack(pack_id: UUID, token: Annotated[str, Depends(bearer)]) -> PackSummary:
         return items.get(token, pack_id)
 
+    @app.get("/v1/competency-frameworks", response_model=list[CompetencyDefinition])
+    def competency_frameworks(token: Annotated[str, Depends(bearer)]):
+        with database.transaction(snapshot=True) as connection:
+            Identity(PgIdentityStore(connection)).authenticate(token)
+        return competency_catalog()
+
+    @app.get("/v1/plans/{plan_id}/handbook", response_model=TutorHandbook)
+    def get_handbook(plan_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return handbooks.get(token, plan_id)
+
+    @app.put("/v1/plans/{plan_id}/handbook", response_model=TutorHandbook)
+    def update_handbook(
+        plan_id: UUID,
+        data: HandbookChange,
+        token: Annotated[str, Depends(bearer)],
+        key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    ):
+        return handbooks.change(token, plan_id, key, data)
+
+    @app.get("/v1/plans/{plan_id}/portfolio", response_model=PortfolioHistory)
+    def portfolio_history(plan_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return portfolio.history(token, plan_id)
+
+    @app.get("/v1/portfolio/versions/{version_id}", response_model=PortfolioVersion)
+    def portfolio_version(version_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return portfolio.get_version(token, version_id)
+
+    @app.post("/v1/plans/{plan_id}/portfolio/versions", response_model=PortfolioVersion)
+    def submit_portfolio_version(
+        plan_id: UUID,
+        data: PortfolioSubmission,
+        token: Annotated[str, Depends(bearer)],
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+    ):
+        return portfolio.submit(token, plan_id, key, data)
+
+    @app.get("/v1/portfolio/versions/{version_id}/review", response_model=PortfolioReview | None)
+    def get_portfolio_review(
+        version_id: UUID, token: Annotated[str, Depends(bearer)], level: ReviewLevel = "stage",
+    ):
+        return portfolio_reviews.get(token, version_id, level)
+
+    @app.post(
+        "/v1/portfolio/versions/{version_id}/review",
+        status_code=202,
+        response_model=PortfolioReview,
+    )
+    def submit_portfolio_review(
+        version_id: UUID, data: PortfolioReviewInput, token: Annotated[str, Depends(bearer)],
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+    ):
+        return portfolio_reviews.request(token, version_id, data.level, key)
+
     @app.get("/v1/plans/{plan_id}/question-bank", response_model=list[BankNode])
     def question_bank(plan_id: UUID, token: Annotated[str, Depends(bearer)]):
         return items.question_bank(token, plan_id)
@@ -1482,6 +1679,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/packs/{pack_id}/generation", response_model=GenerationReport)
     def pack_generation(pack_id: UUID, token: Annotated[str, Depends(bearer)]):
         return items.generation(token, pack_id)
+
+    @app.get("/v1/packs/{pack_id}/quality", response_model=list[QuestionQuality])
+    def question_quality(pack_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return items.quality(token, pack_id)
+
+    @app.post("/v1/packs/{pack_id}/feedback", response_model=list[QuestionQuality])
+    def question_feedback(
+        pack_id: UUID, data: QuestionFeedback, token: Annotated[str, Depends(bearer)],
+    ):
+        return items.quality(token, pack_id, data)
 
     @app.get("/v1/remediations/{remediation_id}/question", response_model=PublicQuestion)
     def remediation_question(
@@ -1562,7 +1769,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/evaluations/{evaluation_id}/run", response_model=TurnAccepted, status_code=202)
     def request_evaluation(evaluation_id: UUID, token: Annotated[str, Depends(bearer)]):
-        return evaluations.request(token, evaluation_id)
+        return accepted_turn(evaluations.request(token, evaluation_id))
 
     @app.post("/v1/packs/{pack_id}/cancel", response_model=PackSummary)
     def cancel_pack(pack_id: UUID, token: Annotated[str, Depends(bearer)]):
@@ -2048,6 +2255,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return learning_evidence.get(token, plan_id, node_key)
 
+    @app.get("/v1/plan-revisions/{revision_id}/learning-profile", response_model=LearningProfile)
+    def get_learning_profile(revision_id: UUID, token: Annotated[str, Depends(bearer)]):
+        return learning_evidence.profile(token, revision_id)
+
+    @app.put(
+        "/v1/plan-revisions/{revision_id}/learning-profile/{node_key}",
+        response_model=NodeLearningProfile,
+    )
+    def update_node_learning_profile(
+        revision_id: UUID,
+        node_key: str,
+        data: UpdateNodeLearningProfile,
+        token: Annotated[str, Depends(bearer)],
+    ):
+        return learning_evidence.update_node(token, revision_id, node_key, data)
+
     @app.get(
         "/v1/conversations/{conversation_id}/proactive-preference",
         response_model=ProactivePreference | None,
@@ -2219,6 +2442,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def runner_claim(data: RunnerClaim) -> ExecutionClaim | ProgramExecutionClaim | None:
         return journey.claim(
             data.runner_id, data.program_environments, example_terminal=data.example_terminal,
+            portfolio_data=data.portfolio_data,
         )
 
     @app.post("/internal/executions/{job_id}/terminal", dependencies=[Depends(runner_auth)])
@@ -2303,4 +2527,4 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+app = create_app(lifespan=api_lifespan)

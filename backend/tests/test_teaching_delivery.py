@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from test_dt_model_protocols import responses_user_texts
 from test_dynamic_plans import document
 from test_generated_lessons import lesson_setup as lesson_setup
 from test_streaming_learning import frames
@@ -15,17 +16,22 @@ from test_tutor_runtime import calls, expire
 from test_tutor_runtime import response as tool_response
 from test_tutor_runtime import setup_tutor as setup_tutor
 
+from leornian.agent_runtime.context_compaction import CONTEXT_PREFIX
 from leornian.agent_runtime.contracts import Receipt, RoleSpec
+from leornian.agent_runtime.course_prompt import EVENT_FOCUS_RULE, SNAPSHOT_PREFIX, SNAPSHOT_RULE
 from leornian.agent_runtime.gateway import ChatCompletionsGateway, DeliveryUnknown
 from leornian.agent_runtime.loop import AgentLoop
 from leornian.agent_runtime.policies import estimate_tokens, fit_optional_history, resolve_policy
 from leornian.bootstrap.knowledge import KnowledgeWorkflow
+from leornian.bootstrap.route_discussion import REVIEW_ASSIGNMENT
+from leornian.bootstrap.teaching_delivery import TeachingDelivery
 from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.entrypoints.api import create_app
 from leornian.modules.knowledge.contracts import AdmitSource, SourceInput, SourceRevision
 from leornian.modules.learning.contracts import LessonRequestInput
 from leornian.modules.learning.planning import Plans
 from leornian.modules.tutor.contracts import PlanningInput, TeachingFocus, TurnInput
+from leornian.modules.tutor.node_reply import reply_contract
 from leornian.platform.config import Settings
 from leornian.shared_kernel.errors import BusinessError
 
@@ -50,8 +56,338 @@ def body(text, finish="stop"):
     }
 
 
-def report(payload, bad=False):
-    return {
+def course_data_message(wire):
+    messages = wire["messages"]
+    return messages[2] if messages[1]["content"].startswith(SNAPSHOT_PREFIX) else messages[1]
+
+
+def course_payload(wire):
+    """Read the current request as a model would, including its snapshot and history references."""
+    if "input" in wire:
+        wire = {"messages": [
+            {"role": "system", "content": wire["instructions"]},
+            *({"role": "user", "content": text} for text in responses_user_texts(wire)),
+        ]}
+    content = course_data_message(wire)["content"]
+    data = json.loads(content.removeprefix(CONTEXT_PREFIX))
+    header = wire["messages"][1]["content"]
+    if not header.startswith(SNAPSHOT_PREFIX):
+        return data
+    snapshot = json.loads(header.removeprefix(SNAPSHOT_PREFIX))
+    history = snapshot.get("history", {})
+    if "initial_change" in snapshot:
+        history["events"].insert(0, {"change": snapshot.pop("initial_change")})
+    environments = snapshot.get("workspace", {}).get("execution_environments", {})
+    if environments.get("plan_from") == "curriculum":
+        del environments["plan_from"]
+        for key in ("plan_id", "plan_revision"):
+            environments[key] = snapshot["node"]["curriculum"][key]
+    for group in history.pop("learner_excerpts", []):
+        for key in group.pop("keys"):
+            history["learner_stated"]["facts"][key].update(group)
+    stated = history.get("learner_stated")
+    if isinstance(stated, dict):
+        goal = snapshot.get("node", {}).get("goal")
+        if isinstance(goal, dict) and "motivation_prefix_chars" in goal:
+            source = stated["shared_sources"][0]["source_quote"]["full"]
+            goal["motivation"] = source[:goal.pop("motivation_prefix_chars")]
+        for group in stated.pop("shared_sources", []):
+            for key in group.pop("keys"):
+                assert not stated["facts"][key].keys() & group.keys()
+                stated["facts"][key].update(group)
+        for fact in stated.get("facts", {}).values():
+            if not isinstance(fact, dict):
+                continue
+            for field in ("value", "source_quote"):
+                excerpt = fact.get(field)
+                if isinstance(excerpt, dict) and excerpt.keys() == {"full"}:
+                    text = excerpt["full"]
+                    fact[field] = {"text": text, "start": 0, "end": len(text),
+                                   "original_length": len(text), "truncated": False}
+    if isinstance(stated, dict) and "excerpts" in stated:
+        suffixes = {(key, field): value for group in history.pop("learner_suffixes", [])
+                    for key in group.get("keys", stated["facts"])
+                    for field, value in group.items() if field != "keys"}
+        for group in stated.pop("excerpts"):
+            quote = group.get("source_quote")
+            if quote and "after_motivation" in quote:
+                quote["text"] = goal["motivation"] + quote.pop("after_motivation")
+            for key in group.pop("keys"):
+                for field, head in group.items():
+                    text = head["text"] + suffixes.pop((key, field), "")
+                    end = head["start"] + len(text)
+                    stated["facts"][key][field] = {
+                        **head, "text": text, "end": end,
+                        "truncated": end < head["original_length"],
+                    }
+        assert not suffixes
+    envelope = next((key for key in ("turn_evidence", "turn") if key in data), None)
+    if "events" in snapshot.get("history", {}):
+        facts = data[envelope] if envelope else data
+        if facts.get("reply_contract") == "inline":
+            facts["reply_contract"] = reply_contract(None, False)
+            facts["debug_conditions"] = []
+        if facts.get("debug_preference_effects") == "scope_only":
+            help_data = (facts.get("turn_scope") or {}).get("debug_help") or {}
+            facts["debug_preference_effects"] = {
+                "known_defaults": [], "standing_change": None,
+                "current_help_source": help_data.get("source"),
+            }
+        if "paired_picks" in facts["history"]:
+            groups = []
+            for count, *picks in facts["history"].pop("paired_picks"):
+                extracts = []
+                for pick in picks:
+                    if type(pick) is int:
+                        extracts.append(pick)
+                    else:
+                        index, mode, *problem = pick
+                        metadata = {"debug_help": {"mode": mode}}
+                        if problem:
+                            metadata["debug_problem"], = problem
+                        extracts.append([index, metadata])
+                groups.append([count, extracts])
+            facts["history"].update(delivered_teaching=groups, learner_messages="by_extract")
+        if "plain_resume_at" in facts:
+            facts.setdefault("node", {})["node_continuity"] = {
+                "resume_at": facts.pop("plain_resume_at"), "checked_topics": [],
+            }
+            facts["history"]["omissions"] = {"older_receipt_details": 0}
+            facts.update(
+                origin={"kind": "learner_message"}, workspace={"artifact_index_is_page": True},
+                materials={"materials": []},
+            )
+            facts.setdefault("observations", {})
+        candidate = data.get("candidate")
+        if isinstance(candidate, dict) and "text_handoff" in candidate:
+            candidate["interaction"] = {"type": "none"}
+            candidate["pacing"] = {
+                "next_step": candidate.pop("text_handoff"), "resume_at": "", "check_topic": None,
+            }
+        events = snapshot["history"].pop("events")
+        state, records, nodes = {}, [], []
+        for event in events:
+            if "change" in event:
+                change = event["change"]
+                for node in change.get("node.curriculum.nodes") or []:
+                    if node.get("competencies_from") == "confirmed_node":
+                        del node["competencies_from"]
+                        node["competencies"] = change["confirmed_node"]["competencies"]
+                focus = change.get("focus") or {}
+                if focus.get("plan_from") == "curriculum":
+                    curriculum = snapshot["node"]["curriculum"]
+                    del focus["plan_from"]
+                    focus["plan_id"] = curriculum["plan_id"]
+                    focus["expected_plan_revision"] = curriculum["plan_revision"]
+                    focus.setdefault("lesson_id", None)
+                    focus.setdefault("assessment_receipt_id", None)
+                plan = change.get("node_material_plan") or {}
+                if plan.get("topics_from") == "objective":
+                    del plan["topics_from"]
+                    plan["topics"] = [change["confirmed_node"]["objective"]]
+                demand = change.get("material_demand") or {}
+                if demand.get("goal_from") == "goal":
+                    del demand["goal_from"]
+                    demand["goal_id"] = snapshot["node"]["goal"]["id"]
+                if "goal_text_suffix" in demand:
+                    demand["goal_text"] = (
+                        change["confirmed_node"]["objective"] + demand.pop("goal_text_suffix")
+                    )
+                for key, value in event["change"].items():
+                    if value is None:
+                        state.pop(key)
+                    else:
+                        state[key] = value
+                for key, fields in event.get("update", {}).items():
+                    state[key] = {**state[key], **fields}
+            else:
+                if "focus" not in event and EVENT_FOCUS_RULE in wire["messages"][0]["content"]:
+                    event["focus"] = state["focus"]
+                records.append(event)
+                nodes.append(state.get("confirmed_node"))
+        snapshot["history"]["conversation_history"] = records
+        for key, value in state.items():
+            if "." in key:
+                *parents, name = key.split(".")
+                target = facts
+                for parent in parents:
+                    target = target.setdefault(parent, {})
+                target.setdefault(name, value)
+                continue
+            section = {"session": "workspace", "material_demand": "materials"}.get(key, "node")
+            facts.setdefault(section, {}).setdefault(key, value)
+        groups = facts["history"].get("delivered_teaching", [])
+        if facts["history"].get("learner_messages") == "by_extract":
+            facts["history"]["learner_messages"] = sorted(
+                entry if type(entry) is int else entry[0]
+                for _, extracts in groups for entry in extracts
+            )
+        prior = facts["history"].get("prior_replies", [])
+        for position, reply in enumerate(prior):
+            if type(reply) is int or isinstance(reply, list):
+                index, span = (reply, {}) if type(reply) is int else (reply[0], {"end": reply[1]})
+                prior[position] = {
+                    "conversation_index": index, "learner_excerpt": {}, "tutor_excerpt": span,
+                }
+        for position, group in enumerate(groups):
+            if isinstance(group, list):
+                count, entries = group
+                indices, extracts = [], []
+                for entry in entries:
+                    index, overrides = (entry, {}) if type(entry) is int else entry
+                    metadata = {"debug_help": None, **overrides}
+                    if type(metadata.get("debug_problem")) is int:
+                        source = records[metadata["debug_problem"]]
+                        text = source["learner_text"]
+                        metadata["debug_problem"] = {
+                            "turn_id": source["turn_id"], "condition_id": None,
+                            "learner_message": {"text": text, "start": 0, "end": len(text),
+                                                "original_length": len(text), "truncated": False},
+                        }
+                    indices.append(index)
+                    extracts.append([index, metadata])
+                node = nodes[indices[0]]
+                assert all(nodes[index] == node for index in indices)
+                groups[position] = {
+                    "node_key": node["key"], "title": node["title"], "delivered_count": count,
+                    "extracts": extracts,
+                }
+    published = snapshot.get("history", {}).get("conversation_history")
+    if envelope and published is not None:
+        snapshot[envelope] = {
+            key: snapshot.pop(key) for key in ("node", "workspace", "history") if key in snapshot
+        }
+    elif envelope and envelope not in snapshot:
+        snapshot = {envelope: snapshot}  # v4–v7 snapshots contain only the evidence fields.
+
+    def overlay(target, fields):
+        for key, value in fields.items():
+            if key in target and isinstance(value, dict):
+                overlay(target[key], value)
+            else:
+                target[key] = value
+
+    overlay(data, snapshot)
+    if "return_only" in data.get("format_repair", {}):
+        repair = data["format_repair"]
+        assert set(repair["return_only"]) == set(data["required_checks"]) - set(
+            repair["recorded_checks"],
+        )
+        data["required_checks"] = repair["return_only"]
+    facts = data[envelope] if envelope else data
+    materials = facts.get("materials", {})
+    if materials.pop("material_citations_from", None) == "bound_materials":
+        materials["material_citations"] = [
+            {"binding_id": source["binding_id"], "binding_revision": source["binding_revision"],
+             "purpose": source["purpose"], "ref": block["ref"]}
+            for source in materials["bound_materials"] for block in source["blocks"]
+        ]
+    observations = facts.get("observations")
+    assessment = observations.get("assessment") if isinstance(observations, dict) else None
+    if isinstance(assessment, dict) and assessment.keys() == {"unobserved_dimensions"}:
+        names = assessment["unobserved_dimensions"]
+        if (isinstance(names, list) and len(names) == 3
+                and all(name in ("concept", "execution", "transfer") for name in names)
+                and len(set(names)) == 3):
+            observations["assessment"] = {
+                "dimensions": [
+                    {"dimension": name, "status": "unobserved",
+                     **{key: 0 for key in (
+                         "evidence_count", "passed_count", "failed_count", "error_count",
+                         "assisted_count", "independent_pass_count",
+                     )}, "latest_receipt": None, "latest_at": None}
+                    for name in names
+                ],
+                "total_receipts": 0, "recent_receipts": [],
+            }
+    history = facts.get("history", {})
+    if published is not None:
+        by_id = {record["turn_id"]: record for record in published}
+
+        def read_refs(value, collection=None, *, selection_row=False):
+            if selection_row and collection in {"extracts", "learner_messages"}:
+                defaults = (
+                    {"kind": "teaching", "excerpt": {}, "sources": [], "material_citations": []}
+                    if collection == "extracts" else
+                    {"kind": "learner_self_report", "excerpt": {}}
+                )
+                if type(value) is int:
+                    value = {"conversation_index": value, **defaults}
+                elif (isinstance(value, list) and len(value) == 2
+                      and type(value[0]) is int and isinstance(value[1], dict)):
+                    value = {"conversation_index": value[0], **defaults, **value[1]}
+            if isinstance(value, dict):
+                if collection == "material_citations" and value.keys() == {"shared", "refs"}:
+                    shared = value["shared"]
+                    return [{**shared, "ref": {**shared["ref"], **ref}} for ref in value["refs"]]
+                if value.keys() == {"text_ref", "field", "start", "end"}:
+                    return by_id[value["text_ref"]][value["field"]][value["start"]:value["end"]]
+                if "conversation_index" in value:
+                    record = published[value["conversation_index"]]
+                    restored = {"turn_id": record["turn_id"]}
+                    if collection == "extracts":
+                        restored.update(completed_at=record["completed_at"], focus=record["focus"])
+                    elif collection == "learner_messages":
+                        restored["node_key"] = record["focus"].get("node_key")
+                    restored.update({key: read_refs(item, key) for key, item in value.items()
+                                     if key != "conversation_index"})
+                    if (collection in {"extracts", "learner_messages"}
+                            and isinstance(restored.get("excerpt"), dict)):
+                        original = record[
+                            "tutor_text" if collection == "extracts" else "learner_text"
+                        ]
+                        span = restored["excerpt"]
+                        start, end = span.get("start", 0), span.get("end", len(original))
+                        restored["excerpt"] = {
+                            "text": original[start:end], "start": start, "end": end,
+                            "original_length": len(original),
+                            "truncated": start != 0 or end != len(original), **span,
+                        }
+                    else:
+                        for key, field in (
+                            ("tutor_excerpt", "tutor_text"), ("learner_excerpt", "learner_text"),
+                        ):
+                            span = restored.get(key)
+                            if isinstance(span, dict):
+                                start = span.get(
+                                    "start", restored.get("offset", 0)
+                                    if key == "tutor_excerpt" else 0,
+                                )
+                                restored[key] = record[field][start:span.get("end")]
+                    return restored
+                return {key: read_refs(item, key) for key, item in value.items()}
+            if isinstance(value, list):
+                return [read_refs(item, collection, selection_row=collection in {
+                    "extracts", "learner_messages",
+                }) for item in value]
+            return value
+
+        facts["history"] = read_refs(history)
+        if preceding := facts.get("preceding_debug"):
+            if type(preceding.get("debug_problem")) is int:
+                source = published[preceding["debug_problem"]]
+                text = source["learner_text"]
+                preceding["debug_problem"] = {
+                    "turn_id": source["turn_id"], "condition_id": None,
+                    "learner_message": {"text": text, "start": 0, "end": len(text),
+                                        "original_length": len(text), "truncated": False},
+                }
+            facts["preceding_debug"] = read_refs(preceding)
+        return data
+    records = history.pop("delivered_records", [])
+    references = {f"history.delivered_records[{i}]": record for i, record in enumerate(records)}
+    for group in history.get("delivered_teaching", []):
+        if isinstance(group, dict) and "extracts" in group:
+            group["extracts"] = [
+                references[row["ref"]] if isinstance(row, dict) and set(row) == {"ref"} else row
+                for row in group["extracts"]
+            ]
+    return data
+
+
+def report(payload, bad=False, *, confirm_memory=None):
+    learner_messages = payload.get("turn_evidence", {}).get("learner_messages", [])
+    result = {
         "candidate_call_id": payload["candidate_call_id"],
         "verdict": "changes_required" if bad else "accepted",
         "checks": [
@@ -62,7 +398,7 @@ def report(payload, bad=False):
                     {
                         "code": "missing_objective",
                         "target_ref": "candidate",
-                        "evidence_ref": "request",
+                        "evidence_ref": learner_messages[-1] if learner_messages else "request",
                         "repair_instruction": "Address the requested objective.",
                     }
                 ]
@@ -72,24 +408,99 @@ def report(payload, bad=False):
             for code in payload["required_checks"]
         ],
     }
+    if confirm_memory is not None and payload.get("optional_debug_memory"):
+        result["debug_memory_evidence"] = confirm_memory
+    if payload.get("fact_review") == "trace" and "factual_grounding" in payload["required_checks"]:
+        result["fact_result"] = "The first element is at position zero."
+    for check in result["checks"]:
+        if check["code"] == "finish_alignment":
+            quote = payload["turn_evidence"]["turn_scope"].get("wrap_up_request")
+            check["finish_intent"] = "finish_requested" if quote else "continue"
+            if quote:
+                check["finish_quote"] = quote
+    return result
 
 
-def provider(settings, author="Use pathlib.Path.iterdir to list entries.", reject=0):
+def scope_decision(wire, surface="conversation"):
+    system = wire["messages"][0]["content"].removeprefix(SNAPSHOT_RULE + "\n\n")
+    if not system.startswith("Decide the scope of this teaching turn"):
+        return None
+    assert not wire.get("tools") and wire["response_format"] == {"type": "json_object"}
+    decision = {"surface": surface} if isinstance(surface, str) else dict(surface)
+    schema, _ = json.JSONDecoder().raw_decode(
+        wire["messages"][0]["content"].split(" Schema: ", 1)[1],
+    )
+    if "finish_intent" in schema.get("required", []):
+        decision.setdefault(
+            "finish_intent", "finish_requested" if decision.get("wrap_up_request") else "continue",
+        )
+    if "debug_context" in schema.get("required", []) and "debug_context" not in decision:
+        turn = json.loads(wire["messages"][-1]["content"])["turn"]
+        previous = turn.get("preceding_reply", {}).get("debug_help")
+        active = decision.get("debug_help")
+        decision["debug_context"] = {
+            "relation": "continue" if previous and active else "new" if active else
+            "topic_change" if previous else "none",
+            "quote": turn["learner_messages"][-1],
+        }
+        if active:
+            decision["debug_help"] = dict(active)
+            decision["help_request"] = decision["debug_help"].pop("request", None)
+    return body(json.dumps(decision))
+
+
+def provider(
+    settings, author="Use pathlib.Path.iterdir to list entries.", reject=0, *,
+    scope=None, confirm_memory=None, admission=None,
+):
     sent = []
     reviews = []
 
     def handle(request):
         wire = json.loads(request.content)
         sent.append(wire)
-        if "Independently review" in wire["messages"][0]["content"]:
-            payload = json.loads(wire["messages"][-1]["content"])
-            result = report(payload, bad=len(reviews) < reject)
+        if wire["messages"][0]["content"].startswith("Check debugging evidence independently"):
+            evidence = admission(wire) if callable(admission) else admission
+            return httpx.Response(200, json=body(
+                evidence if isinstance(evidence, str) else json.dumps(evidence or {}),
+            ))
+        if planned := scope_decision(wire, scope or "conversation"):
+            return httpx.Response(200, json=planned)
+        if any("Independently review" in message["content"]
+               for message in wire["messages"] if message["role"] == "system"):
+            payload = course_payload(wire) if (
+                wire["messages"][1]["content"].startswith(SNAPSHOT_PREFIX)
+            ) else json.loads(wire["messages"][-1]["content"])
+            for message in wire["messages"]:
+                if message["content"].startswith(REVIEW_ASSIGNMENT):
+                    payload.update(json.loads(message["content"][len(REVIEW_ASSIGNMENT):]))
+                    break
+            result = report(payload, bad=len(reviews) < reject, confirm_memory=confirm_memory)
             reviews.append(result)
             return httpx.Response(200, json=body(json.dumps(result)))
         result = author(len(sent)) if callable(author) else author
         return httpx.Response(200, json=body(result))
 
     return ChatCompletionsGateway(settings, httpx.MockTransport(handle)), sent, reviews
+
+
+def test_review_receives_tool_evidence_without_native_author_state():
+    role = TeachingDelivery.review_role({
+        "kind": "teaching", "context_manifest": {}, "issues": [], "output_multiplier": 1,
+        "candidate_call_id": uuid4(), "candidate": "The selected value is 7.",
+        "candidate_input": [
+            {"role": "system", "content": "Private author instructions."},
+            {"role": "user", "content": "Read the selection."},
+            {"role": "assistant", "content": "", "reasoning_content": "private-state",
+             "_provider_state": {"protocol": "openai_responses", "output": [
+                 {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "private"}]},
+             ]}},
+            {"role": "tool", "tool_call_id": "selection", "content": '{"value":7}'},
+        ],
+    })
+    data = json.loads(role.messages[-1]["content"])["actual_author_input"]
+    assert data[-2] == {"role": "assistant", "content": ""}
+    assert json.loads(data[-1]["content"]) == {"value": 7}
 
 
 def test_provider_stream_commits_thinking_events_and_delivers_the_reply(managed, session, workflow):
@@ -390,7 +801,7 @@ def test_thinking_tools_unknown_or_cancel_does_not_replay_or_apply_tools(managed
     assert not steps[0].detail
 
 
-def test_reasoning_only_truncation_never_becomes_format_repair_content(managed, session):
+def test_reasoning_only_truncation_without_verified_alternative_does_not_retry(managed, session):
     original, settings, conversation = managed
     settings = replace(settings, model_thinking="enabled")
     tutor = TutorWorkflow(original.database, settings)
@@ -405,22 +816,78 @@ def test_reasoning_only_truncation_never_becomes_format_repair_content(managed, 
         if "Independently review" not in wire["messages"][0]["content"]:
             return httpx.Response(200, json=body("Use pathlib.Path to represent a path."))
         reviews += 1
-        if reviews == 1:
-            result = body(None, "length")
-            result["choices"][0]["message"]["reasoning_content"] = "private-truncated-reasoning"
-            return httpx.Response(200, json=result)
-        assert "private-truncated-reasoning" not in json.dumps(wire)
-        assert "reasoning_content" not in json.dumps(wire)
-        payload = json.loads(wire["messages"][-1]["content"])
-        assert payload["format_repair"]["previous_response"] is None
-        return httpx.Response(200, json=body(json.dumps(report(payload))))
+        assert reviews == 1
+        result = body(None, "length")
+        result["choices"][0]["message"]["reasoning_content"] = "private-truncated-reasoning"
+        result["usage"].update(completion_tokens=8192, completion_tokens_details={
+            "reasoning_tokens": 8192,
+        })
+        return httpx.Response(200, json=result)
 
     gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))
-    assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
+    task = drain(tutor, settings, accepted, gateway, session.token)
+    assert task.status == "blocked_protocol" and task.reason_code == "delivery_review_incomplete"
+    assert tutor.get(session.token, accepted.run_id).error_code == task.reason_code
+    AgentLoop(TutorWorkflow(tutor.database, settings), gateway).run(accepted.run_id)
     records = calls(tutor.database, accepted.run_id)
-    assert reviews == 2 and len(records) == 3
+    assert reviews == 1 and len(records) == 2
     assert "private-truncated-reasoning" in records[1]["response_body"]
     assert all(r["applied"] for r in records)
+    turn = tutor.turn_history(session.token, conversation.id)[0]
+    assert turn.assistant_text is None
+    assert "private-truncated-reasoning" not in turn.model_dump_json()
+    with tutor.database.transaction(snapshot=True) as conn:
+        issue = conn.execute("SELECT issues FROM tutor.delivery_tasks WHERE id=%s", (task.id,)
+                             ).fetchone()["issues"][0]
+        assert issue["reason"] == "reasoning_budget_exhausted"
+        assert "private-truncated-reasoning" not in json.dumps(issue)
+        assert not conn.execute("SELECT FROM tutor.delivery_checks WHERE task_id=%s",
+                                (task.id,)).fetchone()
+
+
+@pytest.mark.parametrize("deep_result", ["accepted", "uncertain", "empty"])
+def test_independent_semantic_escalation_is_candidate_bound_and_bounded(
+    managed, session, monkeypatch, deep_result,
+):
+    original, settings, conversation = managed
+    settings = replace(settings, model_thinking="enabled")
+    tutor = TutorWorkflow(original.database, settings)
+    accepted = tutor.submit(session.token, conversation.id, str(uuid4()), TurnInput(
+        text="Only give me a hint.",
+    ))
+    reviews = []
+
+    def handle(request):
+        wire = json.loads(request.content)
+        if "Independently review" not in wire["messages"][0]["content"]:
+            return httpx.Response(200, json=body("Which value changes between the two calls?"))
+        payload = json.loads(wire["messages"][-1]["content"])
+        reviews.append(payload)
+        assert "tools" not in wire
+        assert wire["thinking"] == {"type": "enabled"}
+        assert "reasoning_effort" not in wire
+        if len(reviews) == 1 or deep_result == "uncertain":
+            result = {"candidate_call_id": payload["candidate_call_id"],
+                      "deep_review_reason": "complex_code" if len(reviews) == 1 else "uncertain"}
+        elif deep_result == "empty":
+            return httpx.Response(200, json=body("", "length"))
+        else:
+            result = report(payload)
+        return httpx.Response(200, json=body(json.dumps(result)))
+
+    gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))
+    monkeypatch.setattr("leornian.agent_runtime.policies.VERIFIED_REVIEW_CHANNELS", {
+        (settings.model_protocol, gateway.endpoint, settings.model_name),
+    })
+    task = drain(tutor, settings, accepted, gateway, session.token)
+    assert len(reviews) == 2 and reviews[0] == reviews[1] and not reviews[1].get("format_repair")
+    assert task.reason_code == (None if deep_result == "accepted" else "delivery_review_incomplete")
+    turn = tutor.turn_history(session.token, conversation.id)[0]
+    assert bool(turn.assistant_text) == (deep_result == "accepted")
+    with tutor.database.transaction(snapshot=True) as conn:
+        verdicts = conn.execute("SELECT verdict FROM tutor.delivery_checks WHERE task_id=%s",
+                                (task.id,)).fetchall()
+        assert verdicts == ([{"verdict": "accepted"}] if deep_result == "accepted" else [])
 
 
 def test_fifth_revision_continues_same_task_and_preserves_negative_checks(managed, session):
@@ -470,6 +937,37 @@ def test_complete_truncated_receipt_is_new_call_not_unknown(managed, session):
     assert result.status == "accepted" and len(records) == 3
     assert records[0]["finish_reason"] == "length" and records[0]["applied"]
     assert records[1]["policy_snapshot"]["max_output_tokens"] == 32768
+
+
+def test_review_payment_pause_resumes_same_candidate_after_restart(managed, session, workflow):
+    tutor, settings, conversation = managed
+    accepted = tutor.submit(
+        session.token, conversation.id, str(uuid4()), TurnInput(text="Explain paths.")
+    )
+    gateway, sent, _ = provider(settings)
+    AgentLoop(tutor, gateway).run(accepted.run_id)
+    rejected = ChatCompletionsGateway(
+        settings,
+        httpx.MockTransport(lambda request: httpx.Response(402, json={"error": "balance"})),
+    )
+    AgentLoop(tutor, rejected).run(accepted.run_id)
+    paused = tutor.delivery_task(session.token, accepted.delivery_task_id)
+    assert paused.status == "waiting_config" and paused.can_resume
+    assert paused.reason_code == "review_payment_required"
+    assert workflow.snapshot(session.token).turns[0].turns[0].assistant_text is None
+    restarted = TutorWorkflow(tutor.database, settings)
+    AgentLoop(restarted, gateway).run(accepted.run_id)
+    assert len(sent) == 1
+    resumed = restarted.resume_delivery(session.token, accepted.delivery_task_id)
+    assert resumed.status == "checking" and resumed.reason_code is None
+    result = drain(restarted, settings, accepted, gateway, session.token)
+    assert result.status == "accepted" and len(sent) == 2
+    author, failed, review = calls(tutor.database, accepted.run_id)
+    assert failed["status"] == "failed_known" and failed["applied"]
+    assert failed["context_manifest"]["review_candidate_id"] == str(author["id"])
+    assert review["context_manifest"]["review_candidate_id"] == str(author["id"])
+    published = workflow.snapshot(session.token).turns[0].turns[0]
+    assert published.assistant_text.startswith("Use pathlib")
 
 
 def test_unknown_review_never_resends_and_late_receipt_uses_original_phase(managed, session):
@@ -548,6 +1046,48 @@ def test_long_request_heartbeat_keeps_lease_and_fences_old_worker(managed, sessi
         )
 
 
+def test_standalone_plan_keeps_the_outcome_in_the_reviewed_objective(managed, session, workflow):
+    tutor, settings, conversation = managed
+    accepted = tutor.submit_plan(
+        session.token, conversation.id, str(uuid4()),
+        PlanningInput(text="Give me two reading exercises.", expected_revision=0),
+    )
+    draft = document()
+    draft["curriculum"] = None
+    outcome = "Explain the planned moves aloud."
+    draft["nodes"][-1]["project_milestone"] = outcome
+    gateway, sent, reviews = provider(settings, author=json.dumps(draft))
+    assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
+    assert len(sent) == 2 and len(reviews) == 1
+    checked = json.loads(json.loads(sent[-1]["messages"][-1]["content"])["candidate"])
+    node = checked["nodes"][-1]
+    assert node["objective"] == draft["nodes"][-1]["objective"] + "\n" + outcome
+    assert "project_milestone" not in node and "curriculum" not in checked
+    plan, = workflow.snapshot(session.token).plans
+    assert plan.active is None
+    assert plan.latest.document.nodes[-1].objective == node["objective"]
+    assert plan.latest.document.curriculum is None
+
+
+def test_standalone_plan_repairs_overlong_outcome_without_dropping_it(managed, session):
+    tutor, settings, conversation = managed
+    accepted = tutor.submit_plan(
+        session.token, conversation.id, str(uuid4()),
+        PlanningInput(text="Give me a two-step route.", expected_revision=0),
+    )
+    draft = document()
+    draft["nodes"][0].update(objective="Read each directory. " * 28,
+                             project_milestone="List entries without side effects.")
+    gateway, sent, _ = provider(settings, author=json.dumps(draft))
+    assert drain(tutor, settings, accepted, gateway, session.token).status == "blocked_protocol"
+    assert len(sent) == 2
+    repair = json.loads(sent[-1]["messages"][-1]["content"])
+    issue, = repair["issues"]
+    assert json.loads(issue["previous_response"]) == draft
+    assert issue["diagnostics"][0]["path"] == ["nodes", 0, "project_milestone"]
+    assert "PlanDocument directly" in repair["instruction"]
+
+
 def test_plan_fragments_assemble_more_than_eight_nodes_before_review(managed, session, workflow):
     tutor, settings, conversation = managed
     accepted = tutor.submit_plan(
@@ -575,11 +1115,15 @@ def test_plan_fragments_assemble_more_than_eight_nodes_before_review(managed, se
     assert len(plan.latest.document.nodes) == 12 and plan.active is None
 
 
-def test_node_context_and_more_than_five_lesson_sections(database, workflow, session, lesson_setup):
+@pytest.mark.parametrize("stable_facts", [False, True])
+def test_node_context_and_more_than_five_lesson_sections(
+    database, workflow, session, lesson_setup, stable_facts,
+):
     old, settings, plan, source, conversation, _ = lesson_setup
     old.confirm_plan(session.token, plan.id, 1)
     settings = replace(
-        settings, delivery_enabled=True, model_context_tokens=128000, model_max_output_tokens=32768
+        settings, delivery_enabled=True, model_context_tokens=128000, model_max_output_tokens=32768,
+        course_stable_facts=stable_facts,
     )
     tutor = TutorWorkflow(database, settings)
     accepted = tutor.submit_lesson(
@@ -620,7 +1164,7 @@ def test_node_context_and_more_than_five_lesson_sections(database, workflow, ses
     )
     model, sent, _ = provider(settings)
     drain(tutor, settings, turn, model, session.token)
-    context = json.loads(sent[0]["messages"][1]["content"].split("(data): ", 1)[1])
+    context = course_payload(sent[0])
     assert context["node"]["selected_lesson"]["id"] == str(saved.id)
     assert len(context["node"]["selected_lesson"]["document"]["sections"]) == 6
     with pytest.raises(BusinessError):
@@ -742,7 +1286,12 @@ def test_review_format_repair_preserves_negative_and_identical_candidate_cannot_
             payload = json.loads(wire["messages"][-1]["content"])
             result = report(payload, bad=review_count in {1, 2})
             if review_count == 1:
-                result["verdict"] = "bad-format"
+                result["checks"].pop()
+            elif review_count == 2:
+                assert payload["required_checks"] == ["execution_environment_checks"]
+                assert payload["format_repair"]["recorded_checks"]
+                result = report(payload)
+                result["checks"].append({"code": "request_alignment", "verdict": "accepted"})
             return httpx.Response(200, json=body(json.dumps(result)))
         author_count += 1
         return httpx.Response(
@@ -762,6 +1311,14 @@ def test_review_format_repair_preserves_negative_and_identical_candidate_cannot_
     assert result.status == "accepted" and result.revision == 2
     assert author_count == 3 and review_count == 3
     assert len(calls(tutor.database, accepted.run_id)) == 6
+    with TestClient(create_app(settings)) as client:
+        results = client.get(f"/v1/conversations/{conversation.id}/usage/calls",
+                             headers={"Authorization": "Bearer " + session.token}).json()
+    decisions = [
+        item["review_verdict"] for item in reversed(results)
+        if item["stage"] == "delivery_review.v1" and item["run_id"] == str(accepted.run_id)
+    ]
+    assert decisions == [None, "changes_required", "accepted"]
 
 
 def test_additional_checks_are_allowed_and_their_negative_findings_reach_the_author(
@@ -821,9 +1378,7 @@ def test_no_progress_review_repair_pauses_across_restart_without_reissuing_calls
                                 "required_checks": ["supplemental_environment_claim"]},
                                bad=True)["checks"][0]
                 result["checks"].append(extra)
-                result["verdict"] = "malformed"
-        else:
-            result["checks"].pop(0)
+        result["checks"].pop(0)
         return httpx.Response(200, json=body(json.dumps(result)))
 
     gateway = ChatCompletionsGateway(settings, httpx.MockTransport(handle))

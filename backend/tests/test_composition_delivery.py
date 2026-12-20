@@ -9,7 +9,7 @@ from test_composition_directory import bfs_composition
 from test_material_consumers import consumer as consumer
 from test_material_lifecycle import material_setup as material_setup
 from test_material_sources_and_goals import advance_consumer_materials
-from test_teaching_delivery import body, drain, report
+from test_teaching_delivery import body, drain, report, scope_decision
 
 from leornian.agent_runtime.gateway import ChatCompletionsGateway
 from leornian.agent_runtime.repository import Runs
@@ -34,6 +34,8 @@ def composition_provider(
     def handle(request):
         wire = json.loads(request.content)
         calls.append(wire)
+        if decision := scope_decision(wire, "activity"):
+            return httpx.Response(200, json=decision)
         if "Independently review" in wire["messages"][0]["content"]:
             assert "composition_checks" in json.loads(wire["messages"][-1]["content"])
             if conflict:

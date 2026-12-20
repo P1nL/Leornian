@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from test_composition_delivery import composition_provider
 from test_item_supply import run_model
-from test_teaching_delivery import drain, provider
+from test_teaching_delivery import course_data_message, course_payload, drain, provider
 from test_tutor_runtime import setup_tutor as setup_tutor
 
 from leornian.agent_runtime.contracts import TurnAccepted
@@ -30,16 +30,20 @@ def node_scene(database, session, workflow, setup_tutor, request):
         session.token, conversation.id, str(uuid4()),
         PlanningInput(text="Plan", expected_revision=0),
     )
+    plan_fields = getattr(request, "param", {})
+    if isinstance(plan_fields, str):
+        plan_fields = {"environment_recipes": [plan_fields]}
     run_model(original, settings, route.run_id, {
         "title": "Two lessons", "summary": "First print, then parameterize.",
         "assumptions": ["The learner is new to strings."],
-        **({"environment_recipes": [request.param]} if hasattr(request, "param") else {}),
         "nodes": [{"key": key, "title": key, "objective": objective, "estimated_minutes": 5}
                   for key, objective in [("text", "Print a greeting"), ("name", "Use a variable")]],
+        **plan_fields,
     })
     plan = workflow.snapshot(session.token).plans[0]
     original.confirm_plan(session.token, plan.id, plan.latest.revision)
     settings = replace(settings, delivery_enabled=True, heartbeat_seconds=0.02,
+                       course_inline_scope=False,
                        model_context_tokens=128000, model_max_output_tokens=32768)
     client = TestClient(create_app(settings))
     client.headers["Authorization"] = f"Bearer {session.token}"
@@ -73,11 +77,17 @@ def deliver(scene, session, accepted, text, next_step, resume_at="", check_topic
         "next_step": next_step, "resume_at": resume_at, "check_topic": check_topic,
         **({"practice_choice": choice} if choice else {}),
     }}
-    gateway, sent, _ = provider(settings, author=json.dumps(reply))
+    gateway, sent, reviews = provider(settings, author=json.dumps(reply), scope={
+        "surface": "conversation", "practice_choice": choice,
+    })
     result = drain(tutor, settings, TurnAccepted(**accepted), gateway, session.token)
     assert result.status == "accepted", result
-    assert "pacing_checks" in json.loads(sent[-1]["messages"][-1]["content"])
-    return sent[0]["messages"]
+    if reviews:
+        assert "pacing_checks" in course_payload(sent[-1])
+    else:
+        assert len(sent) == 1 and next_step == "can_continue"
+    return next(wire["messages"] for wire in sent
+                if course_data_message(wire)["content"].startswith("Learning context"))
 
 
 def test_listening_window_is_single_use_and_only_explicit_finish_unlocks(
@@ -202,7 +212,8 @@ def test_first_question_owns_the_opening_and_requested_practice_holds(node_scene
     bad, _, _ = provider(settings, author=json.dumps({
         "text": "打开终端执行这行代码，把输出贴回来。",
         "interaction": {"type": "none"}, "pacing": pacing,
-    }))
+    }), scope={"surface": "activity", "practice_choice": pacing["practice_choice"]})
+    AgentLoop(tutor, bad).run(accepted.run_id)
     AgentLoop(tutor, bad).run(accepted.run_id)
     assert tutor.delivery_task(session.token, accepted.delivery_task_id).status == "repairing"
     artifacts = LearningArtifactWorkflow(tutor.database)
@@ -289,7 +300,7 @@ def test_return_from_edit_only_example_allows_the_next_activity(node_scene, sess
     assert client.get(root).json()["active_branch_id"] is None
     messages = deliver(node_scene, session, run, "也行。`print(\"早上好\")` 显示的还是「早上好」。",
                        "can_continue", "更换问候语")
-    facts = json.loads(messages[1]["content"].split(": ", 1)[1])
+    facts = course_payload({"messages": messages})
     prior = [item for group in facts["history"]["delivered_teaching"] for item in group["extracts"]]
     assert any(item.get("branch_id") == state["active_branch_id"]
                and item["excerpt"]["text"] == "保留引号，只换里面的字。" for item in prior)

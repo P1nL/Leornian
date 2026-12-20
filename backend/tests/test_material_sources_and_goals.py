@@ -292,7 +292,11 @@ def test_automatic_official_materials_and_preplanning_upload_share_one_goal_and_
     assert progress.json()["status"] != "idle"
     assert progress.json()["preparation"] == "initial"
     assert progress.json()["background_ready_documents"] >= 1
+    task_path = f"/v1/material-demands/{planning.id}/progress"
+    assert client.get(task_path, headers=headers).json()["demand_id"] == str(planning.id)
     other = workflow.create_session("Another learner")
+    other_headers = {"Authorization": f"Bearer {other.token}"}
+    assert client.get(task_path, headers=other_headers).status_code == 404
     assert client.get(progress_path, headers={
         "Authorization": f"Bearer {other.token}",
     }).status_code == 404
@@ -327,6 +331,14 @@ def test_automatic_official_materials_and_preplanning_upload_share_one_goal_and_
         ),
     )
     later = prepare(rag, session, late_job)
+    assert "Later textbook chapter" not in {
+        item["title"] for item in client.get(task_path, headers=headers).json()["documents"]
+    }
+    assert "Later textbook chapter" in {
+        item["title"] for item in client.get(
+            f"/v1/material-demands/{late_demand.id}/progress", headers=headers,
+        ).json()["documents"]
+    }
     assert str(later.document_id) not in {item["document_id"] for item in before["source_versions"]}
     discovery_workflow.execute(discovery.id)
     with database.transaction() as connection:
@@ -485,7 +497,8 @@ def goal_gateway(
         assert not wire.get("tools")
         data = json.loads(wire["messages"][1]["content"])
         children = data["complete_child_summaries"]
-        refs = [item["reference_key"] if compact else item["ref"] for item in data["source_parts"]]
+        refs = [item["reference_key"] if compact or "document_number" in item else item["ref"]
+                for item in data["source_parts"]]
         evidence = refs if not children else list({
             json.dumps(ref, sort_keys=True): ref for child in children
             for ref in child["evidence_refs"]

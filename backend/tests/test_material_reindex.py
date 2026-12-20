@@ -7,6 +7,7 @@ import pytest
 from test_material_lifecycle import material_setup as material_setup
 from test_material_processing_retrieval import prepare
 from test_material_processing_retrieval import rag as rag
+from test_material_sources_and_goals import advance_consumer_materials, configure_goal_models, goal_gateway
 from test_teaching_delivery import drain, provider
 
 from leornian.bootstrap.material_search import MaterialSearchWorkflow
@@ -158,7 +159,7 @@ def test_another_search_waits_for_inflight_shared_rebuild_instead_of_dispatching
 
 
 def test_automatic_planning_demand_reuses_authorized_index_and_preserves_selection_origin(
-    database, session, rag
+    database, session, rag, monkeypatch
 ):
     prepare(rag, session)
     settings = replace(
@@ -175,17 +176,18 @@ def test_automatic_planning_demand_reuses_authorized_index_and_preserves_selecti
     )
     demand = next(
         d for d in rag["intake"].demands(session.token, rag["goal"].id)
-        if d.consumer_ref == f"tutor-turn:{turn.turn_id}:planning"
+        if d.consumer_ref == f"tutor-turn:{turn.turn_id}:planning:semantic-goal.v1"
     )
-    searches = MaterialSearchWorkflow(database, settings)
-    job = searches.submit(
-        session.token, str(uuid4()),
-        MaterialSearchInput(
-            demand_id=demand.id, expected_demand_revision=1, query="Iteration", mode="lexical"
-        ),
-    )
-    searches.execute(job.id)
-    result = searches.get(session.token, job.id)
+    # The current planning demand requires an independent semantic coverage receipt.
+    monkeypatch.setattr("leornian.agent_runtime.gateway.resolve_destination", lambda *_: "1.1.1.1")
+    configure_goal_models(database, session, rag["settings"])
+    from leornian.bootstrap.material_discovery import MaterialDiscoveryWorkflow
+
+    searches = MaterialSearchWorkflow(database, rag["settings"])
+    check, checked=goal_gateway(rag["settings"])
+    advance_consumer_materials(database,session,rag["settings"],rag["goal"].id,gateway=check)
+    result=MaterialDiscoveryWorkflow(database,rag["settings"]).get(session.token,demand.id)
+    assert checked
     assert result.status == "ready"
     selection = searches.selection(session.token, result.selection_id)
     binding = rag["materials"].bind(

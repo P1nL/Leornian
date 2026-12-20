@@ -109,6 +109,13 @@ def test_tool_queue_is_idempotent_yields_to_foreground_and_uses_original_task(
     result = tool(database, scope, "request_learning_practice_supply", args)
     assert result["status"] == "accepted" and "candidate" not in result
     assert tool(database, scope, "request_learning_practice_supply", args) == result
+    duplicate = {**args, "command_key": "same-request-new-key"}
+    joined = tool(database, scope, "request_learning_practice_supply", duplicate)
+    assert joined["task_id"] == result["task_id"] and joined["pack_id"] == result["pack_id"]
+    assert tool(database, scope, "request_learning_practice_supply", duplicate) == joined
+    assert tool(database, scope, "request_learning_practice_supply", {
+        **duplicate, "target": {"skill": "another skill"},
+    })["status"] == "conflict"
     changed = tool(database, scope, "request_learning_practice_supply", {
         **args, "instruction": "A different decision with the same command key."
     })

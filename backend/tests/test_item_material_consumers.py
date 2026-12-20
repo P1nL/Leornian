@@ -153,6 +153,11 @@ class TestItemMaterialConsumers:
         assert {c.binding_id for c in context.author_citations}.isdisjoint(
             c.binding_id for c in context.review_citations
         )
+        review_inputs = [observed[role]["messages"] for role in REVIEW_ROLES]
+        assert len({messages[0]["content"] for messages in review_inputs}) == 1
+        shared = {messages[1]["content"].split(',"review_role":')[0] for messages in review_inputs}
+        assert len(shared) == 1
+        assert '"candidate":' in next(iter(shared))
         for role in ("author", *REVIEW_ROLES):
             payload = json.loads(observed[role]["messages"][1]["content"])
             purpose = "item_author" if role == "author" else "item_review"
@@ -163,6 +168,7 @@ class TestItemMaterialConsumers:
             assert payload["material_demand"]["scope_mode"] == "teaching_goal"
             assert payload["material_demand"]["required_facets"] == []
             assert payload["material_demand"]["goal_text"] == "Iteration"
+            assert {"id", "created_at", "consumer_ref"}.isdisjoint(payload["material_demand"])
             assert payload["material_goal_coverage"]["basis"] == "semantic-goal-evidence.v1"
             assert payload["material_goal_coverage"]["status"] == "sufficient"
             assert {c["purpose"] for c in payload["material_citations"]} == {purpose}
@@ -221,8 +227,8 @@ class TestItemMaterialConsumers:
         payload = json.loads(
             sent[0]["messages"][1]["content"].removeprefix("Learning context (data): ")
         )
-        assert payload["material_goal_coverage"]["status"] == "sufficient"
-        assert payload["material_citations"]
+        assert payload["materials"]["material_goal_coverage"]["status"] == "sufficient"
+        assert payload["materials"]["material_citations"]
 
         lesson_turn = tutor.submit_lesson(
             session.token, plan.id, str(uuid4()),

@@ -157,6 +157,12 @@ def test_concept_gate_hidden_until_start_and_atomic_completion(
     assert snapshot.node_progress[0].evidence_gate_id == summary.id
     assert not snapshot.attempts and not snapshot.tracks
     with database.transaction() as c:
+        completion = snapshot.node_progress[0]
+        course = next(p for p in Progress(c).courses(session.actor)
+                      if p["plan_id"] == completion.plan_id)
+        node = next(n for n in course["nodes"] if n.key == completion.node_key)
+        assert node.concept_passed_at == completion.completed_at
+        assert node.execution_passed_at is None
         assert (
             c.execute(
                 "SELECT count(*) AS n FROM learning.concept_evidence WHERE gate_id=%s",
@@ -656,16 +662,24 @@ def test_gate_feedback_creates_one_new_fully_reviewed_version(
         )
     assert conflict.value.code == "idempotency_conflict"
     new_doc = document(source)
+    new_doc["items"] = [item for item in new_doc["items"] if item["slot"].startswith("assessment_")]
     for item in new_doc["items"]:
         item["prompt"] = "New context for the revised question: " + item["prompt"]
     captured = []
     run_model(tutor, settings, child.run_id, new_doc, observe=captured.append)
     author_context = json.loads(captured[0]["messages"][-1]["content"])
+    assert author_context["author_task"]["write_slots"] == ["assessment_1", "assessment_2"]
     feedback = author_context["gate_feedback"]
     assert feedback["gate_id"] == str(rejected.id)
     assert feedback["relation_report"]["comparisons"][0]["verdict"] == "answer_leakage"
     assert feedback["reviewed_context"]["learning_context"]["saved_lessons"]
     assert any(item.get("feedback") for item in feedback["actual_exposures"])
+    assert author_context["delivered_learning_context"] == {
+        "teaching_from": "gate_feedback.reviewed_context.learning_context",
+        "actual_exposures_from": "gate_feedback.actual_exposures",
+    }
+    evidence = feedback["reviewed_context"]["training_and_exposure"]
+    assert {"key": "learning_context", "from": "reviewed_context.learning_context"} in evidence
     observed = {}
     finish(database, setup, child, observe=lambda role, request: observed.update({role: request}))
     assert set(observed) == {
