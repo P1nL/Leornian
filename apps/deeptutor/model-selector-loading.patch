@@ -1,0 +1,13 @@
+diff --git a/web/components/chat/home/ModelSelector.tsx b/web/components/chat/home/ModelSelector.tsx
+--- a/web/components/chat/home/ModelSelector.tsx
++++ b/web/components/chat/home/ModelSelector.tsx
+@@ -174,3 +174,3 @@
+     (loading || (!canRefresh && (error || (options.length === 0 && !allowSystemDefault))));
+-  const label = loading
++  const label = loading && !selectedOption
+     ? t("Loading models")
+@@ -221,3 +221,3 @@
+           <ToolbarLabel expanded={expanded} fullWidth>
+-            <span className="min-w-0">{label}</span>
++            <span className={loading && !selectedOption ? "dt-load-line dt-load-compact" : "min-w-0"}>{label}</span>
+             <ChevronDown

@@ -1,0 +1,246 @@
+.dt-note-tree-panel {
+  flex: none;
+  width: 248px;
+  min-height: 0;
+  overflow: clip;
+}
+
+.dt-note-tree-panel > .dt-note-page-tree {
+  height: 100%;
+}
+
+:root .dt-note-tree-panel[data-popup-state] {
+  --dt-popup-start-x: -0.65rem;
+  --dt-popup-start-y: 0px;
+}
+
+.dt-note-tree-panel[data-popup-state="closed"] {
+  width: 0;
+}
+
+.dt-note-body {
+  container: note-body / inline-size;
+}
+
+.dt-note-workspace {
+  overflow-x: clip;
+}
+
+.dt-note-companion-track {
+  --note-drawer-width: clamp(344px, var(--note-user-width, min(32%, 560px)), 100% - 360px - var(--note-tree-space, 0px));
+  position: relative;
+  display: flex;
+  flex: none;
+  width: var(--note-drawer-width);
+  margin-right: calc(-1 * var(--note-drawer-width));
+  min-height: 0;
+}
+
+.dt-note-tree-panel[data-popup-state="open"] ~ .dt-note-companion-track {
+  --note-tree-space: 248px;
+}
+
+.dt-note-drawer-grip {
+  position: absolute;
+  inset: 12px auto 12px -6px;
+  width: 12px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.dt-note-drawer-grip::before {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+  border-radius: 2px;
+  background: var(--primary);
+  opacity: 0;
+  transition: opacity var(--dt-feedback-time);
+}
+
+.dt-note-drawer-grip:is(:hover, :active, :focus-visible)::before {
+  opacity: .65;
+}
+
+.dt-note-companion-track:not(:has(.dt-note-companion)) > .dt-note-drawer-grip {
+  display: none;
+}
+
+.dt-note-companion-track[data-companion-open="true"]:has(.dt-note-companion) {
+  margin-right: 0;
+}
+
+.dt-note-thread-stage,
+.dt-note-thread-stage > div,
+.dt-note-thread-still > div {
+  height: 100%;
+}
+
+.dt-note-thread-stage {
+  position: relative;
+}
+
+.dt-note-thread-still {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.dt-note-thread-still .dt-note-companion-thread {
+  visibility: visible;
+}
+
+.dt-note-thread-stage .dt-note-companion-thread {
+  overflow-anchor: none;
+}
+
+.dt-note-cover-space,
+.dt-note-icon-space {
+  height: 0;
+}
+
+.dt-note-head.has-cover .dt-note-cover-space { height: 168px; }
+.dt-note-head.has-icon .dt-note-icon-space { height: 76px; }
+.dt-note-head.has-icon.has-cover .dt-note-icon-space { margin-top: -40px; }
+.dt-note-head.has-cover .dt-note-icon-space .dt-note-page-icon { margin-top: 0; }
+.dt-note-cover-space .dt-note-cover { height: 100%; }
+
+@container note-body (max-width: 880px) {
+  .dt-note-companion-track {
+    position: absolute;
+    inset: 44px 0 0 auto;
+    z-index: 40;
+    width: min(100%, max(320px, var(--note-user-width, clamp(360px, 65%, 460px))));
+    margin-right: 0;
+    translate: 100% 0;
+  }
+  .dt-note-companion-track[data-companion-open="true"]:has(.dt-note-companion) {
+    translate: 0 0;
+  }
+  .dt-note-companion-track > .dt-note-companion-slot {
+    padding: 0 8px 8px;
+  }
+  .dt-note-drawer-grip { left: 2px; }
+}
+
+@media (max-width: 767px) {
+  .dt-note-tree-panel {
+    position: absolute;
+    inset: 44px auto 0 0;
+    z-index: 35;
+    background: var(--background);
+    box-shadow: var(--dt-shadow-md, 8px 0 30px rgb(0 0 0 / 0.12));
+  }
+
+  .dt-note-tree-panel > .dt-note-page-tree {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+:where(.dt-note-workspace, .dt-notes-library, .dt-note-insert-menu, .dt-note-thread-preview,
+  .dt-note-source-picker, .dt-fav-picker, .dt-notes-review)
+  :where(button, a, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root .dt-note-thread-preview[data-popup-state] {
+    transition-property: opacity;
+    translate: none;
+    scale: none;
+  }
+
+  .dt-note-orbs > button.dt-note-orb {
+    transition: margin-left var(--dt-expand-time) var(--dt-expand-ease), opacity var(--dt-feedback-time);
+  }
+  .dt-note-orbs > button.dt-note-orb:is(:hover, :focus-visible) {
+    z-index: 1;
+    outline: 1px solid var(--orb);
+    outline-offset: -1px;
+  }
+  :where(.dt-note-workspace, .dt-notes-library, .dt-note-insert-menu, .dt-note-thread-preview,
+    .dt-note-source-picker, .dt-fav-picker, .dt-notes-review)
+    :where(button, a, summary, label, input, select, textarea, [role="option"]):not([class*="transition"], [contenteditable]) {
+    transition-property: var(--dt-feedback-properties);
+    transition-duration: var(--dt-feedback-time);
+    transition-timing-function: var(--dt-expand-ease);
+  }
+
+  :root .dt-note-tree-panel[data-popup-state] {
+    transition-property: width, opacity, translate;
+    transition-duration: var(--dt-expand-time), var(--dt-popup-time), var(--dt-expand-time);
+    transition-timing-function: var(--dt-expand-ease);
+  }
+
+  .dt-note-companion-track {
+    transition: margin-right 300ms var(--dt-expand-ease), translate 300ms var(--dt-expand-ease);
+  }
+
+  .dt-note-head-body,
+  .dt-note-cover-space,
+  .dt-note-icon-space {
+    transition: height var(--dt-expand-time) var(--dt-expand-ease),
+      margin-top var(--dt-expand-time) var(--dt-expand-ease),
+      padding-top var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  .dt-note-head .dt-note-head-tools {
+    transition: opacity 140ms, height var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  .dt-note-icon-space .dt-note-page-icon {
+    animation: dt-note-icon-in var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  .dt-note-editor .bn-block-content {
+    transition: background-color 150ms, box-shadow 150ms;
+  }
+
+  .dt-note-columns > [data-node-view-content-react] > .node-noteColumn {
+    transition: flex-grow var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  @starting-style {
+    :root .dt-note-tree-panel[data-popup-state="open"] { width: 0; }
+    .dt-note-columns > [data-node-view-content-react] > .node-noteColumn { flex-grow: 0; }
+  }
+
+  .dt-note-status > [data-note-arrive] {
+    display: inline-block;
+  }
+
+  .dt-note-workspace :is(.dt-note-favorite-toggle, .dt-note-favorite-more, .dt-note-kind, .dt-note-toolbar-ai) svg,
+  .dt-fav-picker .dt-fav-preview-toggle svg {
+    transition: rotate var(--dt-popup-time) var(--dt-expand-ease);
+  }
+
+  .dt-note-workspace details::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size var(--dt-expand-time) var(--dt-expand-ease),
+      opacity var(--dt-popup-time), content-visibility var(--dt-expand-time) allow-discrete;
+  }
+
+  .dt-note-workspace details[open]::details-content { block-size: auto; opacity: 1; }
+}
+
+@keyframes dt-note-icon-in {
+  from { clip-path: inset(0 0 100%); }
+  to { clip-path: inset(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.dt-note-workspace, .dt-notes-library) :is(.dt-note-status, .dt-note-outline,
+    .dt-note-outline-head, .dt-note-outline-text, .dt-note-outline-mark, .dt-note-focus,
+    .dt-notes-skeleton > div, .dt-note-thread-preview) {
+    animation: none;
+    transition-duration: 0s;
+  }
+}

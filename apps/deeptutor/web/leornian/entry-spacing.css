@@ -1,0 +1,227 @@
+@import "./focus.css";
+@import "./dropdowns.css";
+
+:root {
+  --dt-entry-gap: 4px;
+  --dt-entry-inset: 6px;
+}
+
+.dt-entry-inset {
+  padding: var(--dt-entry-gap) var(--dt-entry-inset);
+  margin: calc(-1 * var(--dt-entry-gap)) calc(-1 * var(--dt-entry-inset));
+  border-radius: var(--dt-radius-sm, 6px);
+}
+
+.dt-entry-highlight {
+  position: relative;
+  isolation: isolate;
+  min-inline-size: 0;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+
+.dt-entry-highlight::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--dt-entry-gap)) calc(-1 * var(--dt-entry-inset));
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--dt-radius-sm, 6px);
+  transition: background-color var(--dt-feedback-time) var(--dt-expand-ease);
+}
+
+.dt-divided-entry:focus-visible > .dt-entry-highlight::before {
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+@media (hover: hover) {
+  .dt-divided-entry:hover:not(:disabled) > .dt-entry-highlight::before {
+    background-color: color-mix(in srgb, currentColor 6%, transparent);
+  }
+}
+
+.dt-kanban [data-task-card] .dt-task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--dt-entry-inset) + var(--dt-entry-gap));
+}
+
+.dt-kanban [data-task-card] .dt-task-row > .dt-entry-inset {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dt-kanban [data-task-card] .dt-task-actions {
+  margin-block: -2px;
+  margin-inline-end: -4px;
+}
+
+.dt-kanban .dt-task-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--dt-radius-sm, 6px);
+}
+
+nav.dt-entry-options.rounded-full {
+  padding: var(--dt-entry-gap);
+}
+
+.dt-entry-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dt-entry-gap);
+}
+
+.dt-choice-list,
+.dt-divided-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  row-gap: var(--dt-entry-gap);
+}
+
+.dt-choice-list > :where(button, a, label, [role="button"]):not([class*="rounded"]),
+.dt-choice-list > [class~="group/more"] > button,
+:where([role="menu"].py-1) > button:not([class*="rounded"]),
+:where([role="menu"], [role="listbox"]) :where([role^="menuitem"], [role="option"]):not([class*="rounded"], .dt-cal-color, .dt-note-cover-grid *, .dt-note-icon-grid *) {
+  border-radius: var(--dt-radius-sm, 6px);
+}
+
+.dt-divided-options {
+  padding: var(--dt-entry-inset);
+  row-gap: calc(2 * var(--dt-entry-gap) + 1px);
+}
+
+.dt-divided-options > * {
+  position: relative;
+  border-radius: var(--dt-radius-md, 8px);
+}
+
+.dt-divided-options > * + *::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(-1 * var(--dt-entry-gap) - 1px);
+  block-size: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+:where([role="menu"], [role="listbox"], .dt-popover, .dt-note-menu, .dt-reading-choices,
+  [data-popup-motion].overflow-y-auto):not([aria-orientation="horizontal"], .dt-choice-list, .dt-divided-options, .dt-entry-stack, .grid) {
+  & > :is(button, a, .dt-menu-slot, .dt-menu-choices, [role^="menuitem"], [role="option"])
+    + :is(button, a, .dt-menu-slot, .dt-menu-choices, [role^="menuitem"], [role="option"]) {
+    margin-block-start: var(--dt-entry-gap);
+  }
+
+  & :where(div, ul, ol, section):not(.grid, .dt-entry-stack, .dt-choice-list, .dt-divided-options,
+    .dt-cal-color-grid, .dt-note-cover-grid, .dt-note-icon-grid, [aria-orientation="horizontal"])
+    > :is([role^="menuitem"], [role="option"], .dt-menu-item)
+    + :is([role^="menuitem"], [role="option"], .dt-menu-item) {
+    margin-block-start: var(--dt-entry-gap);
+  }
+}
+
+.dt-menu-slot > :is(button, a) + :is(button, a),
+:is(.dt-note-kind-menu, .dt-note-menu-items, .dt-cal-calendar-list, .dt-cal-agenda-list, .dt-cal-search-results)
+  > :is(button, div, li) + :is(button, div, li) {
+  margin-block-start: var(--dt-entry-gap);
+}
+
+@media (width > 640px) {
+  .dt-fav-collections > button + button { margin-block-start: var(--dt-entry-gap); }
+}
+
+.dt-fav-picker .dt-fav-list { row-gap: var(--dt-entry-gap); }
+.dt-choice-tree .dt-choice-tree { padding-block-start: var(--dt-entry-gap); }
+.dt-choice-tree > li + li { margin-block-start: var(--dt-entry-gap); }
+
+:where([role="listbox"], [role="menu"]):is(.py-1, [class~="py-1.5"]):not([aria-orientation="horizontal"]),
+[data-popup-motion] > .overflow-y-auto.py-1:has(> .w-full) {
+  padding-inline: var(--dt-entry-gap);
+}
+
+[data-popup-motion] > .overflow-y-auto.py-1 > .w-full {
+  border-radius: var(--dt-radius-sm, 6px);
+}
+
+[data-popup-motion] > .overflow-y-auto.py-1 > .w-full + .w-full {
+  margin-block-start: var(--dt-entry-gap);
+}
+
+:is(.dt-product-sidebar .dt-category-bar:not(.is-collapsed) [role="tablist"],
+  .dt-product-sidebar .dt-navigation-actions,
+  .dt-entry-options,
+  .dt-page-bar-actions,
+  .dt-page-bar-actions > div,
+  .dt-tray-bar,
+  .dt-tray-foot-end,
+  .dt-cal-views,
+  .dt-starter-tabs,
+  [role="tablist"]:is([class~="gap-0"], [class~="gap-0.5"], [class~="gap-px"]),
+  .dt-bar-tabs) {
+  gap: var(--dt-entry-gap);
+}
+
+.dt-overview-row + .dt-overview-row,
+:not(.dt-entry-stack) > .dt-navigation-row + .dt-navigation-row,
+.dt-record-question + .dt-record-question,
+.dt-record-node + .dt-record-node,
+.dt-starter-row + .dt-starter-row,
+:not(.dt-note-thread-list-rows) > .dt-note-thread-row + .dt-note-thread-row,
+:is(.dt-note-tree-children, .dt-note-tree-roots) > li + li,
+.dt-note-tree-row + .dt-note-tree-children,
+.dt-note-backlinks a + a,
+.dt-session-row + .dt-session-row,
+.dt-tray-row + .dt-tray-row {
+  margin-block-start: var(--dt-entry-gap);
+}
+
+.dt-note-thread-list .dt-note-thread-list-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dt-entry-gap);
+  padding-block: 2px;
+}
+
+.dt-note-thread-list-rows .dt-note-thread-row-head {
+  width: 100%;
+}
+
+.dt-record-node > .dt-record-children {
+  margin-block-start: var(--dt-entry-gap);
+}
+
+.dt-note-thread-row > .dt-note-thread-row-main:hover {
+  background-color: transparent;
+}
+
+.dt-session-row-menu {
+  font-size: 14px;
+}
+
+.dt-session-row-menu .dt-session-menu-caption {
+  font-size: 12px;
+}
+
+.dt-session-row:focus-within button[aria-haspopup="menu"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dt-session-row button[aria-haspopup="menu"] {
+    transition: background-color 140ms, opacity 140ms;
+  }
+}
+
+@media (hover: none) {
+  .dt-session-row button[aria-haspopup="menu"] {
+    position: static;
+    opacity: 1;
+  }
+}

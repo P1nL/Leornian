@@ -1,0 +1,42 @@
+diff --git a/web/components/chat/home/ChatComposer.tsx b/web/components/chat/home/ChatComposer.tsx
+--- a/web/components/chat/home/ChatComposer.tsx
++++ b/web/components/chat/home/ChatComposer.tsx
+@@ -1270,7 +1270,7 @@
+   const sendLabel =
+     sendState === "streaming"
+-      ? t("Stop generating")
++      ? (editor?.stop?.label ?? t("Stop generating"))
+       : awaitingUserReply
+         ? t("Send answer")
+         : queuing
+           ? t("Queue message")
+@@ -1703,7 +1703,7 @@
+                   <button
+                     type="button"
+                     onClick={handleSendButtonClick}
+-                    disabled={sendState === "idle"}
++                    disabled={sendState === "idle" || (sendState === "streaming" && editor?.stop?.pending)}
+                     className={`group relative ml-1 inline-grid h-8 w-8 shrink-0 place-items-center rounded-full transition-[background-color,box-shadow,transform] duration-200 active:scale-95 ${SEND_STATE_CLASS[sendState]}`}
+                     aria-label={sendLabel}
+                   >
+diff --git a/web/components/chat/home/StandaloneComposer.tsx b/web/components/chat/home/StandaloneComposer.tsx
+--- a/web/components/chat/home/StandaloneComposer.tsx
++++ b/web/components/chat/home/StandaloneComposer.tsx
+@@ -973,7 +973,7 @@
+         selectedPersona={selectedPersona}
+         selectedMemoryFiles={selectedMemoryFiles}
+         selectedKnowledgeBases={selectedKbOnly}
+-        isStreaming={isStreaming}
++        isStreaming={editor ? !!editor.stop : isStreaming}
+         awaitingUserReply={awaitingUserReply}
+         isVisualizeMode={isVisualizeMode}
+         capabilityNeedsConfig={capabilityNeedsConfig}
+@@ -1011,7 +1011,7 @@
+         showCapabilityChip={showCapabilityChip}
+         docked={docked}
+         trayEnd={trayEnd}
+-        onCancelStreaming={onCancelStreaming}
++        onCancelStreaming={editor?.stop?.cancel ?? onCancelStreaming}
+         prefillInputRef={prefillInputRef}
+         focusInputRef={focusInputRef}
+         inputPlaceholder={inputPlaceholder}

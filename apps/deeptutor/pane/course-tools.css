@@ -1,0 +1,156 @@
+/* The host FeaturePage owns the gutters. Use its content edge for the handbook, too. */
+.study-tools { display: grid; gap: 24px; width: 100%; min-width: 0; }
+.course-reader .dt-content-switch > [data-sliding-pane] { display: grid; gap: 14px; }
+.study-tools-section, .note-writing, .reader-navigation, .reader-selection {
+  display: grid; min-width: 0; gap: 16px;
+}
+.study-tools-section { gap: 20px; }
+.tool-heading, .tool-item-head, .tool-record, .tool-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0;
+}
+.tool-heading, .tool-item-head, .tool-record { justify-content: space-between; }
+.tool-heading > div:first-child { flex: 1 1 17rem; min-width: 0; }
+.tool-heading :is(h2,h3) { font-size: 15px; font-weight: 600; }
+.tool-heading p { margin-top: 4px; color: var(--muted-foreground); font-size: 13px; line-height: 1.65; }
+.tool-heading > select { width: min(100%, 16rem); }
+.tool-actions { gap: 8px; }
+.tool-record, .tool-row, .course-list li { overflow-wrap: anywhere; border-bottom: 1px solid var(--course-rule); }
+.tool-record, .course-list li { padding-block: 9px; }
+.tool-record:first-child { padding-top: 0; }
+.tool-record:last-child, .course-list li:last-child { border-bottom: 0; }
+.tool-record > span:first-child { flex: 1 1 12rem; }
+.tool-row { display: grid; min-width: 0; gap: 8px; padding: 14px 0; }
+.tool-row > :is(button,a), .course-fold-body > :is(button,a), .reader-selection > button { justify-self: start; }
+.tool-record time, .tool-row small, .reader-figure figcaption {
+  color: var(--muted-foreground); font-size: 12px;
+}
+.course-fold { min-width: 0; border-block-end: 1px solid var(--course-rule); }
+.course-fold > summary { list-style: none; width: 100%; min-height: 36px; cursor: pointer; }
+.course-fold > summary::-webkit-details-marker, .example-exports summary::-webkit-details-marker { display: none; }
+.course-fold > .dt-panel-row { gap: 8px; font-size: 13px; font-weight: 500; }
+.course-fold > summary > svg { flex: none; color: var(--muted-foreground); }
+.course-fold > .dt-panel-row > span { flex: 1; }
+.course-fold[open] > summary .course-caret { transform: rotate(180deg); }
+.course-fold-body { display: grid; min-width: 0; gap: 12px; }
+.course-fold-body > :is(div,section), .tool-field-pair > *, .practice-filters > * { min-width: 0; }
+.course-fold-quiet { border: 0; margin-block: 6px; }
+.course-fold-quiet > summary { width: fit-content; }
+
+/* Inline disclosures use DT's panel row and outline drawer. Keep navigation
+   trees compact; the same treatment also reaches shared lesson components. */
+:root[data-course-view] :is(details > summary, .demo-disclosure-toggle) {
+  min-block-size: 34px; padding: 6px 10px; border-radius: var(--dt-radius-md, 8px);
+  color: var(--foreground); cursor: pointer; text-align: start;
+}
+:root[data-course-view] :is(details[open] > summary, details > summary:hover,
+  .demo-disclosure-toggle:hover, button[aria-expanded="true"]:where(.demo-disclosure-toggle,
+  .baseline-rag-heading, [data-thinking-step] > button, .course-update-row button)) {
+  background: var(--accent); color: var(--accent-foreground);
+}
+:root[data-course-view] :is(details > summary, button[aria-expanded]):focus-visible {
+  outline: 2px solid var(--ring); outline-offset: -2px; box-shadow: none;
+}
+:root[data-course-view] details > summary:not(:has(> svg)) {
+  display: flex; align-items: center; gap: 8px; list-style: none;
+}
+:root[data-course-view] details > summary::-webkit-details-marker { display: none; }
+:root[data-course-view] :is(.baseline-rag-details > summary, .bank-process summary span)::before { content: none; }
+:root[data-course-view] details > summary:not(:has(> svg))::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-inline: auto 3px;
+  border: solid var(--muted-foreground); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+:root[data-course-view] details[open] > summary:not(:has(> svg))::after { transform: rotate(225deg); }
+:root[data-course-view] {
+  --course-drawer-fill: color-mix(in srgb, var(--foreground) 4%, transparent);
+  --course-drawer-inset: clamp(4px, 2%, 16px);
+}
+:root[data-course-view] .demo-disclosure > .demo-collapse > .demo-collapse-clip > .demo-collapse-content,
+:root[data-course-view] [data-thinking-step] > [role="region"] {
+  min-inline-size: 0; margin: 4px 0 8px var(--course-drawer-inset); padding: 12px clamp(10px, 2%, 16px);
+  border: 0; border-radius: 14px; background: var(--course-drawer-fill);
+}
+:root[data-course-view] details::details-content {
+  min-inline-size: 0; margin-inline-start: var(--course-drawer-inset); padding-inline: clamp(10px, 2%, 16px);
+  border-radius: 14px; background: var(--course-drawer-fill);
+}
+:root[data-course-view] details[open]::details-content { margin-block: 4px 8px; padding-block: 12px; }
+:root[data-course-view] .baseline-route::details-content { margin-inline-start: 6px; padding-inline: 3px; }
+:root[data-course-view] .baseline-route[open]::details-content {
+  padding-block: 3px;
+}
+.course-inbox .course-update-row [aria-expanded=true] > svg { transform: rotate(90deg); }
+.course-file, .course-material-library input[type="file"] {
+  display: block; width: 100%; min-width: 0; color: var(--muted-foreground);
+  font: inherit; font-size: 13px; text-overflow: ellipsis;
+}
+:is(.course-file, .course-material-library input[type="file"])::file-selector-button {
+  min-height: 34px; margin-inline-end: 10px; padding: 5px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--secondary);
+  color: var(--secondary-foreground); font: inherit; font-weight: 500;
+}
+:is(.course-file, .course-material-library input[type="file"]):enabled::file-selector-button:hover { background: var(--muted); }
+.study-tools :is(input,select,textarea), .course-fold :is(input,select,textarea), .course-reader select {
+  min-width: 0; max-width: 100%;
+}
+.study-tools textarea { resize: vertical; line-height: 1.65; }
+.study-tools .course-empty { margin: 0; min-height: 168px; }
+.tool-settings > section { margin: 0; }
+.tool-settings select { width: 16rem; max-width: 100%; }
+.practice-toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
+.practice-filters, .tool-field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.practice-filters { width: min(100%, 29rem); }
+.practice-question { border-block-start: 1px solid var(--course-rule); border-block-end: 0; }
+.practice-question h3 { font-size: 15px; font-weight: 600; white-space: pre-wrap; }
+.practice-options { display: grid; gap: 4px; }
+.practice-options li { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; }
+.practice-options li b { min-width: 18px; font-size: 13px; color: var(--muted-foreground); }
+.course-answer input { flex: 1 1 12rem; width: auto; }
+.study-scroll { max-height: 16rem; overflow: auto; font-size: 13px; }
+.study-scroll li { padding: 6px 0; border-block-end: 1px solid var(--course-rule); overflow-wrap: anywhere; }
+.course-invalid { color: var(--destructive); }
+.course-quote, .tool-row blockquote, .course-before, .course-after {
+  white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 12px; border-radius: 8px; background: var(--muted);
+}
+.course-before { background: color-mix(in srgb, var(--destructive) 8%, transparent); }
+.course-after { background: var(--success-surface); color: var(--success-foreground); }
+.note-writing { max-width: 54rem; width: 100%; }
+.agenda-day { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 12px 24px; padding-block: 12px; border-top: 1px solid var(--course-rule); }
+.agenda-day h3 { font-weight: 500; font-variant-numeric: tabular-nums; }
+.agenda-day li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; gap: 10px; }
+.reader-navigation, .reader-selection { gap: 8px; }
+.reader-selection, .reader-figure {
+  display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--muted);
+}
+.reader-figure canvas { display: block; max-width: 100%; height: auto; margin: auto; }
+.reader-passage { padding-top: 0; gap: 5px; }
+.reader-original {
+  white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.75; user-select: text;
+}
+.reader-original:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.reader-original mark { border-radius: 3px; background: var(--warning-surface); color: var(--warning-foreground); }
+.reader-code, .example-exports pre { padding: 10px 12px; border-radius: 8px; background: var(--secondary); font-family: ui-monospace, monospace; font-size: 13px; }
+.reader-code :is(.hljs-keyword,.hljs-literal,.hljs-selector-tag) { color: var(--info-foreground); }
+.reader-code :is(.hljs-string,.hljs-regexp,.hljs-attr) { color: var(--success-foreground); }
+.reader-code :is(.hljs-title,.hljs-number,.hljs-built_in) { color: var(--warning-foreground); }
+.reader-code :is(.hljs-comment,.hljs-quote) { color: var(--muted-foreground); font-style: italic; }
+.tool-check { display: flex; gap: 8px; align-items: baseline; cursor: pointer; overflow-wrap: anywhere; }
+.tool-check input { flex: none; }
+.tool-check input:checked + span { text-decoration: line-through; color: var(--muted-foreground); }
+.example-exports { display: grid; gap: 6px; padding: 8px 12px; color: var(--foreground); }
+.example-exports summary { display: flex; align-items: center; gap: 8px; padding-block: 6px; cursor: pointer; list-style: none; }
+.example-exports summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.example-exports summary > svg { display: inline-block; flex: none; }
+.example-exports details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.example-exports small { color: var(--muted-foreground); font-size: 12px; }
+.example-exports pre { max-width: 100%; overflow-x: auto; max-height: 18rem; }
+.example-exports img { max-height: 24rem; object-fit: contain; }
+@media (max-width: 639px) {
+  .tool-settings select, .tool-settings [class~="shrink-0"]:has(> select) { width: 100%; }
+  .practice-filters { width: 100%; }
+}
+@media (max-width: 420px) {
+  .study-tools { gap: 18px; }
+  .study-tools-section { gap: 14px; }
+  .practice-filters, .tool-field-pair, .agenda-day { grid-template-columns: minmax(0, 1fr); }
+  .tool-heading > select { width: 100%; }
+}

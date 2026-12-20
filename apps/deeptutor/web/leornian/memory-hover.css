@@ -1,0 +1,123 @@
+.dt-memory {
+  --memory-hover: color-mix(in srgb, var(--primary) 7%, var(--muted));
+  --memory-hover-line: color-mix(in srgb, var(--primary) 36%, var(--border));
+}
+
+.dt-memory :is(a[href], button, summary, [role="button"]):focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: -2px;
+}
+
+.dt-memory-card:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, var(--primary) 4%, var(--card));
+  border-color: var(--memory-hover-line);
+  box-shadow: 0 4px 16px -8px color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+
+.dt-memory-card:is(:hover, :focus-visible) .dt-memory-card-more {
+  opacity: 1;
+}
+
+.dt-memory-entity-list {
+  display: grid;
+  gap: 4px;
+}
+
+.dt-memory-entity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--muted) 24%, transparent);
+}
+
+.dt-memory-entity-icon,
+.dt-memory-entity-link {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+
+.dt-memory-entity-icon {
+  background-color: var(--muted);
+}
+
+.dt-memory-entity-list [data-focused] > .dt-memory-entity-row {
+  border-color: var(--memory-hover-line);
+  background-color: color-mix(in srgb, var(--primary) 7%, var(--card));
+}
+
+.dt-memory-entity-list [data-focused] .dt-memory-entity-icon,
+a.dt-memory-entity-row:focus-visible .dt-memory-entity-link {
+  background-color: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+.dt-memory-graph-node:focus-visible .dt-memory-node-dot {
+  stroke: var(--background);
+  stroke-width: 2;
+}
+
+@media (hover: hover) {
+  a.dt-memory-entity-row:hover {
+    border-color: color-mix(in srgb, var(--foreground) 14%, var(--border));
+    background-color: color-mix(in srgb, var(--foreground) 6%, var(--card));
+  }
+
+  a.dt-memory-entity-row:hover .dt-memory-entity-icon {
+    color: var(--foreground);
+  }
+
+  a.dt-memory-entity-row:hover .dt-memory-entity-link {
+    background-color: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--primary);
+  }
+
+  .dt-memory button:not(:disabled, [aria-disabled="true"], [aria-pressed="true"],
+    [aria-selected="true"], [class*="bg-amber-"]):not([class~="bg-[var(--primary)]"]):hover,
+  .dt-memory :is(summary, [role="menuitem"]):not([aria-disabled="true"], [aria-current]):hover {
+    background-color: var(--memory-hover);
+    color: var(--foreground);
+  }
+
+  .dt-memory button[class~="bg-[var(--primary)]"]:not(:disabled):hover {
+    opacity: 0.88;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dt-memory :where(button, a[href], summary, [role="tab"], [role="menuitem"]) {
+    transition: background-color 150ms var(--dt-expand-ease), color 150ms,
+      border-color 150ms, box-shadow 150ms, opacity 150ms;
+  }
+
+  .dt-memory :is(.dt-memory-card-more, .dt-memory-entity-link) {
+    transition: opacity 150ms, color 150ms;
+  }
+
+  .dt-memory :is(.dt-memory-entity-icon, .dt-memory-entity-link) {
+    transition: background-color 150ms, color 150ms;
+  }
+
+  .dt-memory-entity-link svg {
+    transition: translate 150ms var(--dt-expand-ease);
+  }
+
+  a.dt-memory-entity-row:is(:hover, :focus-visible) .dt-memory-entity-link svg {
+    translate: 1px -1px;
+  }
+
+  .dt-memory-graph-node circle:not(.dt-memory-node-hit) {
+    transition: r 160ms var(--dt-expand-ease), opacity 150ms, stroke 150ms, stroke-width 150ms;
+  }
+
+  .dt-memory-graph-edge {
+    transition: stroke 150ms, stroke-opacity 150ms, stroke-width 150ms;
+  }
+}

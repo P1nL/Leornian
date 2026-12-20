@@ -1,0 +1,181 @@
+@import "./interaction-motion.css";
+
+@property --dt-popup-start-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --dt-popup-start-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: -5px;
+}
+
+@keyframes leornian-expand-fade {
+  from { opacity: 0; translate: 0 -3px; }
+  to { opacity: 1; translate: none; }
+}
+
+@keyframes leornian-expand-flow {
+  from { block-size: 0; opacity: 0; overflow: clip; }
+  to { block-size: auto; opacity: 1; overflow: clip; }
+}
+
+@keyframes leornian-clip-expansion {
+  from, to { overflow: clip; }
+}
+
+@keyframes leornian-popup-enter {
+  from {
+    opacity: 0;
+    translate: var(--dt-popup-start-x, 0) var(--dt-popup-start-y, -5px);
+  }
+  to { opacity: 1; translate: none; }
+}
+
+[data-expand-state] {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  opacity: 1;
+}
+[data-expand-state="closed"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+[data-expand-clip] { min-block-size: 0; min-inline-size: 0; }
+[data-expand-state="closed"] > [data-expand-clip] { overflow: clip; }
+:is([data-expand-state="closed"], [data-popup-state="closed"]) { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-expand-state] {
+    transition: grid-template-rows var(--dt-expand-time) var(--dt-expand-ease),
+      opacity var(--dt-expand-time) var(--dt-expand-ease);
+  }
+  [data-expand-state="open"] > [data-expand-clip] {
+    animation: leornian-clip-expansion var(--dt-expand-time);
+  }
+
+  :root :is(.dt-expand-in, .dt-detail-in:not(.absolute, .fixed), .dt-record-search),
+  :root .dt-note-toggle[data-collapsed="false"] > .dt-note-toggle-body > .bn-block-group,
+  :root .dt-note-toggle[data-collapsed="false"] > .dt-note-toggle-body > [data-node-view-content-react] > .bn-block-group {
+    animation: leornian-expand-fade var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  @supports (interpolate-size: allow-keywords) {
+    :root :is(.dt-expand-in, .dt-detail-in:not(.absolute, .fixed), .dt-record-search),
+    :root .dt-note-toggle[data-collapsed="false"] > .dt-note-toggle-body > .bn-block-group,
+    :root .dt-note-toggle[data-collapsed="false"] > .dt-note-toggle-body > [data-node-view-content-react] > .bn-block-group {
+      interpolate-size: allow-keywords;
+      animation-name: leornian-expand-flow;
+    }
+  }
+
+  :root :is(
+    [data-popup-motion], .dt-popover, .dt-popup-up, .dt-cal-popover,
+    .dt-note-menu, .dt-note-insert-menu, .dt-note-thread-list, .dt-note-toolbar-panel, .dt-note-link-form,
+    .dt-reader-popover, .dt-fav-picker, .dt-model-popover, [role="menu"],
+    [role="listbox"]:not(.dt-note-menu-items, .dt-palette-results, .dt-tray-list),
+    .absolute:is(.top-full, .bottom-full):is([class~="bg-[var(--popover)]"], [class~="bg-[var(--card)]"]),
+    .dt-detail-in:is(.absolute, .fixed),
+    details[open] > :is(.absolute, .fixed)
+  ):where(:not([data-popup-state])) {
+    animation: leornian-popup-enter var(--dt-popup-time) var(--dt-expand-ease);
+  }
+
+  :where(
+    [data-popup-motion="up"], .dt-popup-up, .dt-popover.is-up, .bottom-full,
+    .dt-workspace-panel, .bottom-full > [role="listbox"]
+  ) {
+    --dt-popup-start-y: 5px;
+    transform-origin: bottom center;
+  }
+
+  :where([data-popup-motion="down"], .top-full, .dt-popover:not(.is-up, .dt-workspace-panel)) {
+    --dt-popup-start-y: -5px;
+  }
+
+  :where([data-popup-motion="side"], .dt-workspace-menu.is-rail .dt-workspace-panel) {
+    --dt-popup-start-x: -5px;
+    --dt-popup-start-y: 0px;
+    transform-origin: left center;
+  }
+
+  :root [data-popup-state] {
+    opacity: 1;
+    translate: none;
+    animation: none;
+    transition: opacity var(--dt-popup-time) var(--dt-expand-ease),
+      translate var(--dt-popup-time) var(--dt-expand-ease);
+  }
+  :root [data-popup-state="closed"] {
+    opacity: 0;
+    translate: var(--dt-popup-start-x, 0) var(--dt-popup-start-y, -5px);
+    transition-duration: var(--dt-popup-exit-time);
+  }
+  @starting-style {
+    :root [data-popup-state="open"] {
+      opacity: 0;
+      translate: var(--dt-popup-start-x, 0) var(--dt-popup-start-y, -5px);
+    }
+  }
+
+  :root [role="tooltip"][data-side].opacity-100 {
+    animation: leornian-popup-enter 120ms var(--dt-expand-ease);
+  }
+  [role="tooltip"][data-side="top"] { --dt-popup-start-y: 4px; }
+  [role="tooltip"][data-side="right"] { --dt-popup-start-x: -4px; --dt-popup-start-y: 0px; }
+  [role="tooltip"][data-side="left"] { --dt-popup-start-x: 4px; --dt-popup-start-y: 0px; }
+
+  @supports selector(details::details-content) {
+    details:where(:not(:has(> .absolute, > .fixed)))::details-content {
+      opacity: 0;
+      transition: opacity var(--dt-expand-time) var(--dt-expand-ease),
+        content-visibility var(--dt-expand-time) allow-discrete;
+    }
+    details[open]:where(:not(:has(> .absolute, > .fixed)))::details-content {
+      opacity: 1;
+    }
+    @supports (interpolate-size: allow-keywords) {
+      details:where(:not(:has(> .absolute, > .fixed)))::details-content {
+        interpolate-size: allow-keywords;
+        block-size: 0;
+        overflow: clip;
+        transition: block-size var(--dt-expand-time) var(--dt-expand-ease),
+          opacity var(--dt-expand-time) var(--dt-expand-ease),
+          margin-block-start var(--dt-expand-time) var(--dt-expand-ease),
+          margin-block-end var(--dt-expand-time) var(--dt-expand-ease),
+          padding-block-start var(--dt-expand-time) var(--dt-expand-ease),
+          padding-block-end var(--dt-expand-time) var(--dt-expand-ease),
+          content-visibility var(--dt-expand-time) allow-discrete;
+      }
+      details[open]:where(:not(:has(> .absolute, > .fixed)))::details-content {
+        block-size: auto;
+        overflow: visible;
+        animation: leornian-clip-expansion var(--dt-expand-time);
+      }
+    }
+  }
+
+  :root .dt-note-toggle > button svg { transition: transform var(--dt-expand-time) var(--dt-expand-ease); }
+  .dt-nav-disclosure-caret { transition: transform var(--dt-expand-time) var(--dt-expand-ease); }
+  :root[data-course-view] details > summary::after,
+  .course-inbox .course-update-row button[aria-expanded] > svg,
+  .baseline-rag-heading > svg:last-child {
+    transition: transform var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  @supports not selector(details::details-content) {
+    details[open] > :not(summary, .absolute, .fixed) {
+      animation: leornian-expand-fade var(--dt-expand-time) var(--dt-expand-ease);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.dt-popover, .dt-popup-up, .dt-detail-in, .dt-note-toolbar-panel, .dt-note-link-form) {
+    animation: none;
+  }
+}

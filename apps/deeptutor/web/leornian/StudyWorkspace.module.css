@@ -1,0 +1,82 @@
+.studyPage[data-feature-page] { overflow: hidden; scrollbar-gutter: auto; }
+.studyPage > [data-page-container] { height: 100%; max-width: none; padding: 0; }
+.bankPage > [data-page-container] { max-width: 1320px; }
+
+.studyShell:has(.nodeInput) { background: none; }
+.studyBody:has(> .nodeInput) { position: relative; }
+.studyBody:has(> .nodeInput) > .transcript { position: absolute; inset: 0; }
+.nodeInput { position: relative; margin-block-start: auto; pointer-events: none; }
+.nodeInput :is(:global(.dt-composer-surface), button, a, [role="alert"], [data-course-submission]) { pointer-events: auto; }
+.nodeInput :global(.bg-gradient-to-b):has(+ div > :global(.dt-composer-surface)) { display: none; }
+
+:global(.dt-composer-surface):has(> .pacingLine) {
+  transition: padding-block-start var(--dt-popup-time) var(--dt-expand-ease), border-color var(--dt-feedback-time), background-color var(--dt-feedback-time);
+}
+:global(.dt-composer-surface):has(> .pacingLine[data-countdown-active="true"]) { padding-block-start: 28px; }
+.pacingLine {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: #f59e0b;
+  stroke-width: 4px;
+  stroke-dasharray: 1;
+  visibility: hidden;
+}
+.pacingLine[data-countdown-active="true"] { visibility: visible; }
+.pacingLine rect { x: 2px; y: 2px; width: calc(100% - 4px); height: calc(100% - 4px); rx: 23px; }
+.pacingHint {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.dt-composer-surface):has(> .pacingLine) { transition: none; }
+}
+
+.routeConfirmation { flex: none; }
+.routeConfirmation :global(.dt-confirm) {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 12px 20px;
+}
+.routeConfirmation :global(.dt-confirm) > div {
+  display: grid;
+  gap: 4px;
+  max-height: min(25dvh, 9rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.routeConfirmation :global(.dt-confirm) [role="status"] { color: var(--destructive); }
+.routeConfirmation :global(.dt-confirm) label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.routeConfirmation :global(.dt-confirm) summary { cursor: pointer; }
+.routeConfirmation :global(.dt-confirm) details > div { margin-top: 6px; }
+.routeConfirmation :global(.dt-confirm) > button {
+  min-height: 36px;
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.routeConfirmation :global(.dt-confirm) > button:enabled:hover {
+  background: color-mix(in srgb, var(--primary) 90%, var(--primary-foreground));
+}
+.routeConfirmation :global(.dt-confirm) > button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.routeConfirmation :global(.dt-confirm) > button:disabled { opacity: .5; }

@@ -1,0 +1,95 @@
+/* Loaded by the DT shell and mirrored into its course frames. Keep the real
+   select in charge of keyboard navigation, form values and dismissal. */
+:root:is([data-ui-layout], [data-course-view]) select:not([multiple]):where(:not([size]), [size="0"], [size="1"]):focus-visible:not(:open) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: none) {
+  :root:is([data-ui-layout], [data-course-view]) select:not([multiple]):where(:not([size]), [size="0"], [size="1"]):is(:open, :focus:not(:focus-visible)),
+  :root[data-ui-layout] input[role="combobox"][aria-autocomplete="list"][aria-expanded="true"]:not([aria-invalid="true"]) {
+    outline: none;
+    --tw-ring-shadow: 0 0 transparent;
+    --tw-ring-offset-shadow: 0 0 transparent;
+  }
+}
+
+@supports selector(::picker(select)) {
+  :root:is([data-ui-layout], [data-course-view]) select:not([multiple]):where(:not([size]), [size="0"], [size="1"]) {
+    &, &::picker(select) { appearance: base-select; }
+
+    /* DT fields already paint their own chevron. The other selects keep the
+       browser's single picker icon, including in the page header. */
+    &.dt-select::picker-icon { display: none; }
+    &:not(.dt-select) { background-image: none; }
+    &::picker-icon { color: var(--muted-foreground); }
+
+    &::picker(select) {
+      box-sizing: border-box;
+      margin-block: 4px;
+      min-inline-size: min(anchor-size(width), calc(100vi - 12px));
+      max-inline-size: calc(100vi - 12px);
+      max-block-size: min(16rem, calc(100dvh - 12px));
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      padding: 6px;
+      border: 0;
+      border-radius: var(--dt-radius-lg, 12px);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: var(--dt-shadow-md, var(--shadow-raised));
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &::picker(select) {
+        opacity: 0;
+        translate: 0 -4px;
+        pointer-events: none;
+        transition: opacity var(--dt-popup-exit-time) var(--dt-expand-ease),
+          translate var(--dt-popup-exit-time) var(--dt-expand-ease),
+          display var(--dt-popup-exit-time) allow-discrete,
+          overlay var(--dt-popup-exit-time) allow-discrete;
+      }
+      &:open::picker(select) {
+        opacity: 1;
+        translate: none;
+        pointer-events: auto;
+        transition-duration: var(--dt-popup-time);
+      }
+      @starting-style {
+        &:open::picker(select) { opacity: 0; translate: 0 -4px; }
+      }
+    }
+
+    & option:not([hidden]) {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-block-size: 32px;
+      padding: 5px 8px;
+      border-radius: var(--dt-radius-sm, 6px);
+      background: transparent;
+      color: var(--popover-foreground);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.5;
+      text-align: start;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    & :is(option, optgroup):not([hidden]) ~ :is(option, optgroup):not([hidden]) { margin-block-start: var(--dt-entry-gap); }
+    & option:enabled:is(:hover, :focus) { background: var(--accent); color: var(--accent-foreground); outline: none; }
+    & option:checked::checkmark { order: 1; margin-inline-start: auto; color: var(--primary); }
+    & option:disabled { color: var(--muted-foreground); opacity: .65; cursor: not-allowed; }
+    & optgroup { color: var(--muted-foreground); font-size: 12px; }
+    & optgroup + optgroup { padding-block-start: var(--dt-entry-gap); border-block-start: 1px solid var(--border); }
+
+    @media (forced-colors: active) {
+      &::picker(select) { border: 1px solid CanvasText; }
+      & option:focus { outline: 1px solid Highlight; outline-offset: -1px; }
+    }
+  }
+}

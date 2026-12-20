@@ -1,0 +1,91 @@
+.route {
+  margin-inline-start: 1.25rem;
+  inline-size: calc(100cqi - 2.5rem);
+  padding: 4px 2px 24px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.route summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  margin-inline: -8px;
+  padding: 11px 8px;
+  border-radius: var(--dt-radius-sm, 6px);
+}
+.route summary::-webkit-details-marker { display: none; }
+.route summary > svg { color: var(--muted-foreground); flex: none; }
+.route summary:hover > svg { color: var(--foreground); }
+.route details[open] > summary > svg { rotate: 180deg; }
+.track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.track > div { height: 100%; border-radius: inherit; background: var(--primary); }
+.route details { padding-block: 2px; }
+.route details[open] > summary { margin-bottom: 6px; }
+.requirements { margin-top: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.requirements summary { justify-content: space-between; font-weight: 500; }
+.requirements .facts { padding-bottom: 16px; }
+.route .record > summary { padding-block: 2px; font-size: 13px; }
+.record > summary > span { font-weight: 400; }
+.facts { display: grid; gap: 9px; font-size: 13px; line-height: 1.65; }
+.facts > div { display: grid; grid-template-columns: minmax(0, 24%) 1fr; gap: 12px; }
+.facts dt { color: var(--muted-foreground); }
+.facts dd { min-width: 0; white-space: pre-line; }
+.timeline { margin-top: 7px; }
+.timeline .facts { margin-top: 10px; }
+.timeline li { position: relative; }
+.timeline li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 9.5px;
+  top: 33px;
+  bottom: -15px;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+.marker {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: flex-start;
+  margin: 3px 2px 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted-foreground);
+}
+.timeline [aria-current] .marker { border: 2px solid var(--primary); }
+.timeline [aria-current]:not([data-passed]) .marker::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.timeline [data-passed] .marker {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .route summary > svg { transition: rotate var(--dt-popup-time) var(--dt-expand-ease); }
+  .track > div { transition: width var(--dt-progress-time) var(--dt-expand-ease); }
+  .marker {
+    transition: background-color var(--dt-progress-time) var(--dt-expand-ease), border-color var(--dt-expand-time);
+  }
+  .route details::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    block-size: 0;
+    opacity: 0;
+    transition: block-size var(--dt-expand-time) var(--dt-expand-ease), opacity var(--dt-popup-time), content-visibility var(--dt-expand-time) allow-discrete;
+  }
+  .route details[open]::details-content { block-size: auto; opacity: 1; }
+}

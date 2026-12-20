@@ -1,0 +1,134 @@
+diff --git a/web/components/chat/home/ModelSelector.tsx b/web/components/chat/home/ModelSelector.tsx
+--- a/web/components/chat/home/ModelSelector.tsx
++++ b/web/components/chat/home/ModelSelector.tsx
+@@ -1,7 +1,8 @@
+ "use client";
+ 
+ import { useEffect, useMemo, useRef, useState } from "react";
+-import { AlertCircle, Bot, Check, ChevronDown } from "lucide-react";
++import Link from "next/link";
++import { AlertCircle, Bot, Check, ChevronDown, Settings2 } from "lucide-react";
+ import { useTranslation } from "react-i18next";
+ import { useLingerExpand } from "@/hooks/use-linger-expand";
+ import { useOutsideClick } from "@/hooks/use-outside-click";
+@@ -35,7 +36,7 @@ function ModelOptionRow({
+ }: {
+   option: LLMOption;
+   selected: boolean;
+-  onSelect: () => void;
++  onSelect?: () => void;
+ }) {
+   const { t } = useTranslation();
+   // Official model ID as the primary label (what gets sent to the API),
+@@ -48,10 +49,11 @@ function ModelOptionRow({
+   // that aren't actually truncated.
+   const nameRef = useRef<HTMLSpanElement>(null);
+   const [revealFull, setRevealFull] = useState(false);
++  const Row = onSelect ? "button" : "div";
+   return (
+-    <button
+-      type="button"
+-      aria-label={`${option.model_name} | ${option.profile_name}`}
++    <Row
++      type={onSelect ? "button" : undefined}
++      aria-label={onSelect ? `${option.model_name} | ${option.profile_name}` : undefined}
+       onClick={onSelect}
+       onMouseEnter={() => {
+         const el = nameRef.current;
+@@ -100,7 +102,7 @@ function ModelOptionRow({
+           {modelLabel}
+         </span>
+       )}
+-    </button>
++    </Row>
+   );
+ }
+ 
+@@ -116,6 +118,7 @@ export default function ModelSelector({
+   helperText,
+   placement = "top",
+   pinned = false,
++  settingsLink,
+   onChange,
+   onRefresh,
+ }: {
+@@ -131,9 +134,11 @@ export default function ModelSelector({
+   placement?: "top" | "bottom";
+   /** Optional always-visible label for surfaces outside the composer. */
+   pinned?: boolean;
+-  onChange: (selection: LLMSelection | null) => void;
+   onRefresh?: () => void;
+-}) {
++} & (
++  | { onChange: (selection: LLMSelection | null) => void; settingsLink?: never }
++  | { onChange?: never; settingsLink: { href: string; label: string } }
++)) {
+   const { t } = useTranslation();
+   const [open, setOpen] = useState(false);
+   const rootRef = useRef<HTMLDivElement>(null);
+@@ -164,8 +169,8 @@ export default function ModelSelector({
+     systemDefaultDetail || t("Use the active default model from Settings");
+   const canRefresh = error && Boolean(onRefresh);
+   const disabled =
+-    loading ||
+-    (!canRefresh && (error || (options.length === 0 && !allowSystemDefault)));
++    !settingsLink &&
++    (loading || (!canRefresh && (error || (options.length === 0 && !allowSystemDefault))));
+   const label = loading
+     ? t("Loading models")
+     : error
+@@ -176,6 +181,7 @@ export default function ModelSelector({
+         ? defaultLabel
+         : selectedOption?.model ||
+           selectedOption?.model_name ||
++          settingsLink?.label ||
+           t("Select model");
+   const menuPlacementClass =
+     placement === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";
+@@ -195,7 +201,7 @@ export default function ModelSelector({
+             }
+             setOpen((current) => !current);
+           }}
+-          aria-label={canRefresh ? t("Refresh models") : t("Select model")}
++          aria-label={canRefresh ? t("Refresh models") : settingsLink?.label ?? t("Select model")}
+           aria-expanded={open}
+           {...lingerProps}
+           className={`inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+@@ -231,7 +237,7 @@ export default function ModelSelector({
+             </div>
+           ) : null}
+           <div className="max-h-[280px] overflow-y-auto py-1">
+-            {allowSystemDefault && (
++            {onChange && allowSystemDefault && (
+               <button
+                 type="button"
+                 aria-label={defaultDetail}
+@@ -267,7 +273,7 @@ export default function ModelSelector({
+                 )}
+               </button>
+             )}
+-            {options.map((option) => {
++            {onChange && options.map((option) => {
+               const optionSelection = {
+                 profile_id: option.profile_id,
+                 model_id: option.model_id,
+@@ -286,6 +292,19 @@ export default function ModelSelector({
+                 />
+               );
+             })}
++            {settingsLink && (
++              <>
++                {selectedOption && <ModelOptionRow option={selectedOption} selected />}
++                <Link
++                  href={settingsLink.href}
++                  onClick={() => { setOpen(false); linger(); }}
++                  className="flex w-full items-center gap-2 px-3 py-1.5 text-[12.5px] text-[var(--foreground)] hover:bg-[var(--muted)]/45"
++                >
++                  <Settings2 size={14} strokeWidth={1.7} aria-hidden />
++                  {settingsLink.label}
++                </Link>
++              </>
++            )}
+           </div>
+         </div>
+       )}

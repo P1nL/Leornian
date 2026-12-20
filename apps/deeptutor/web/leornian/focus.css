@@ -1,0 +1,59 @@
+:root:is([data-ui-layout], [data-course-view]) {
+  --ring: var(--muted-foreground);
+  --dt-field-focus: color-mix(in srgb, var(--ring) 65%, var(--border));
+}
+
+@media (forced-colors: none) {
+  :root :is(button, a[href], summary, [role="button"], [role="tab"], [role^="menuitem"], [role="option"]):focus:not(:focus-visible) {
+    outline: none;
+
+    &[class*="focus:ring-"] {
+      --tw-ring-shadow: 0 0 transparent;
+      --tw-ring-offset-shadow: 0 0 transparent;
+    }
+  }
+
+  :root :is(
+    [class*="focus-visible:outline-[var(--primary)]"],
+    .dt-note-favorite-toggle, .dt-fav-card, .dt-fav-record-toggle, .dt-note-file a
+  ):focus-visible,
+  :root .dt-fav-row-main:has(input:focus-visible) {
+    outline-color: var(--ring);
+  }
+
+  :root [class*="focus-visible:ring-[var(--primary)]"]:focus-visible {
+    --tw-ring-color: var(--ring);
+  }
+
+  :root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"],
+    [type="button"], [type="submit"], [type="reset"], [type="image"]), textarea, select).border:focus:not([aria-invalid="true"]),
+  :root .dt-note-generation-form > textarea:focus,
+  :root :is(.dt-preferences-search, [class*="focus-within:border-[var(--primary)]"], [class*="focus-within:border-primary"]):focus-within {
+    border-color: var(--dt-field-focus);
+    --tw-ring-shadow: 0 0 transparent;
+    --tw-ring-offset-shadow: 0 0 transparent;
+
+    &:is(input, textarea) { outline: none; }
+  }
+
+  :root :is(.dt-record-search, .dt-soft-input, .dt-fav-search, .dt-fav-home-search, .dt-notes-search, .dt-cal-search.is-open):focus-within,
+  :root :is(.dt-crumb-input, .dt-fav-field input, .dt-note-menu-search):focus {
+    box-shadow: inset 0 0 0 1px var(--dt-field-focus);
+  }
+
+  :root .dt-cal-editor.is-quick :is(input:not([type="checkbox"]), select, textarea):focus,
+  :root .dt-note-generation-form > textarea:focus {
+    box-shadow: none;
+  }
+
+  :root :is(.dt-record-search, .dt-soft-input, .dt-preferences-search, .dt-fav-search, .dt-fav-home-search,
+    .dt-notes-search, .dt-cal-search, .dt-note-composer, .dt-composer-surface, .dt-crumb-search, .dt-tray-search)
+    :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea):focus,
+  :root :is(.dt-crumb-input, .dt-fav-field input, .dt-note-menu-search):focus {
+    outline: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root:is([data-ui-layout], [data-course-view]) { --ring: Highlight; }
+}

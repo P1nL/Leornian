@@ -1,0 +1,168 @@
+.dt-cal-rail-track {
+  --dt-cal-rail-size: 248px;
+  display: flex;
+  flex: 0 0 var(--dt-cal-rail-size);
+  min-width: 0;
+  overflow: clip;
+}
+
+.dt-cal-rail-track:not([data-open]) {
+  flex-basis: 0;
+  opacity: 0;
+}
+
+.dt-cal-rail-track > .dt-cal-rail {
+  flex: 0 0 var(--dt-cal-rail-size);
+  inline-size: var(--dt-cal-rail-size);
+}
+
+@media (max-width: 1000px) {
+  .dt-cal-rail-track { --dt-cal-rail-size: 190px; }
+}
+
+@media (max-width: 700px) {
+  .dt-cal-rail-track {
+    --dt-cal-rail-size: 215px;
+    position: absolute;
+    z-index: 20;
+    inset: 0 auto 0 0;
+    inline-size: min(var(--dt-cal-rail-size), 100%);
+    box-shadow: var(--dt-shadow-sm, 5px 0 15px #0001);
+  }
+
+  .dt-cal-rail-track > .dt-cal-rail {
+    position: static;
+    flex-basis: 100%;
+    box-shadow: none;
+  }
+
+  .dt-cal-rail-track:not([data-open]) { translate: -100% 0; }
+}
+
+.dt-cal-toolbar .dt-cal-search {
+  width: 30px;
+  min-width: 30px;
+}
+
+.dt-cal-toolbar .dt-cal-search.is-open {
+  width: 220px;
+}
+
+.dt-cal-search > svg { flex: none; }
+
+@media (max-width: 1000px) {
+  .dt-cal-toolbar .dt-cal-search.is-open { width: 160px; }
+}
+
+.dt-calendar > [data-expand-state] { flex-shrink: 0; }
+.dt-cal-swatch:not([data-checked]) > svg { opacity: 0; }
+
+:root .dt-cal-popover[data-workbench-popover] { animation: none; }
+
+:is(.dt-cal-toolbar, .dt-calendar, .dt-cal-popover)
+  :is(button, a[href]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.dt-cal-color:is(:hover, :focus-visible, [aria-checked="true"]) {
+  box-shadow: 0 0 0 2px var(--popover), 0 0 0 3px var(--ev);
+}
+
+.dt-cal-block:not([data-selected]):hover {
+  background-color: color-mix(in srgb, var(--ev) 21%, var(--background));
+}
+
+.dt-cal-resize::after {
+  position: absolute;
+  inset: auto 30% 2px;
+  height: 2px;
+  border-radius: 99px;
+  background-color: var(--ev);
+  content: "";
+  opacity: 0;
+}
+
+.dt-cal-block:focus-within .dt-cal-resize::after,
+.dt-cal-block:hover .dt-cal-resize::after,
+.dt-cal-block[data-selected] .dt-cal-resize::after { opacity: 0.75; }
+
+.dt-cal-task:active { opacity: 0.55; }
+
+.dt-kanban-date-filter,
+.dt-kanban-calendar-link { color: var(--muted-foreground); }
+
+.dt-kanban-date-filter:is(:hover, :focus-visible),
+.dt-kanban-calendar-link:is(:hover, :focus-visible) {
+  color: var(--foreground);
+  background-color: var(--muted);
+}
+
+.dt-kanban [data-task-card]:has(input):focus-within {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+
+.dt-kanban [data-task-card] form button[type="button"]:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--foreground);
+  background-color: var(--muted);
+}
+
+.dt-kanban [data-task-card] form button[type="submit"]:not(:disabled):hover { opacity: 0.86; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.dt-cal-toolbar, .dt-calendar, .dt-cal-popover, .dt-kanban, .dt-kanban-toolbar, .dt-task-palette) {
+    --workbench-feedback: var(--dt-feedback-time);
+  }
+
+  :is(.dt-cal-toolbar, .dt-calendar, .dt-cal-popover, .dt-kanban, .dt-kanban-toolbar, .dt-task-palette)
+    :is(button, a[href], select, input, textarea):not(.dt-cal-block-body, .dt-cal-resize) {
+    transition: background-color var(--workbench-feedback), color var(--workbench-feedback),
+      border-color var(--workbench-feedback), box-shadow var(--workbench-feedback),
+      opacity var(--workbench-feedback);
+  }
+
+  .dt-cal-rail-track {
+    transition: flex-basis var(--dt-expand-time) var(--dt-expand-ease), opacity var(--dt-expand-time),
+      translate var(--dt-expand-time) var(--dt-expand-ease);
+  }
+
+  .dt-cal-toolbar .dt-cal-search {
+    transition: width var(--dt-expand-time) var(--dt-expand-ease), background-color var(--workbench-feedback),
+      box-shadow var(--workbench-feedback);
+  }
+
+  .dt-calendar .dt-cal-block,
+  .dt-calendar .dt-cal-chip,
+  .dt-calendar .dt-cal-agenda-row,
+  .dt-calendar .dt-cal-footprint {
+    transition: background-color var(--workbench-feedback), border-color var(--workbench-feedback),
+      box-shadow var(--workbench-feedback), color var(--workbench-feedback), opacity var(--workbench-feedback);
+  }
+
+  .dt-calendar :is(.dt-cal-cell, .dt-cal-span-cell, .dt-cal-column) {
+    transition: background-color var(--workbench-feedback), box-shadow var(--workbench-feedback);
+  }
+
+  .dt-cal-swatch,
+  .dt-kanban-color { transition: background-color 170ms, border-color 170ms; }
+  .dt-cal-swatch svg,
+  .dt-cal-resize::after { transition: opacity var(--workbench-feedback); }
+
+  .dt-cal-task { transition: background-color 150ms, box-shadow 150ms, opacity 150ms; }
+  .dt-kanban [data-task-column] {
+    transition: background-color 150ms, border-color 150ms, box-shadow 150ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.dt-cal-toolbar, .dt-calendar, .dt-cal-popover, .dt-kanban, .dt-kanban-toolbar, .dt-task-palette)
+    :is(button, select, input, textarea, .dt-cal-task, [data-task-column], [data-task-card],
+      [data-task-card] [class*="transition-opacity"],
+      .dt-task-palette button > span),
+  .dt-cal-editor.is-quick :is(input:not([type="checkbox"]), select, textarea, .dt-cal-colors button),
+  .dt-cal-task .dt-cal-task-grip,
+  .dt-cal-switch > span,
+  .dt-cal-switch > span::after { transition: none; }
+
+  .dt-task-palette button:hover > span { transform: none; }
+}

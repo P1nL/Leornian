@@ -1,0 +1,31 @@
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("/fonts/lxgw-wenkai-regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "LXGW WenKai";
+  --font-serif: var(--font-sans);
+  --leornian-sidebar-entry-size: 15px;
+  --leornian-sidebar-list-size: 14.5px;
+  --leornian-sidebar-section-size: 14px;
+  --leornian-sidebar-hint-size: 13.5px;
+}
+
+body {
+  font-weight: 400;
+}
+
+:where(.dt-model-trace) {
+  --font-sans: var(--font-reasoning-sans);
+  --font-serif: var(--font-reasoning-sans);
+  font-family: theme("fontFamily.sans");
+  font-weight: 350;
+}
+
+[data-reader-unit] > article.font-serif {
+  --font-serif: var(--font-reader-serif);
+}

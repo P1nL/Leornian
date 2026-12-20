@@ -1,0 +1,14 @@
+.dt-geometry-board .ggb-applet-container {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+
+.dt-geometry-board :is(.ggb-applet-container, .applet_scaler) {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.dt-geometry-board :is(.customScrollbar, .customScrollbarSafari, .gwt-ScrollPanel) {
+  overscroll-behavior: contain;
+}

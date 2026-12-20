@@ -3,12 +3,27 @@
 
 [CmdletBinding()]
 param(
+    [switch]$Frontend,
+    [switch]$Backend,
+    [switch]$Acceptance,
     [switch]$Build,
+    [switch]$BuildBackend,
     [switch]$SkipRunner,
-    [ValidateRange(1, 65535)][int]$WebPort = 5180
+    [ValidateRange(1, 65535)][int]$WebPort = 5184
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (([int]$Frontend.IsPresent + [int]$Backend.IsPresent + [int]$Acceptance.IsPresent) -gt 1) {
+    throw 'Choose only one of -Frontend, -Backend or -Acceptance.'
+}
+if (($Frontend -or $Acceptance) -and ($Build -or $BuildBackend -or $SkipRunner)) {
+    throw 'Frontend-only modes do not manage backend builds or the Runner.'
+}
+if ($Backend -and ($Build -or $PSBoundParameters.ContainsKey('WebPort'))) {
+    throw 'Use -Backend -BuildBackend to rebuild without starting a web frontend.'
+}
+if ($Acceptance -and -not $PSBoundParameters.ContainsKey('WebPort')) { $WebPort = 5185 }
 
 function Get-ProjectRunner {
     param([string]$PythonPath, [string]$ControllerPath)
@@ -24,7 +39,10 @@ function Get-ProjectRunner {
         Select-Object -First 1
 }
 
-foreach ($command in @('docker', 'pnpm')) {
+$commands = @('node')
+if (-not $Backend) { $commands += 'pnpm' }
+if (-not ($Frontend -or $Acceptance)) { $commands += 'docker' }
+foreach ($command in $commands) {
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
         throw "Missing command: $command. Install the local prerequisites described in README.md."
     }
@@ -34,6 +52,24 @@ $runner = $null
 $runnerStopFile = $null
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    if (-not $Backend) {
+        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $WebPort)
+        try {
+            $probe.Start()
+        }
+        catch [Net.Sockets.SocketException] {
+            throw "Cannot listen on 127.0.0.1:$WebPort. Leave existing services running and specify another port with -WebPort."
+        }
+        finally {
+            $probe.Stop()
+        }
+    }
+    if ($Frontend -or $Acceptance) {
+        $webScript = if ($Acceptance) { 'deeptutor:acceptance' } else { 'dev' }
+        & pnpm $webScript --port $WebPort --wait-backend
+        if ($LASTEXITCODE -ne 0) { throw "Web frontend exited with an error on port $WebPort." }
+        return
+    }
     if (-not (Test-Path -LiteralPath '.env' -PathType Leaf)) {
         throw 'Missing .env. Complete the first-time setup in README.md before starting.'
     }
@@ -62,7 +98,7 @@ try {
         }
     }
 
-    if ($Build) {
+    if ($Build -or $BuildBackend) {
         Write-Host 'Building the backend...'
         & docker @compose build api
         if ($LASTEXITCODE -ne 0) {
@@ -70,13 +106,17 @@ try {
         }
     }
 
+    & node 'apps/deeptutor/restore-local-owner.mjs'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not read the existing local learning identity.'
+    }
     Write-Host 'Starting the backend and waiting for readiness...'
     & docker @compose up -d --wait --wait-timeout 120 api worker material-worker relay
     if ($LASTEXITCODE -ne 0) {
         throw 'Backend startup failed. Run: docker compose --env-file .env -f infra/compose.yaml logs --tail 100 api worker material-worker relay'
     }
 
-    if ($Build -or -not (Test-Path -LiteralPath '.local/librechat-connected/dist/index.html' -PathType Leaf)) {
+    if ($Build) {
         Write-Host 'Building the web frontend...'
         & pnpm build
         if ($LASTEXITCODE -ne 0) {
@@ -120,8 +160,7 @@ try {
             }
             $runnerToken = $null
         }
-        Start-Sleep -Seconds 1
-        if ($runner.HasExited) {
+        if ($runner.WaitForExit(1000)) {
             $existingRunner = $null
             if ((Test-Path -LiteralPath $runnerError -PathType Leaf) -and
                 [IO.File]::ReadAllText($runnerError).Trim() -eq
@@ -141,16 +180,24 @@ try {
         }
     }
 
-    Write-Host "Web: http://127.0.0.1:$WebPort/c/new"
     Write-Host 'API: http://127.0.0.1:8088/health/ready'
+    if ($Backend) {
+        if ($null -ne $runner) {
+            Write-Host 'Ctrl+C stops only this Runner. Backend services remain running.'
+            while (-not $runner.HasExited) { Start-Sleep -Milliseconds 500 }
+            throw "Runner exited unexpectedly. Check $runnerError and $runnerOutput."
+        }
+        return
+    }
+    Write-Host "Web: http://127.0.0.1:$WebPort/programming/study"
     if ($null -ne $runner) {
         Write-Host 'Ctrl+C stops the web frontend and this script''s Runner. Backend services remain running.'
     }
     else {
         Write-Host 'Ctrl+C stops the web frontend. Existing Runner processes and backend services remain running.'
     }
-    if ($WebPort -eq 5180) { & pnpm dev }
-    else { & pnpm librechat:connected $WebPort }
+    $webScript = if ($Build) { 'deeptutor:start' } else { 'dev' }
+    & pnpm $webScript --port $WebPort
     if ($LASTEXITCODE -ne 0) {
         throw "Web frontend exited with an error. Check the output above (including any port $WebPort conflict)."
     }

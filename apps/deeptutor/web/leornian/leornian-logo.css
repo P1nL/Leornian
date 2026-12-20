@@ -1,0 +1,90 @@
+.leornian-logo {
+  --owl-ink: #0717f8;
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.leornian-logo > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+}
+
+.leornian-logo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--owl-ink);
+  mask: url("/brand/leornian-owl-icon.png") center / contain no-repeat;
+  pointer-events: none;
+}
+
+.dark .leornian-logo {
+  --owl-ink: #dbf45c;
+}
+
+.dark .leornian-logo > img {
+  opacity: 1;
+}
+
+.dark .leornian-logo::after,
+.leornian-welcome-owl::after {
+  content: none;
+}
+
+.leornian-welcome-frames {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--owl-ink);
+  mask-position: 0% 0%;
+  mask-repeat: no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .leornian-logo[data-owl-animated="loading"]::before,
+  .leornian-logo[data-owl-animated="loading"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-color: var(--owl-ink);
+  }
+
+  .leornian-logo[data-owl-animated="loading"]::before {
+    mask: url("/brand/leornian-owl-loading-look.webp") left top / 2000% 300% no-repeat;
+    animation: leornian-loading-look 3.36s steps(19) infinite;
+  }
+
+  .leornian-logo[data-owl-animated="loading"]::after {
+    mask: url("/brand/leornian-owl-loading.webp") right center / 200% 100% no-repeat;
+    transform-origin: 53.024% 47.177%;
+    animation: leornian-loading-wing .84s ease-in-out infinite;
+  }
+
+  .leornian-logo[data-owl-animated="loading"] > img {
+    display: none;
+  }
+
+  @keyframes leornian-loading-look {
+    0% { mask-position: left top; }
+    17% { mask-position: right top; animation-timing-function: step-end; }
+    24% { mask-position: right center; }
+    39% { mask-position: left center; animation-timing-function: step-end; }
+    69% { mask-position: left bottom; }
+    88%, 100% { mask-position: right bottom; }
+  }
+
+  @keyframes leornian-loading-wing {
+    0%, 100% { transform: rotate(0deg); }
+    12.7% { transform: rotate(-1.3deg); }
+    29.4% { transform: rotate(8deg); }
+    42.5% { transform: rotate(-1.7deg); }
+    56.8% { transform: rotate(4.8deg); }
+    69.5% { transform: rotate(-.8deg); }
+    81.8% { transform: rotate(2deg); }
+  }
+}

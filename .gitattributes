@@ -1,0 +1,10 @@
+# A blank context line in a unified diff consists of one space.
+apps/deeptutor/*.patch text eol=lf whitespace=-blank-at-eol
+
+# These files are copied into the Linux runner image from a Windows checkout.
+apps/desktop/windows-runner/start-engine text eol=lf
+apps/desktop/windows-runner/wsl.conf text eol=lf
+
+# Match the line endings emitted by the TypeScript and Tauri generators.
+packages/api-contracts/src/generated.ts text eol=lf
+apps/desktop/src-tauri/gen/schemas/*-schema.json text eol=lf
