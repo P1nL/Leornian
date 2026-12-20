@@ -4,7 +4,11 @@ API 与 Worker 共用 `leornian` 业务包，通过各自入口和 composition r
 
 ## 当前链路
 
-当前源码 readiness 要求 **0068**。0068 保存部分正文的精确处理范围；路线教材与学习记忆沿现有路线修订和业务记录保存。0066 保存显式制定计划状态、本人受保护的 Tavily 配置及有回执的搜索/提取请求；已诊断修复保留旧操作并标记退出当前尝试。0065 保存规划资料批次、历史阶段回复及来源链接顺序；0064 保存覆盖检查的实际完成时间。5180 新目标默认提交官方材料获取授权及自动主题范围；旧目标及原回执保持原授权。当前实现与数据库部署状态见根 README。
+当前源码 readiness 要求 **0095**。`item_bank.packs.course_model` 保存题包的工作区模型绑定和角色思考等级。生题、盲解、六审及自动修订沿用该配置，每次派发仍核对当前身份和连接。旧题包和等待配置的题包在首次取得可用配置时绑定。
+
+0093 的 `tutor.context_quotes` 只保存已交付教学回合的引文起止位置，不另存对话或工具正文。节点课上下文策略见[架构说明](../docs/architecture/overview.md#节点课上下文压缩)。0076–0085 增加出版物和工作簿、个人练习及来源、笔记修改、教学设置、日程与供应商原操作引用，入口与命令见 [DT 课程功能](../docs/integrations/deeptutor-reuse.md)。
+
+0075 起，节点 Tutor 用已交付回合中的学员原话构建调试帮助偏好，沿原作者与审核提供线索、示例或静候。见[调试规则](../docs/phase-4/spec.md)和[离线对照](evaluations/README.md)。0068 保存部分正文的精确处理范围；路线教材与学习记忆沿现有路线修订和业务记录保存。0066 保存显式制定计划状态、本人受保护的 Tavily 配置及有回执的搜索/提取请求；已诊断修复保留旧操作并标记退出当前尝试。0065 保存规划资料批次、历史阶段回复及来源链接顺序；0064 保存覆盖检查的实际完成时间。5180 新目标默认提交官方材料获取授权及自动主题范围；旧目标及原回执保持原授权。当前实现与数据库部署状态见根 README。
 
 2026-11-08 主库再次备份后已应用 0059，API/Worker 使用新构建并重启，API readiness 200、Worker ping 成功。备份为 `.local/backups/leornian-before-navigation-0059-20261108.dump`。92 项定向后端回归通过；原接收中断的外部调用记录保留。
 
@@ -79,6 +83,8 @@ Tavily Key 填在 **我的模型配置 → 材料处理 → 教材搜索 · Tavi
 公开 GET 的连接失败、超时、响应中断及未完成读取的租约过期记录为 `waiting_dependency/source_network_unavailable`，自动发现跳过该链接继续选源。历史 `blocked_unknown/source_read_unknown` 仅在原请求为 direct、没有正文回执及材料作业时可跳过，原观察不改写；Tavily 提取或材料作业的 UNKNOWN 继续阻塞。自动发现选中过且尚无正文的网络失败链接不再由后台扫描重复读取。其他定期来源检查的网络失败及 HTTP 408/429/502/503/504 使用 30 秒起、最长一小时的指数退避；到期登记新的公开 GET 观察，原观察保留。模型、搜索、提取、OCR/Embedding/Rerank 的 UNKNOWN 继续核对原回执，不创建替代调用。依赖资料就绪可唤醒原来处于 `blocked_unknown` 的发现任务；重新计算实际依赖后续行。右侧进度分别展示本轮资料和后台资料数量，读取接口不发起调用。前台教学使用 `leornian.foreground` 队列，资料任务使用 `leornian.materials` 与独立 `material-worker`，两者分别运行两个并发任务。旧 `leornian` 队列由资料 Worker 承接，避免旧抓取唤醒挤占新对话，不清空 Redis。
 
 独立检查的 `required_checks` 随实际请求冻结，覆盖基础和当前上下文要求；有效补充检查不设数量上限，其负面结论同样回到作者修复。格式修复不能遗漏或翻转已冻结检查。同一候选、同类协议错误、相同已知检查及输出容量再次出现时，进入 `blocked_protocol`，停止自动调用；新增有效片段、有效检查或实质新候选可继续推进。后台任务提供显式恢复原任务入口，恢复重验当前权限并保留负面结论。
+
+教学回复可由常规审核升级为一次同候选深审。空输出或截断没有可补的检查结论；无已验证的替代推理设置，或一次全项重审仍未完成时，标记 `delivery_review_incomplete`，不发布也不退回作者改写。见[各渠道标注对照](evaluations/README.md#独立教学审核)，缓存命中率不参与审核判定。
 
 作者协议修复保留实际字段诊断与最新失败回复，放在固定规则和材料之后，同一失败内容只发送一份；私有推理不进入修复。JSON 未闭合与缺少路线/资料缺口分别处理。原 `protocol_repair` 保存规范化错误历史，位置偏移、数组下标及措辞变化不解除重复错误阻断；已解决的错误减少可记录进展。已请求制定时，完整路线和仍需补齐关键依据的 `material_gaps` 分属两条输出路径，缺口由原自动材料流程处理。
 
@@ -175,6 +181,8 @@ uv run uvicorn leornian.entrypoints.api:app --host 127.0.0.1 --port 8088
 
 `/health/ready` 只检查数据库迁移是否就绪，不保证 Worker/Redis 正常。后台不可用时 API 仍可持久接收目标，界面显示 queued，而不是伪报成功。
 
+后台请求、队列任务与外部调用可按 ID 查询。日志级别、保留方式和 PowerShell 查询示例见[查询后台日志](../infra/README.md#查询后台日志)。
+
 ## 完整测试
 
 先启动本项目 postgres，创建专用测试库一次：
@@ -229,7 +237,7 @@ uv run pytest -q
 - `GET /v1/delivery-tasks?before=&limit=` 与 `GET /v1/delivery-tasks/{id}` 返回本人交付摘要，不返回候选/raw/private prompt。`POST .../cancel` 设置原任务取消屏障；`POST .../resume` 承接依赖或已记录完整回执，waiting_input 需要 `additional_instruction`。补充不替换原请求。
 - `GET /v1/conversations/{id}/history?before=&limit=` 按 keyset 加载更早记录；快照是近期窗口，不代表全部历史已丢失。
 
-Worker 和 relay 只唤醒协调；运行租约与数据库调用事实才决定能否执行。外部网络请求期间不持有业务事务。HTTPX 禁用重试与重定向，raw response 在解析/工具执行前落库；4xx 明确回执记为已知拒绝，5xx/失联保持 unknown。usage 无回执时是未知，而不是零。
+Worker 和 relay 只唤醒协调；运行租约与数据库调用事实才决定能否执行。外部网络请求期间不持有业务事务。HTTPX 禁用重试与重定向，完整响应回执在业务解析和工具执行前落库；4xx 明确回执记为已知拒绝，5xx/失联保持 unknown。usage 无回执时是未知，而不是零。
 
 新教学、规划、课时与教学工件由 `tutor.delivery_tasks` 持久协调候选、独立检查、诊断修复和重新设计，仍使用原 Runtime。候选未通过不公开；结构校验/独立质量报告接受和业务保存同事务。不设任务总步骤或补正次数上限；相同输入的相同已拒候选不重审刷绿，格式修复保持可恢复裁决。等待信息/依赖/配置与 UNKNOWN 分开，取消和版本替换不自动恢复。日常教学按冻结权限使用上下文/工件工具；规划、课时、工件作者、独立检查和讲评无工具。
 
@@ -242,6 +250,8 @@ Worker 和 relay 只唤醒协调；运行租约与数据库调用事实才决定
 `LEORNIAN_MODEL_STAGE_THINKING` 是可选 JSON 阶段覆盖；阶段必须已注册、值只能为 enabled/disabled，空值沿用全局配置。当前开发通道为教学/规划/课时/独立检查/讲评、生题作者/盲解/六审和 Gate/后继关系启用思考。思考工具采用自动选择，不发送 required/命名强制选择，也不静默关闭思考。原助手 content/reasoning_content/tool_calls 与工具结果完整持久承接；同一工具链冻结原模式及通道预算，下一回合的历史单元含原工具链和已接受作者推理，不混入质量检查推理。非思考旧消息无推理时为 null，供应商明确报告空推理/0 也合法，不伪造。工具必须同时属于当前角色白名单与原冻结请求声明，旧无工具调用不因部署获得权限。独立检查及格式修复均只读正文、不转发私有 reasoning 或整个 wire receipt；对话展示、Snapshot/SSE 只提供过滤后的可展示思考文本，不返回原始协议回执。原 usage 可区分推理与非推理生成量，后者含工具协议，不能一律称为可见正文；缺失明细为未知，不篡改旧 usage。
 
 HTTPX 的分块读超时之外另有整次请求 deadline。默认教学/规划正文参考 16,384 token / 300 秒，课时 12,000 / 600，题目作者/盲解 16,384 / 600，审核/关系 8,192 / 300，讲评 6,000 / 180；这些值不是推理硬限额。当前 Chat API 没有两个可独立设置的推理/正文 token 预算，仍受通道物理输出/窗口约束。有效截断回执留原 raw；没有完整回执的超时仍为 UNKNOWN。独立数据库连接周期续租；失去租约不应用迟到结果。不自动切换模型或供应商。
+
+成功的供应商 SSE 响应按块解析，不缓存整条原始流；收齐结束事件后保存规范化回执，包括正文、思考、工具调用和用量。解码后的 SSE 累计字节单独限额：默认从 512,000 字节的非流式预算放宽到 8,192,000 字节；按原预算的 16 倍计算，放宽至多到 64,000,000 字节，不降低原预算。非流式限制、正文解析预算、模型请求和超时不变。超过接收上限或流未完整结束时保持 UNKNOWN，不自动重发。
 
 2026-11-06 按用户要求，本轮演示浏览器验收配置的窗口改为 512,000、通道最大输出改为 131,072，并显式设置 `Settings.model_output_budget_multiplier=4`。所有阶段的正文参考预留按四倍计算，仍与原任务的 `output_multiplier` 相乘并受通道实际输出上限约束；Tutor 首轮预留 65,536，0.5% 安全余量为 2,560，输入上限为 443,904。响应体字节预算沿原公式联动，阶段超时不变。该配置倍率默认仍为 1，不自动扩大其他用户 Profile、旧验收配置或已 prepared 的请求/policy；真实通道容量仍须按供应商能力单独确认。本次仅修改配置与预算解析，没有重启服务、改写数据库或发起供应商调用。
 
@@ -305,7 +315,8 @@ Runner 的 stdout/exit_code 只作为 execution 事实。assessment 按服务端
 - `PUT /v1/model-role-mappings/{role}` 接收 `{profile_id, expected_profile_revision, expected_mapping_revision}`。未配置映射使用 revision 0；服务端验证本人模型、允许用途、启用状态和凭据，再以两份修订号执行 CAS，陈旧版本返回 409。私有材料外发许可保持独立，不因分配用途自动打开。停用或失去用途资格的旧映射保留修订号，业务调用等待可用配置。
 - `GET /v1/model-configuration` 的 `capabilities` 包含 `explicit-role-assignment.v1` 时支持上述独立分配。新界面遇到无此标记的旧服务会阻止模型保存和用途切换，提示先更新后台，不回落到旧自动映射行为。
 - 显式测试仍使用 `/v1/model-connections/{id}/tests` 和原测试读取接口，要求启用本人连接/Profile、`allow_billable=true`、连接修订号及幂等键。新测试可使用尚未分配用途、尚未允许私有材料的 Profile，仅发送固定合成输入；冻结并复核原 session、Profile、连接和凭据版本。结果未知不重发，配置变化后的完整迟到回执入账但不应用。已保存的旧角色绑定测试保持原解释。
-- 当前协议为 `chat_completions` 和 `dashscope`；聊天、OCR、Embedding、Rerank 使用各自 operation，Rerank 要求 DashScope。模型容量和输出预留使用实际通道值。已有连接可修订名称、启停和轮换密钥，更换协议、地址或区域需创建新连接；密钥不回显、不进入浏览器草稿或学习代码。
+- `GET /v1/model-configuration` 的 `protocols` 列出课程支持的连接协议及各自用途。Chat Completions、Responses、Anthropic Messages、Azure OpenAI v1 和 DashScope 可用于语言模型；OCR 另外要求模型支持图像。嵌入支持 OpenAI 兼容接口、Azure OpenAI v1、DashScope、Cohere v2、Gemini、Jina、NVIDIA NIM 和 Ollama；重排使用 DashScope 或 Cohere v2。可给显式回环地址上的 Ollama 嵌入连接留空 Key。更换协议、地址或区域需创建新连接；现有连接可改名称、启停和轮换密钥。
+- 课程在本机复用 DT 的协议转换代码，由 Leornian 保管 Key、校验授权、直接访问提供商，并记录每次调用。Responses 与 Anthropic 的多轮工具状态随原回执保存，只用于原任务内续接。DT 的账户登录不作为课程凭据。迁移 0088 扩充连接协议，原连接和任务分配按原值保留。
 
 模型配置解耦、类别预设和自定义原子配置均复用 0024 的现有表，无新增模型迁移。本轮 76 项定向后端模型用例、23 项模型面板 DOM 用例及 14 项 connected 宿主/设置用例通过，严格 TypeScript 与 Ruff 通过。保存行为测试禁止访问供应商 HTTP，不使用真实 Key 或付费请求。部署及用户验收状态见[根 README](../README.md#模型设置精简与分类2026-11-08)，CCS 来源及构建许可见 [CCS-UPSTREAM.md](../apps/librechat/CCS-UPSTREAM.md)。
 
