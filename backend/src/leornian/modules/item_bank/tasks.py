@@ -94,7 +94,17 @@ class SupplyTasks:
         return changed
 
     def remember_failure(self, task, findings):
-        strategy = "redesign_decisions" if task["last_failure"] == findings else "targeted_revision"
+        previous = task["last_failure"] or {}
+        repeated = previous == findings or any(
+            previous.get(name) and previous[name] == findings.get(name)
+            for name in ("gate_pairs", "transfer_pairs")
+        )
+        old_reviews = previous.get("rejected_reviews", {})
+        current_reviews = findings.get("rejected_reviews", {})
+        old_slots = {slot for report in old_reviews.values() for slot in report["slots"]}
+        repeated |= any(old_slots.intersection(report["slots"])
+                        for report in current_reviews.values())
+        strategy = "redesign_decisions" if repeated else "targeted_revision"
         self.connection.execute(
             "UPDATE item_bank.supply_tasks SET last_failure=%s,strategy=%s WHERE id=%s",
             (Jsonb(findings), strategy, task["id"]),

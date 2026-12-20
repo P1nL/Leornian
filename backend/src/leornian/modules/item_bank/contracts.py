@@ -1,6 +1,7 @@
 from leornian.modules.item_bank.assistance_contracts import (
     DirectAnswerContent as DirectAnswerContent,
 )
+from leornian.modules.item_bank.generation_contracts import PracticeTarget as PracticeTarget
 from leornian.modules.item_bank.program_contracts import HttpAnswer as HttpAnswer
 from leornian.modules.item_bank.program_contracts import ProgramAnswer as ProgramAnswer
 from leornian.modules.item_bank.program_contracts import ProjectAnswer as ProjectAnswer
@@ -37,6 +38,7 @@ __all__ = [
     "ChoiceResult",
     "Exercise",
     "PublishedItem",
+    "PracticeTarget",
     "PublicQuestion",
     "PythonQuestion",
     "ResponseQuestion", "ResponseSubmission", "ResponseValue", "ResponsePracticeFormats",

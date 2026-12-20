@@ -4,10 +4,19 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from leornian.modules.execution.contracts import EnvironmentRequirement, RecipeId
-from leornian.modules.execution.environment_contracts import CourseEnvironment
+from leornian.modules.execution.contracts import CourseEnvironment, EnvironmentRequirement, RecipeId
 from leornian.modules.identity.contracts import Actor
 from leornian.modules.knowledge.contracts import Material, SourceRef
+from leornian.modules.learning.competencies import DEFINITIONS
+from leornian.modules.learning.competencies import (
+    CompetencyDefinition as CompetencyDefinition,
+)
+from leornian.modules.learning.competencies import (
+    TeachingFramework as TeachingFramework,
+)
+from leornian.modules.learning.competencies import (
+    competency_catalog as competency_catalog,
+)
 from leornian.modules.learning.material_contracts import MaterialCitation, citation_key
 from leornian.modules.learning.material_contracts import (
     material_content_key as material_content_key,
@@ -173,17 +182,120 @@ class NodeMaterialPlan(Contract):
     readings: list[PlannedReading] = Field(default_factory=list, max_length=12)
 
 
+LearningMode = Literal["exploration", "systematic", "capability", "exam"]
+
+
+class LocalTeachingFramework(Contract):
+    name: ShortText
+    method: ShortText
+    criteria: ShortText
+    basis: Literal["learner_goal", "planning_evidence"]
+
+
+class LearningDesign(Contract):
+    outcome: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
+    framework: TeachingFramework
+    mode: LearningMode
+    local_framework: LocalTeachingFramework | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    supporting_frameworks: list[TeachingFramework] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
+
+    @model_validator(mode="after")
+    def distinct_frameworks(self) -> Self:
+        frameworks = [self.framework, *self.supporting_frameworks]
+        if len(set(frameworks)) != len(frameworks):
+            raise ValueError("Choose distinct primary and supporting frameworks")
+        return self
+
+
+class EvidenceTask(Contract):
+    scenario: ShortText
+    criteria: ShortText
+    learner: ShortText
+    ai: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
+    transfer: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class NodeCompetency(Contract):
+    name: ShortText
+    depth: int = Field(strict=True, ge=1, le=4)
+    priority: Literal["core", "support", "optional"]
+    evidence: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+    responsibility: Literal["independent", "supervise", "delegate", "collaborate"]
+    task: EvidenceTask | None = Field(default=None, exclude_if=lambda value: value is None)
+    definition_id: str | None = Field(
+        default=None, pattern=r"^[a-z]+\.[a-z][a-z0-9_-]{0,63}$", exclude_if=lambda v: v is None,
+    )
+    definition_version: str | None = Field(
+        default=None, pattern=r"^[1-9][0-9]{0,7}$", exclude_if=lambda v: v is None,
+    )
+
+    @model_validator(mode="after")
+    def known_definition(self) -> Self:
+        if self.task and self.responsibility != "independent" and not self.task.ai:
+            raise ValueError("Specify the AI contribution for a shared task")
+        if self.definition_id is None and self.definition_version is None:
+            return self
+        if not self.definition_id or not self.definition_version:
+            raise ValueError("Give both definition_id and definition_version")
+        if not self.definition_id.startswith("local.") and (
+            self.definition_id, self.definition_version
+        ) not in DEFINITIONS:
+            raise ValueError("Choose a published competency version or a course-local definition")
+        return self
+
+
+class NodeLearningDesign(Contract):
+    framework: TeachingFramework | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    competencies: list[NodeCompetency] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
+
+    @model_validator(mode="after")
+    def distinct_competencies(self) -> Self:
+        if len({item.name.casefold() for item in self.competencies}) != len(self.competencies):
+            raise ValueError("Describe each competency once per node")
+        return self
+
+
 class RouteCurriculum(Contract):
-    contract: Literal["route-curriculum.v1"] = "route-curriculum.v1"
+    contract: Literal["route-curriculum.v1", "route-curriculum.v2"] = "route-curriculum.v1"
     basis: Literal["selected_materials", "model_knowledge"] = Field(
         default="selected_materials", exclude_if=lambda value: value == "selected_materials",
     )
-    technologies: list[CurriculumTechnology] = Field(min_length=1)
+    technologies: list[CurriculumTechnology] = Field(default_factory=list)
     texts: list[CurriculumText]
-    project: CurriculumProject
+    project: CurriculumProject | None = Field(default=None, exclude_if=lambda value: value is None)
+    learning_design: LearningDesign | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def infer_contract(cls, value):
+        if isinstance(value, dict):
+            if "contract" not in value and value.get("learning_design"):
+                return {**value, "contract": "route-curriculum.v2"}
+            if value.get("contract", "route-curriculum.v1") == "route-curriculum.v1":
+                if not value.get("technologies") or not value.get("project"):
+                    raise ValueError("A v1 curriculum needs technologies and a project")
+        return value
 
     @model_validator(mode="after")
     def coherent(self) -> Self:
+        if (self.contract == "route-curriculum.v2") != bool(self.learning_design):
+            raise ValueError("Use learning_design with route-curriculum.v2")
+        if (self.learning_design and self.learning_design.framework == "engineering"
+                and not self.project):
+            raise ValueError(
+                "An engineering route needs a continuing project. "
+                "Use concept for standalone code examples without a project."
+            )
         if len({text.key for text in self.texts}) != len(self.texts):
             raise ValueError("Selected curriculum texts need unique keys")
         if self.basis == "selected_materials" and not any(
@@ -200,7 +312,7 @@ class RouteCurriculum(Contract):
         return self
 
 
-class PlanNode(Contract):
+class PlanNode(NodeLearningDesign):
     key: NodeKey
     title: ShortText
     objective: str = Field(min_length=1, max_length=600)
@@ -240,6 +352,7 @@ class PlanDocument(Contract):
     @model_validator(mode="after")
     def ordered_dependencies(self) -> Self:
         previous = set()
+        design = self.curriculum.learning_design if self.curriculum else None
         for node in self.nodes:
             if node.key in previous or not set(node.prerequisite_keys) <= previous:
                 raise ValueError("Node keys must be unique; prerequisites must precede the node")
@@ -247,6 +360,26 @@ class PlanDocument(Contract):
                 raise ValueError("Repeated prerequisites are not allowed")
             if not node.objective.strip():
                 raise ValueError("A node needs a concrete learning objective")
+            if design:
+                if not node.competencies:
+                    raise ValueError(f"Node {node.key} needs competencies and observable evidence")
+                if node.framework and node.framework not in (
+                    design.framework, *design.supporting_frameworks,
+                ):
+                    raise ValueError(f"Node {node.key} must use a declared teaching framework")
+                for skill in node.competencies:
+                    definition = DEFINITIONS.get((skill.definition_id, skill.definition_version))
+                    if definition and definition.framework not in (
+                        design.framework, *design.supporting_frameworks,
+                    ):
+                        raise ValueError(
+                            f"Node {node.key}: declare the {definition.framework} framework "
+                            f"for {definition.id}"
+                        )
+                if node.project_milestone and not self.curriculum.project:
+                    raise ValueError("Project milestones require a project")
+            elif node.competencies or node.framework:
+                raise ValueError("Node competencies and frameworks require a learning_design")
             refs = [(ref.source_id, ref.revision) for ref in node.source_refs]
             if len(set(refs)) != len(refs):
                 raise ValueError("Repeated source references are not allowed")
@@ -277,6 +410,32 @@ class PlanDocument(Contract):
                         "Node material technologies must belong to the route curriculum"
                     )
             previous.add(node.key)
+        if design:
+            if local := design.local_framework:
+                local_nodes = [
+                    node for node in self.nodes
+                    if any((skill.definition_id or "").startswith("local.")
+                           for skill in node.competencies)
+                ]
+                if not local_nodes:
+                    raise ValueError("Bind the course-local framework to local.* competencies")
+                if local.basis == "planning_evidence" and any(
+                    not node.source_refs and not node.material_citations for node in local_nodes
+                ):
+                    raise ValueError("Each local framework node needs its exact planning evidence")
+            if not any(
+                item.priority == "core" for node in self.nodes for item in node.competencies
+            ):
+                raise ValueError("The route needs a core competency for its outcome")
+            if (self.environment_recipes or self.environment_dependencies) and (
+                not self.curriculum.technologies
+            ):
+                raise ValueError(
+                    "Executable course environments need curriculum technologies. "
+                    'Declare curriculum.technologies as objects, e.g. [{"name":"Python"}]. '
+                    "For stable examples omit material_plan. For required readings use only "
+                    'the corresponding names in material_plan.technologies, e.g. ["Python"].'
+                )
         if not self.summary.strip():
             raise ValueError("Plan summary cannot be empty")
         if len(set(self.environment_recipes)) != len(self.environment_recipes):

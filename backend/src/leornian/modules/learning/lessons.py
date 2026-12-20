@@ -197,10 +197,11 @@ class Lessons:
         ).fetchone()
         return GeneratedLesson(**row) if row else None
 
-    def gate_context(self, actor):
+    def gate_context(self, actor, *, plan_id=None):
         rows = self.connection.execute(
-            "SELECT " + DOCUMENT_COLUMNS + "WHERE r.actor_id=%s ORDER BY d.created_at,d.id",
-            (actor.id,),
+            "SELECT " + DOCUMENT_COLUMNS + "WHERE r.actor_id=%s "
+            "AND (%s::uuid IS NULL OR r.plan_id=%s) ORDER BY d.created_at,d.id",
+            (actor.id, plan_id, plan_id),
         ).fetchall()
         return [GeneratedLesson(**row).model_dump(mode="json") for row in rows]
 

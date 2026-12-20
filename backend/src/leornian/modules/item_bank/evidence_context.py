@@ -7,6 +7,15 @@ class EvidenceContext:
     def __init__(self, connection):
         self.connection = connection
 
+    def course_packs(self, actor, plan_id, revision):
+        return {
+            row["id"]: row["node_key"] for row in self.connection.execute(
+                "SELECT id,node_key FROM item_bank.packs "
+                "WHERE actor_id=%s AND plan_id=%s AND plan_revision=%s",
+                (actor.id, plan_id, revision),
+            )
+        }
+
     def for_pack(self, actor, pack_id):
         row = self.connection.execute(
             "SELECT id,revision,plan_id,plan_revision,node_key,sources,material_context "

@@ -124,6 +124,15 @@ class MaterialBindings:
             if data.node_key and data.node_key not in {n.key for n in plan.active.document.nodes}:
                 raise BusinessError("not_found", "Material binding node not found.")
 
+    def receipt(self, actor, key):
+        row = self.connection.execute(
+            "SELECT binding_id,binding_revision FROM learning.material_binding_commands "
+            "WHERE actor_id=%s AND command_key=%s", (actor.id, key),
+        ).fetchone()
+        if not row:
+            raise BusinessError("not_found", "Binding command not found.")
+        return self.get(actor, row["binding_id"], row["binding_revision"])
+
     def replay(self, actor, key, data: MaterialBindingInput):
         request = data.model_dump(mode="json")
         previous = self.connection.execute(

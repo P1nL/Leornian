@@ -9,6 +9,7 @@ from leornian.modules.item_bank.generation_contracts import (
     IndependenceVerdict,
     PackKind,
     PackStatus,
+    PracticeTarget,
     ReviewRole,
     ReviewVerdict,
     Slot,
@@ -66,6 +67,7 @@ class PackRequest(Contract):
     automatic: bool = True
     response_formats: ResponsePracticeFormats | None = None
     program_environment: ProgramEnvironment | None = None
+    target: PracticeTarget | None = None
 
     @field_validator("instruction", mode="before")
     @classmethod
@@ -162,6 +164,8 @@ class PackDocument(SupplyStageOutput):
 class BlindAnswer(Contract):
     slot: Slot
     selected_key: OptionKey
+    ambiguity: str | None = Field(default=None, min_length=1, max_length=400, pattern=r"\S",
+                                  exclude_if=lambda value: value is None)
 
 
 class BlindSolution(SupplyStageOutput):
@@ -178,7 +182,17 @@ class ItemReview(Contract):
     slot: Slot
     verdict: ReviewVerdict
     reason: str = Field(min_length=1, max_length=600)
+    related_slots: list[Slot] = Field(default_factory=list, max_length=4,
+                                     exclude_if=lambda value: not value)
+    repair_slots: list[Slot] = Field(default_factory=list, max_length=5,
+                                    exclude_if=lambda value: not value)
     material_citations: list[MaterialCitation] = Field(default_factory=list, max_length=2000)
+
+    @model_validator(mode="after")
+    def localized_repair(self):
+        if self.repair_slots and self.verdict == "pass":
+            raise ValueError("Only a finding may request edits.")
+        return self
 
     @model_serializer(mode="wrap")
     def preserve_legacy_shape(self, handler):

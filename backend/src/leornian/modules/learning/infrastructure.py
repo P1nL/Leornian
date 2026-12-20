@@ -84,3 +84,9 @@ class PgGoalStore:
             (goal_id, actor.id),
         ).fetchone()
         return Goal(**row) if row else None
+
+    def visible_titles(self, actor, goal_ids):
+        return {r["id"]: r["title"] for r in self.connection.execute(
+            "SELECT id,title FROM learning.goals WHERE actor_id=%s AND deleted_at IS NULL "
+            "AND id=ANY(%s)", (actor.id, goal_ids),
+        )}

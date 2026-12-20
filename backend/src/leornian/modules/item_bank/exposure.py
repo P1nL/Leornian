@@ -53,18 +53,23 @@ class Exposures:
             (pack_id, public.slot),
         )
 
-    def snapshot(self, actor):
+    def snapshot(self, actor, *, plan_id=None):
         revision = self.revision(actor, lock=True)
         rows = self.connection.execute(
             "SELECT DISTINCT ON (pack_id,slot) pack_id,slot,public_content,'' AS receipt_key "
             "FROM item_bank.exposure_facts WHERE actor_id=%s AND receipt_key='' "
+            "AND (%s::uuid IS NULL OR pack_id IN (SELECT id FROM item_bank.packs "
+            "WHERE plan_id=%s)) "
             "ORDER BY pack_id,slot,(kind='feedback') DESC",
-            (actor.id,),
+            (actor.id, plan_id, plan_id),
         ).fetchall()
         rows += self.connection.execute(
             "SELECT pack_id,slot,public_content,receipt_key FROM item_bank.exposure_facts "
-            "WHERE actor_id=%s AND receipt_key<>'' ORDER BY exposed_at,pack_id,slot,receipt_key",
-            (actor.id,),
+            "WHERE actor_id=%s AND receipt_key<>'' "
+            "AND (%s::uuid IS NULL OR pack_id IN (SELECT id FROM item_bank.packs "
+            "WHERE plan_id=%s)) "
+            "ORDER BY exposed_at,pack_id,slot,receipt_key",
+            (actor.id, plan_id, plan_id),
         ).fetchall()
         return revision, [
             {

@@ -12,6 +12,14 @@ from leornian.modules.item_bank.assistance_contracts import (
     PythonDirectAnswer,
     ResponseDirectAnswer,
 )
+from leornian.modules.item_bank.authorship import (
+    affected_slots,
+    assemble,
+    base_id,
+    indexed,
+    initial_scope,
+    normalized,
+)
 from leornian.modules.item_bank.exposure import Exposures
 from leornian.modules.item_bank.generation_contracts import (
     BankPack,
@@ -34,6 +42,7 @@ from leornian.modules.item_bank.response_contracts import (
 )
 from leornian.modules.item_bank.supply_contracts import (
     REVIEW_ROLES,
+    SLOTS,
     BlindSolution,
     PackDocument,
     PackMaterialContext,
@@ -63,12 +72,14 @@ class Packs:
             raise BusinessError("not_found", "Item pack not found.")
         return row
 
-    def published_for_node(self, actor, plan_id, revision, node_key, before=None, limit=20):
+    def published_for_node(self, actor, plan_id, revision, node_key, before=None, limit=20,
+                           *, kinds=None):
         return self.connection.execute(
             "SELECT * FROM item_bank.packs WHERE actor_id=%s AND plan_id=%s "
             "AND plan_revision=%s AND node_key=%s AND status='published' "
+            "AND (%s::text[] IS NULL OR kind=ANY(%s::text[])) "
             "AND (%s::uuid IS NULL OR id<%s) ORDER BY id DESC LIMIT %s",
-            (actor.id, plan_id, revision, node_key, before, before, limit),
+            (actor.id, plan_id, revision, node_key, kinds, kinds, before, before, limit),
         ).fetchall()
 
     def request(
@@ -85,7 +96,11 @@ class Packs:
         session_digest=None,
         recovery_reason=None,
         material_context: PackMaterialContext | None = None,
+        course_model=None,
+        author_scope=None,
+        quality_findings=None,
     ) -> tuple[dict, bool]:
+        target = data.target.model_dump(mode="json", exclude_none=True) if data.target else None
         response_formats = (
             data.response_formats.model_dump(mode="json") if data.response_formats else None
         )
@@ -94,6 +109,9 @@ class Packs:
         )
         if data.predecessor_id:
             parent = self.row(actor, data.predecessor_id, lock=True)
+            if target and target != parent["practice_target"]:
+                raise BusinessError("precondition_failed", "Revision changed its practice target.")
+            target = parent["practice_target"]
             if program_environment != parent["program_environment"]:
                 raise BusinessError(
                     "precondition_failed", "A revision must preserve its exact program environment."
@@ -120,6 +138,7 @@ class Packs:
                 old["automatic"] if data.predecessor_id else data.automatic,
                 response_formats,
                 program_environment,
+                target,
             )
             if (
                 tuple(
@@ -136,6 +155,7 @@ class Packs:
                         "automatic",
                         "response_formats",
                         "program_environment",
+                        "practice_target",
                     )
                 )
                 != expected
@@ -147,6 +167,8 @@ class Packs:
         if data.predecessor_id:
             parent = self.row(actor, data.predecessor_id, lock=True)
             automatic = parent["automatic"]
+            if automatic and parent["course_model"]:
+                course_model = parent["course_model"]
             session_digest = session_digest or parent["automation_session_digest"]
             eligible = (
                 parent["status"] == "published"
@@ -160,6 +182,8 @@ class Packs:
             )
             if parent["automatic"] and parent["status"] == "published" and recovery_reason:
                 eligible = True  # Coordinator-only fact: the previous binding is now stale.
+            if quality_findings and parent["status"] == "published":
+                eligible = True
             if data.transfer_feedback_id:
                 eligible = (
                     parent["status"] == "published"
@@ -182,6 +206,13 @@ class Packs:
                 raise BusinessError("precondition_failed", "This version already has a successor.")
             revision = parent["revision"] + 1
             supply_demand_id = parent["supply_demand_id"]
+            if parent["document"]:
+                stages = self.stages(parent["id"])
+                slots = affected_slots(
+                    parent, stages, self.blind_mismatches(parent, stages),
+                    revision_feedback, transfer_feedback, quality_findings,
+                )
+                author_scope = initial_scope(parent["id"], slots)
         if (data.gate_feedback_id is not None) != (revision_feedback is not None):
             raise BusinessError("precondition_failed", "Validated Gate feedback is required.")
         if (data.transfer_feedback_id is not None) != (transfer_feedback is not None):
@@ -194,8 +225,10 @@ class Packs:
             "idempotency_key, instruction, predecessor_id, revision, status, sources,"
             "gate_feedback_id,revision_feedback,supply_demand_id,transfer_feedback_id,"
             "transfer_feedback,kind,automatic,automation_session_digest,material_context,"
-            "response_formats,program_environment) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'authoring',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "response_formats,program_environment,course_model,practice_target,author_scope,"
+            "quality_findings) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'authoring',"
+            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
                 pack_id,
                 actor.id,
@@ -218,6 +251,10 @@ class Packs:
                 Jsonb(material_context.model_dump(mode="json")) if material_context else None,
                 Jsonb(response_formats) if response_formats is not None else None,
                 Jsonb(program_environment) if program_environment is not None else None,
+                Jsonb(course_model) if course_model is not None else None,
+                Jsonb(target) if target else None,
+                Jsonb(author_scope or initial_scope()),
+                Jsonb(quality_findings) if quality_findings else None,
             ),
         )
         if automatic:
@@ -225,6 +262,78 @@ class Packs:
                 actor, pack_id, session_digest, parent if data.predecessor_id else None
             )
         return self.row(actor, pack_id), True
+
+    def blind_mismatches(self, parent, stages):
+        solution = next((s["result"] for s in stages if s["role"] == "blind"), None)
+        if not solution:
+            return []
+        if parent["kind"] == "choice":
+            gold = indexed(parent["document"]["items"])
+            return [answer["slot"] for answer in solution["answers"]
+                    if answer.get("ambiguity")
+                    or answer["selected_key"] != gold[answer["slot"]]["correct_key"]]
+        if parent["kind"] == "response":
+            checks = self.response_blind_checks(parent, solution)
+            if len(checks) != len(solution["answers"]):
+                return list(SLOTS)
+            return [a["slot"] for a, passed in zip(solution["answers"], checks, strict=True)
+                    if passed is False]
+        table = ("python_qualifications" if parent["kind"] == "python_io"
+                 else "program_qualifications")
+        return [row["slot"] for row in self.connection.execute(
+            f"SELECT slot FROM item_bank.{table} WHERE pack_id=%s AND outcome<>'passed'",
+            (parent["id"],),
+        ).fetchall()]
+
+    def author_base(self, actor, row):
+        parent_id = base_id(row["author_scope"])
+        if not parent_id:
+            return None
+        parent = self.row(actor, parent_id)
+        if (any(parent[field] != row[field] for field in (
+            "plan_id", "plan_revision", "node_key", "kind", "program_environment",
+        )) or not parent["document"] or (
+            parent["id"] != row["predecessor_id"] and parent["status"] != "published"
+        )):
+            raise BusinessError("precondition_failed", "Invalid question base version.")
+        return parent
+
+    def assemble_author(self, actor, row, submission):
+        base = self.author_base(actor, row)
+        exposed = set()
+        if row["author_scope"]["variants"] or (
+            submission and any(design.variant for design in submission.blueprints)
+        ):
+            exposed = self.exposed_prompts(actor).get(row["kind"], set())
+        return assemble(row, self.document_schema(row["kind"]), submission, base, exposed)
+
+    def exposed_prompts(self, actor):
+        prompts = {}
+        for fact in self.connection.execute(
+            "SELECT p.kind,f.public_content->'question'->>'prompt' AS prompt "
+            "FROM item_bank.exposure_facts f JOIN item_bank.packs p ON p.id=f.pack_id "
+            "WHERE f.actor_id=%s AND f.kind='question'", (actor.id,),
+        ).fetchall():
+            if fact["prompt"]:
+                prompts.setdefault(fact["kind"], set()).add(normalized(fact["prompt"]))
+        return prompts
+
+    def reopen_variant_slots(self, pack):
+        scope = pack["author_scope"]
+        refreshed = initial_scope(base_id(scope), [slot for slot in SLOTS
+                                                  if slot in scope["variants"]])
+        self.connection.execute(
+            "UPDATE item_bank.packs SET author_scope=%s WHERE id=%s AND document IS NULL",
+            (Jsonb(refreshed), pack["id"]),
+        )
+
+    def bind_course_model(self, actor, pack_id, model):
+        """A pack admitted before workspace configuration binds on its first available stage."""
+        return self.connection.execute(
+            "UPDATE item_bank.packs SET course_model=COALESCE(course_model,%s) "
+            "WHERE id=%s AND actor_id=%s RETURNING course_model",
+            (Jsonb(model), pack_id, actor.id),
+        ).fetchone()["course_model"]
 
     def stage(self, run_id: UUID) -> dict | None:
         return self.connection.execute(
@@ -312,7 +421,7 @@ class Packs:
             run = get_run(actor.id, stage["run_id"])
             details = {}
             if result and role == "author":
-                details["item_count"] = len(pack["document"]["items"])
+                details["item_count"] = len((pack["author_scope"] or initial_scope())["slots"])
             elif result and role == "blind":
                 details["item_count"] = len(result.get("programs", result.get("answers", [])))
                 details["blind_passed"] = self.blind_passed(pack, result)
@@ -333,8 +442,16 @@ class Packs:
                 f"SELECT coalesce(outcome,'pending') AS state,count(*) AS total "
                 f"FROM item_bank.{table} WHERE pack_id=%s GROUP BY outcome", (pack_id,),
             ).fetchall()}
-        return GenerationReport(pack_id=pack_id, status=pack["status"], stages=stages,
-                                qualifications=qualifications, published_at=pack["published_at"])
+        scope = pack["author_scope"] or initial_scope()
+        variants = [slot for slot, design in pack["blueprints"].items() if design.get("family")]
+        return GenerationReport(
+            pack_id=pack_id, status=pack["status"], stages=stages, qualifications=qualifications,
+            published_at=pack["published_at"], base_pack_id=base_id(scope),
+            authored_slots=scope["slots"] if pack["document"] else [],
+            reused_slots=[slot for slot in SLOTS if slot not in scope["slots"]
+                          and slot not in scope["variants"]] if pack["document"] else [],
+            variant_slots=variants,
+        )
 
     def status(self, pack_id, value):
         self.connection.execute(
@@ -347,7 +464,46 @@ class Packs:
             "WHERE id=%s", (pack_id,),
         )
 
-    def record_author(self, row, run_id, document: PackDocument):
+    @staticmethod
+    def review_checks(row):
+        """Report only invariants enforced before a stored document reaches review."""
+        checks = ["five_distinct_slots", "bound_source_references"]
+        if row["kind"] == "choice":
+            checks.extend(("distinct_prompts", "distinct_options", "key_in_options"))
+        elif row["kind"] == "response":
+            checks.extend(("distinct_prompts", "response_type_and_references_match"))
+        if row.get("response_formats"):
+            checks.append("requested_practice_formats")
+        if row.get("program_environment"):
+            checks.append("frozen_program_environment")
+        return checks
+
+    @staticmethod
+    def assessment_overlaps(row):
+        """Point reviewers to verbatim answer text elsewhere without judging its meaning."""
+        if row["kind"] != "choice":
+            return []
+        items = indexed(row["document"]["items"])
+        overlaps = []
+        for slot in SLOTS[2:4]:
+            question = items[slot]
+            answer = next(option["text"].strip() for option in question["options"]
+                          if option["key"] == question["correct_key"])
+            for other, item in items.items():
+                if other == slot:
+                    continue
+                fields = {"prompt": item["prompt"], "title": item["title"]}
+                if other in (*SLOTS[:2], SLOTS[4]):
+                    fields["explanation"] = item["explanation"]
+                for option in item["options"]:
+                    fields["option_" + option["key"]] = option["text"]
+                for field, text in fields.items():
+                    if (answer and (not field.startswith("option_") or len(answer) >= 8)
+                            and (text.strip() == answer or len(answer) >= 8 and answer in text)):
+                        overlaps.append({"answer_slot": slot, "shown_in": other, "field": field})
+        return overlaps
+
+    def record_author(self, row, run_id, document: PackDocument, blueprints=None):
         if not self.matches_response_formats(row, document):
             raise BusinessError(
                 "invalid_item_output", "Ordinary questions must match requested response formats."
@@ -391,14 +547,17 @@ class Packs:
                 "SELECT document FROM item_bank.packs WHERE id = %s",
                 (row["predecessor_id"],),
             ).fetchone()
-            if item_document == parent["document"]:
+            if parent["document"] and indexed(item_document["items"]) == indexed(
+                parent["document"]["items"]
+            ):
                 raise BusinessError("invalid_item_output", "A revision must change actual content.")
         self.connection.execute(
-            "UPDATE item_bank.packs SET document = %s WHERE id = %s AND document IS NULL",
-            (Jsonb(item_document), row["id"]),
+            "UPDATE item_bank.packs SET document=%s,blueprints=%s WHERE id=%s AND document IS NULL",
+            (Jsonb(item_document), Jsonb(blueprints or {}), row["id"]),
         )
         notes = document.model_dump(include={"public_notes"})
-        self.record_stage(run_id, {"validated": True, **notes})
+        if run_id:
+            self.record_stage(run_id, {"validated": True, **notes})
         self.status(row["id"], "blind_solving")
 
     def record_stage(self, run_id, result):
@@ -498,7 +657,8 @@ class Packs:
         document = PackDocument.model_validate(row["document"])
         solution = BlindSolution.model_validate(result)
         gold = {item.slot: item.correct_key for item in document.items}
-        return all(gold[answer.slot] == answer.selected_key for answer in solution.answers)
+        return all(not answer.ambiguity and gold[answer.slot] == answer.selected_key
+                   for answer in solution.answers)
 
     @staticmethod
     def response_blind_checks(row, result):
@@ -766,6 +926,7 @@ class Packs:
                 key = str(pack["id"]) + ":" + item.slot
                 if (
                     not item.slot.startswith("practice_")
+                    or pack["blueprints"].get(item.slot, {}).get("family")
                     or key in used
                     or item.difficulty not in allowed_difficulties
                 ):

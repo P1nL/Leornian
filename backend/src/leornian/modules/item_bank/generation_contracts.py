@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Literal, get_args
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from leornian.agent_runtime.contracts import RunStatus
 from leornian.shared_kernel.contracts import Contract
@@ -48,6 +48,83 @@ class SupplyStageOutput(Contract):
                                   if isinstance(note, str) and note in _PUBLIC_NOTES))[:2]
 
 
+Skill = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
+SmallInteger = Annotated[int, Field(ge=-1000000, le=1000000)]
+
+
+class PracticeTarget(Contract):
+    skill: Skill
+    misconception: Skill | None = None
+    difficulty: int | None = Field(default=None, ge=1, le=5)
+
+
+class ThresholdVariant(Contract):
+    comparison: Literal["lt", "le", "gt", "ge"]
+    values: list[SmallInteger] = Field(min_length=2, max_length=32)
+    thresholds: list[SmallInteger] = Field(min_length=2, max_length=12)
+
+    @model_validator(mode="after")
+    def boundaries(self):
+        if len(set(self.thresholds)) != len(self.thresholds) or not set(self.thresholds) <= set(
+            self.values
+        ):
+            raise ValueError("Each threshold needs a distinct equality case in values.")
+        return self
+
+
+class ContextVariant(Contract):
+    labels: list[Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[\w -]+$")]] = Field(
+        min_length=2, max_length=12,
+    )
+
+    @model_validator(mode="after")
+    def distinct(self):
+        labels = {"".join(label.split()).casefold() for label in self.labels}
+        if "" in labels or len(labels) != len(self.labels):
+            raise ValueError("Practice contexts must be distinct nonempty names.")
+        return self
+
+
+class QuestionBlueprint(Contract):
+    slot: Slot
+    objective: Skill
+    skill: Skill
+    observable: str = Field(min_length=1, max_length=300, pattern=r"\S")
+    misconception: Skill
+    prerequisites: list[Skill] = Field(max_length=12)
+    independence: str = Field(min_length=1, max_length=300, pattern=r"\S")
+    conditions: list[Annotated[str, Field(min_length=1, max_length=180, pattern=r"\S")]] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+    )
+    variant: ThresholdVariant | ContextVariant | None = None
+
+
+class AuthorSubmission(SupplyStageOutput):
+    base_pack_id: UUID | None = None
+    items: list[dict] = Field(min_length=1, max_length=5)
+    blueprints: list[QuestionBlueprint] = Field(min_length=1, max_length=5)
+
+
+class QuestionFeedback(Contract):
+    slot: Slot
+    category: Literal["incorrect", "ambiguous", "out_of_scope", "too_easy", "too_hard", "helpful"]
+    comment: str = Field(default="", max_length=600)
+
+
+class QuestionQuality(Contract):
+    slot: Slot
+    first_independent_correct: bool | None = None
+    outcomes: list[Literal["passed", "not_passed", "observed", "error"]]
+    error_types: list[str]
+    hint_levels: list[int]
+    answer_revealed: bool
+    independent_transfer: list[bool]
+    feedback: list[QuestionFeedback]
+    review_requested: bool
+    revision_count: int
+    revised_in: UUID | None = None
+
+
 class BankPack(Contract):
     id: UUID
     plan_revision: int
@@ -86,3 +163,7 @@ class GenerationReport(Contract):
     stages: list[GenerationStage]
     qualifications: dict[str, int]
     published_at: datetime | None
+    base_pack_id: UUID | None = None
+    authored_slots: list[Slot] = Field(default_factory=list)
+    reused_slots: list[Slot] = Field(default_factory=list)
+    variant_slots: list[Slot] = Field(default_factory=list)
