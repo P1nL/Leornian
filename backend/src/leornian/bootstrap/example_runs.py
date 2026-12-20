@@ -8,23 +8,23 @@ from leornian.bootstrap.workspace_runs import WorkspaceRuns
 from leornian.modules.assessment.contracts import Submission
 from leornian.modules.execution.application import Execution
 from leornian.modules.execution.contracts import (
+    PROJECT_ENTRYPOINTS,
     ExecutionClaim,
     ProgramExecutionClaim,
     ProjectProgram,
 )
 from leornian.modules.execution.environments import Environments
-from leornian.modules.execution.example_contracts import ExampleRunInput, ExampleRunResult
+from leornian.modules.execution.example_contracts import (
+    ExampleRunInput,
+    ExampleRunResult,
+    example_result_quote,
+)
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.planning import Plans
 from leornian.modules.tutor.learning_artifact_contracts import PracticeSampleRunInput
 from leornian.modules.tutor.learning_artifacts import LearningArtifacts
 from leornian.shared_kernel.errors import BusinessError
-
-ENTRYPOINTS = {
-    "python": "main.py", "javascript": "main.js", "typescript": "main.ts",
-    "java": "Main.java", "go": "main.go", "csharp": "Program.cs",
-}
 
 
 class ExampleRuns:
@@ -85,7 +85,9 @@ class ExampleRuns:
                     if error.code not in {"not_found", "stale_version", "precondition_failed"}:
                         raise
                     continue
-                result[language] = release
+                # When the route lists both, retain its approved package environment.
+                if result[language] is None or demand.plan_id is not None:
+                    result[language] = release
                 break
         return result
 
@@ -168,7 +170,7 @@ class ExampleRuns:
                 plan_id=UUID(focus["plan_id"]), plan_revision=focus["expected_plan_revision"],
             )
         env = release.environment()
-        filename = ENTRYPOINTS[command.language]
+        filename = PROJECT_ENTRYPOINTS[command.language]
         program = ProjectProgram(
             **env, files=[{"path": filename, "content": command.code}],
             entrypoint=filename, inputs=[command.stdin],
@@ -183,9 +185,13 @@ class ExampleRuns:
         report = row["report"] or {}
         cases = report.get("cases") or []
         terminal = row.get("example_terminal")
+        quote = None
+        if row["status"] == "reported" and cases and not row["example_input"].get("practice_only"):
+            quote = example_result_quote(row["example_input"]["command_id"], cases[0])
         return ExampleRunResult(
             command_id=row["example_input"]["command_id"], status=row["status"],
             compilation=report.get("compilation"), output=cases[0] if cases else None,
+            result_quote=quote,
             error_code=report.get("error_code"),
             terminal={
                 "transcript": terminal["transcript"],

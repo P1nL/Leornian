@@ -102,6 +102,26 @@ def _project_commands(data, course=None):
         )]
     if language == "javascript":
         return None, ["node", "--no-addons", entrypoint]
+    if language in {"c", "cpp"}:
+        compiler, standard, suffix = (
+            ("gcc", "c17", ".c") if language == "c" else ("g++", "c++20", ".cpp")
+        )
+        return [
+            compiler, "-std=" + standard, "-I/workspace", "-o", "/build/program",
+            *[path for path in paths if path.endswith(suffix)], "-lm",
+        ], ["/build/program"]
+    if language == "rust":
+        return [
+            "rustc", "--edition=2021", "--crate-name", "learner", entrypoint, "-o", "/build/program",
+        ], ["/build/program"]
+    if language == "bash":
+        # Each input gets its own writable copy. The mounted source stays read-only.
+        return None, [
+            "sh", "-ceu",
+            "mkdir /tmp/lab; cp -R /workspace/. /tmp/lab/; cd /tmp/lab; chmod -R u+w .; "
+            'exec bash --noprofile --norc -- "$1"',
+            "lab", "./" + data["entrypoint"],
+        ]
     if language == "typescript":
         return [
             "tsc", "--strict", "--target", "ES2022", "--module", "commonjs",

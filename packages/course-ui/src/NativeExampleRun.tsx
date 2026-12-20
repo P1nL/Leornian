@@ -10,6 +10,7 @@ type Result = components['schemas']['ExampleRunResult'];
 type Language = components['schemas']['ExampleRunInput']['language'];
 const names: Record<Language, string> = {
   python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go', java: 'Java', csharp: 'C#',
+  c: 'C', cpp: 'C++', rust: 'Rust', bash: 'Bash',
 };
 
 function ExampleTerminal({ transcript, status, draft, accepting, sending, error, retry, change, send }: {
@@ -151,7 +152,13 @@ export default function NativeExampleRun({ root, actorId, componentId, revision,
           {f.truncated && <small>文件超过本次预览范围。</small>}
         </details>)}
         {output.file_listing.truncated && <small>仅显示部分导出文件。</small>}
-      </section>}</>;
+      </section>}
+    {!practiceOnly && result?.result_quote && <Action disabled={disabled} onClick={() => {
+      window.dispatchEvent(new CustomEvent('leornian:example-question', {
+        detail: { actorId, root, quote: result.result_quote },
+      }));
+    }}>引用结果提问</Action>}
+  </>;
   return <PracticeWorkbench title={title}
     tabs={[{ id: 'description', label: sample ? '题目描述' : '示例说明', icon: FileText,
       content: <>{description ?? <p>可以修改代码，然后运行试试。</p>}

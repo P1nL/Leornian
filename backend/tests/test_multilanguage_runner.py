@@ -34,6 +34,13 @@ SOURCES = {
         "func main(){var x int;fmt.Fscan(os.Stdin,&x);fmt.Println(x*2)}",
     ),
     "csharp": ("Program.cs", "System.Console.WriteLine(int.Parse(System.Console.ReadLine()!)*2);"),
+    "c": ("main.c", '#include <stdio.h>\nint main(void){int n;'
+          'scanf("%d",&n); printf("%d\\n",n*2);}'),
+    "cpp": ("main.cpp", "#include <iostream>\nint main(){int n; std::cin>>n; std::cout<<n*2;}"),
+    "rust": ("main.rs", "fn main(){let mut x=String::new();"
+             'std::io::stdin().read_line(&mut x).unwrap();'
+             'println!("{}",x.trim().parse::<i32>().unwrap()*2);}'),
+    "bash": ("main.sh", 'read -r number\necho "$((number*2))"\n'),
 }
 
 
@@ -46,21 +53,29 @@ def runner():
     return module
 
 
-def engineering_release(language, dialect=None):
+def engineering_release(language, dialect=None, *, recipe_id=None):
     group = dialect if language == "sql" else {
         "javascript": "js", "typescript": "js", "python": "python", "html-css": "web",
     }.get(language, language)
-    installer = EnvironmentInstaller(ROOT / ".local" / "environment-engineering" / group)
-    key = dialect + "-query.v1" if language == "sql" else (
+    custom_cache = os.environ.get("LEORNIAN_TEST_RUNNER_CACHE")
+    key = recipe_id or (
+        dialect + "-query.v1" if language == "sql" else
         "html-css-browser.v1" if language == "html-css" else language + "-standard.v1"
     )
-    result = installer.cache["recipes"].get(key)
-    if not result or any(installer.image(image) is None for image in result["image_ids"].values()):
-        current = EnvironmentInstaller(ROOT / ".local" / "execution-environments")
-        result = current.cache["recipes"].get(key)
-        if result and any(current.image(image) is None for image in result["image_ids"].values()):
-            result = None
-    if not result:
+    caches = [
+        ROOT / ".local/environment-engineering" / group,
+        ROOT / ".local/execution-environments",
+    ]
+    if custom_cache:
+        caches.insert(0, Path(custom_cache) / group)
+    for cache in caches:
+        if not (cache / "cache.json").exists():
+            continue
+        installer = EnvironmentInstaller(cache)
+        result = installer.cache["recipes"].get(key)
+        if result and all(installer.image(image) for image in result["image_ids"].values()):
+            break
+    else:
         pytest.skip("Actual recipe has not completed engineering preparation: " + key)
     required = recipe(key).requirement
     return {
@@ -115,10 +130,10 @@ def test_terminal_delivers_unterminated_prompts_and_multiple_inputs_to_one_proce
 
 
 @pytest.mark.parametrize("language", list(SOURCES))
-def test_actual_six_language_compile_and_text_stdin_run_are_separate(runner, language):
+def test_actual_project_compile_and_text_stdin_run_are_separate(runner, language):
     release = engineering_release(language)
     compilation, results = runner.execute_stdio(program(language, release), release)
-    if language in {"typescript", "java", "go", "csharp"}:
+    if language in {"typescript", "java", "go", "csharp", "c", "cpp", "rust"}:
         assert compilation["outcome"] == "completed" and compilation["exit_code"] == 0, compilation
     else:
         assert compilation is None
@@ -126,7 +141,7 @@ def test_actual_six_language_compile_and_text_stdin_run_are_separate(runner, lan
     assert all(result["outcome"] == "completed" and result["exit_code"] == 0 for result in results)
 
 
-@pytest.mark.parametrize("language", ["typescript", "java", "go", "csharp"])
+@pytest.mark.parametrize("language", ["typescript", "java", "go", "csharp", "c", "cpp", "rust"])
 def test_actual_compilation_failure_does_not_invent_a_learner_runtime(runner, language):
     release = engineering_release(language)
     data = program(language, release)
@@ -134,6 +149,75 @@ def test_actual_compilation_failure_does_not_invent_a_learner_runtime(runner, la
     compilation, results = runner.execute_stdio(data, release)
     assert compilation["outcome"] == "completed" and compilation["exit_code"] != 0, compilation
     assert results == []
+
+
+def test_git_conflict_recovery_and_linux_files_are_isolated_per_input(runner):
+    release = engineering_release("bash")
+    data = program("bash", release)
+    data["files"][0]["content"] = r"""
+set -eu
+test "$(uname -s)" = Linux
+test ! -e .git
+read -r n
+git init -qb main
+echo base > value
+git add value
+git commit -qm base
+git switch -qc feature
+echo feature > value
+git commit -qam feature
+git switch -q main
+echo "$n" > value
+git commit -qam main
+if git merge feature > /dev/null; then exit 1; fi
+test -n "$(git ls-files --unmerged)"
+git merge --abort
+test "$(cat value)" = "$n"
+echo changed > value
+git restore value
+git merge -X ours feature -q
+test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+echo "restored: $(cat value)"
+"""
+    compilation, cases = runner.execute_stdio(data, release)
+    assert compilation is None
+    assert all(case["exit_code"] == 0 for case in cases), cases
+    assert [case["stdout"].splitlines()[-1] for case in cases] == [
+        "restored: 4", "restored: -3", "restored: 0",
+    ]
+
+
+def test_computed_scientific_values_and_graph_use_real_export_receipts(runner):
+    release = engineering_release("scientific", recipe_id="python-scientific.v1")
+    data = program("python", release)
+    data["inputs"] = [""]
+    data["files"][0]["content"] = """
+import numpy as np
+import sympy as sp
+from scipy.integrate import solve_ivp
+import pandas as pd
+from matplotlib import pyplot as plt
+x = sp.symbols("x")
+print("slope", sp.diff(x**2, x).subs(x, 3))
+t = np.linspace(0, 1, 21)
+sol = solve_ivp(lambda t, state: (state[1], -state[0]), (0, 1), [1, 0],
+                t_eval=t, rtol=1e-8, atol=1e-10)
+positions = pd.Series(sol.y[0])
+print("mean", round(positions.mean(), 4))
+print("max error below tolerance", bool(np.max(np.abs(positions - np.cos(t))) < 1e-7))
+plt.plot(t, positions)
+plt.savefig("/exports/plot.png", dpi=80)
+"""
+    compilation, results = runner.execute_stdio(data, release, collect_files=True)
+    assert compilation is None
+    assert results[0]["outcome"] == "completed"
+    assert results[0]["exit_code"] == 0, results[0]["stderr"]
+    assert results[0]["stdout"].splitlines() == [
+        "slope 6", "mean 0.8379", "max error below tolerance True",
+    ]
+    image, = results[0]["file_listing"]["files"]
+    assert image["name"] == "plot.png" and image["png"].startswith("iVBOR")
+    assert 0 < image["size"] <= 32768 and not image["truncated"]
 
 
 def test_actual_node_project_has_no_host_secret_or_writable_sources(runner, monkeypatch):

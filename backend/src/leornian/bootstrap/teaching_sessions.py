@@ -170,7 +170,7 @@ class TeachingSessionWorkflow:
         if node_turn and example_capability(actions):
             outcomes = Execution(connection).reported_example_outcomes(
                 actor, session.conversation_id, artifact["id"], artifact["revision"],
-                binding["turn_started_at"],
+                binding["turn_started_at"], question=binding["request_payload"]["text"],
             )
             public_anchor["reported_example_outcomes"] = outcomes
         elif public_anchor.get("example_runners"):

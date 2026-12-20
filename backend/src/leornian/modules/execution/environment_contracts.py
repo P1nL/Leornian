@@ -3,9 +3,15 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from leornian.modules.execution.program_contracts import ProgramEnvironment, RuntimeVersion
-from leornian.shared_kernel.contracts import Contract
 from pydantic import Field, StringConstraints, model_validator
+
+from leornian.modules.execution.program_contracts import (
+    CoursePackageLanguage,
+    ProgramEnvironment,
+    ProjectLanguage,
+    RuntimeVersion,
+)
+from leornian.shared_kernel.contracts import Contract
 
 RecipeId = Annotated[
     str,
@@ -15,16 +21,7 @@ RecipeId = Annotated[
         pattern=r"^[a-z][a-z0-9.-]+$",
     ),
 ]
-EnvironmentLanguage = Literal[
-    "python",
-    "javascript",
-    "typescript",
-    "java",
-    "go",
-    "csharp",
-    "html-css",
-    "sql",
-]
+EnvironmentLanguage = Literal[ProjectLanguage, "html-css", "sql"]
 EnvironmentProfile = Literal[
     "project-stdio.v1", "web-check.v1", "sql-query.v1", "project-http.v1",
 ]
@@ -54,7 +51,7 @@ class CourseDependency(Contract):
 class CourseEnvironment(Contract):
     """Course packages and a maintained build mode; never shell commands or registries."""
 
-    language: Literal["python", "javascript", "typescript", "java", "go", "csharp"]
+    language: CoursePackageLanguage
     title: str = Field(min_length=1, max_length=160)
     dependencies: list[CourseDependency] = Field(max_length=64)
     build: Literal["stdio", "vite", "http"] = "stdio"
@@ -243,7 +240,7 @@ class ExecutionEnvironments(Contract):
     engine: EngineState
     recipes: list[EnvironmentRequirement]
     demands: list[EnvironmentDemand]
-    evaluation_only: list[str] = Field(default_factory=lambda: ["rust", "cpp"])
+    evaluation_only: list[str] = Field(default_factory=list)
     automatic_recipe_ids: list[str] = Field(default_factory=list)
 
 
@@ -315,7 +312,7 @@ class EnvironmentPreparationReport(Contract):
             ),
         ],
     ] = Field(default_factory=dict, max_length=8)
-    toolchains: dict[str, str] = Field(default_factory=dict, max_length=12)
+    toolchains: dict[str, str] = Field(default_factory=dict, max_length=24)
     verification: dict = Field(default_factory=dict)
     error_code: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9_]+$")
 

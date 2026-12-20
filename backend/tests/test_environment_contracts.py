@@ -35,6 +35,10 @@ def project(language="javascript"):
         "java": "Main.java",
         "go": "main.go",
         "csharp": "Program.cs",
+        "c": "main.c",
+        "cpp": "main.cpp",
+        "rust": "main.rs",
+        "bash": "main.sh",
     }[language]
     return {
         "profile": "project-stdio.v1",
@@ -56,6 +60,10 @@ def project(language="javascript"):
         "java",
         "go",
         "csharp",
+        "c",
+        "cpp",
+        "rust",
+        "bash",
     ],
 )
 def test_closed_project_languages_use_text_stdin_and_exact_releases(language):
@@ -152,7 +160,7 @@ def test_browser_checks_keep_expected_answers_out_and_actual_types_strict():
 
 def test_environment_requirements_are_maintained_scopes_not_arbitrary_install_commands():
     all_recipes = requirements()
-    assert len(all_recipes) == 11
+    assert len(all_recipes) == 16
     assert {item.language for item in all_recipes} == {
         "python",
         "javascript",
@@ -160,6 +168,10 @@ def test_environment_requirements_are_maintained_scopes_not_arbitrary_install_co
         "java",
         "go",
         "csharp",
+        "c",
+        "cpp",
+        "rust",
+        "bash",
         "html-css",
         "sql",
     }

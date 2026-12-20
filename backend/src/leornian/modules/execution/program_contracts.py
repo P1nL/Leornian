@@ -5,8 +5,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 from uuid import UUID
 
-from leornian.shared_kernel.contracts import Contract
 from pydantic import Field, StringConstraints, field_validator, model_validator
+
+from leornian.shared_kernel.contracts import Contract
 
 Identifier = Annotated[str, StringConstraints(
     min_length=1, max_length=63, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -39,7 +40,13 @@ class PythonProjectEnvironment(Contract):
     runtime_version: RuntimeVersion
 
 
-ProjectLanguage = Literal["python", "javascript", "typescript", "java", "go", "csharp"]
+CoursePackageLanguage = Literal["python", "javascript", "typescript", "java", "go", "csharp"]
+ProjectLanguage = Literal[CoursePackageLanguage, "c", "cpp", "rust", "bash"]
+PROJECT_ENTRYPOINTS: dict[ProjectLanguage, str] = {
+    "python": "main.py", "javascript": "main.js", "typescript": "main.ts",
+    "java": "Main.java", "go": "main.go", "csharp": "Program.cs",
+    "c": "main.c", "cpp": "main.cpp", "rust": "main.rs", "bash": "main.sh",
+}
 
 
 class ProjectEnvironment(Contract):
@@ -58,7 +65,7 @@ class WebEnvironment(Contract):
 
 class HttpEnvironment(Contract):
     profile: Literal["project-http.v1"] = "project-http.v1"
-    language: ProjectLanguage
+    language: CoursePackageLanguage
     runtime_version: RuntimeVersion
     environment_release_id: UUID
 
@@ -294,14 +301,11 @@ class ProjectSource(Contract):
     @model_validator(mode="after")
     def closed_project(self):
         validate_project_files(self.files, self.entrypoint)
-        suffix = {
-            "python": ".py", "javascript": ".js", "typescript": ".ts",
-            "java": ".java", "go": ".go", "csharp": ".cs",
-        }[self.language]
+        default_entry = PROJECT_ENTRYPOINTS[self.language]
+        suffix = "." + default_entry.rsplit(".", 1)[1]
         if (
             not self.entrypoint.endswith(suffix)
-            or self.language == "java" and self.entrypoint != "Main.java"
-            or self.language == "csharp" and self.entrypoint != "Program.cs"
+            or self.language in {"java", "csharp"} and self.entrypoint != default_entry
         ):
             raise ValueError("Entrypoint does not match the trusted language profile.")
         forbidden = {"Dockerfile", "Makefile", "package.json", "tsconfig.json",
@@ -416,7 +420,7 @@ class HttpDatabase(Contract):
 
 class HttpProgram(Contract):
     profile: Literal["project-http.v1"] = "project-http.v1"
-    language: ProjectLanguage
+    language: CoursePackageLanguage
     runtime_version: RuntimeVersion
     environment_release_id: UUID
     files: list[ProgramFile] = Field(min_length=1, max_length=32)

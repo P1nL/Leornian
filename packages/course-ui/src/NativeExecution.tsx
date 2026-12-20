@@ -198,6 +198,6 @@ function EnvironmentManager({ readback, setupHref }: EnvironmentProps) {
       </li>)}
     </ul>
     {overview && overview.demands.length === 0 && <p className="native-models-empty">尚未登记环境需求。确认路线时自动准备基础工具链，课程额外框架和依赖统一询问。</p>}
-    <p className="native-models-footer">Python、JavaScript、TypeScript、Java、Go、C#、三种 SQL 方言及 HTML/CSS 各自使用受控 Profile。Rust / C++ 当前处于评估；环境就绪与课程评分分别记录。</p>
+    <p className="native-models-footer">按课程需要准备编程、科学计算、Linux 与 Git、浏览器或数据库环境。环境就绪和课程评分分别记录。</p>
   </section>;
 }

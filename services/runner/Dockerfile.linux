@@ -1,0 +1,18 @@
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE} AS base
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+
+FROM base AS native
+RUN apt-get update && apt-get install -y --no-install-recommends g++ libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS rust
+RUN apt-get update && apt-get install -y --no-install-recommends rustc gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS bash
+RUN apt-get update && apt-get install -y --no-install-recommends bash git \
+    && rm -rf /var/lib/apt/lists/*
+ENV GIT_AUTHOR_NAME=Learner GIT_AUTHOR_EMAIL=learner@example.invalid \
+    GIT_COMMITTER_NAME=Learner GIT_COMMITTER_EMAIL=learner@example.invalid \
+    GIT_MERGE_AUTOEDIT=no GIT_TERMINAL_PROMPT=0

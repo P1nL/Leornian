@@ -75,6 +75,19 @@ _RECIPES = [
         "python-standard.v1", "python", "Python 标准库项目", "python:3.12-slim", ["Python 3.12"]
     ),
     _recipe(
+        "python-scientific.v1", "python", "Python 科学计算与绘图", "python:3.12-slim",
+        ["Python 3.12", "NumPy", "SymPy", "SciPy", "Matplotlib", "Pandas"],
+        dependencies=[
+            "numpy==2.2.6", "sympy==1.14.0", "scipy==1.15.3", "matplotlib==3.10.8",
+            "pandas==2.3.3", "contourpy==1.4.0", "cycler==0.12.1", "fonttools==4.69.1",
+            "kiwisolver==1.5.1", "mpmath==1.3.0", "packaging==26.4", "pillow==13.0.0",
+            "pyparsing==3.3.4", "python-dateutil==4.0.0", "pytz==2026.6", "tzdata==2026.6",
+        ],
+        dockerfile="Dockerfile.scientific",
+        sources=["https://pypi.org", "https://files.pythonhosted.org"],
+        requires_consent=True,
+    ),
+    _recipe(
         "python-flask.v1",
         "python",
         "Python / Flask 受控项目",
@@ -133,6 +146,19 @@ _RECIPES = [
         dockerfile="Dockerfile.csharp",
         sources=["https://mcr.microsoft.com"],
     ),
+    *[
+        _recipe(
+            f"{language}-standard.v1", language, title, "python:3.12-slim", tools,
+            dockerfile="Dockerfile.linux",
+            sources=["https://deb.debian.org", "https://security.debian.org"],
+        )
+        for language, title, tools in (
+            ("c", "C 编译与运行", ["GCC (C17)"]),
+            ("cpp", "C++ 编译与运行", ["G++ (C++20)"]),
+            ("rust", "Rust 编译与运行", ["rustc (edition 2021)"]),
+            ("bash", "Linux 命令行与 Git 实验", ["Linux", "Bash", "Git"]),
+        )
+    ],
     _recipe(
         "html-css-browser.v1",
         "html-css",

@@ -7,7 +7,11 @@ export type Widget = Exclude<MessageBlock, { kind: "markdown" }>;
 export type LocalValues = Record<string, number | string>;
 
 const name = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
-const languages = new Set(["python", "javascript", "typescript", "java", "go", "csharp"]);
+const entrypoints = {
+  python: "main.py", javascript: "main.js", typescript: "main.ts", java: "Main.java",
+  go: "main.go", csharp: "Program.cs", c: "main.c", cpp: "main.cpp", rust: "main.rs", bash: "main.sh",
+};
+const languages = new Set(Object.keys(entrypoints));
 const text = (s: unknown, max = 120) => typeof s === "string" && s.length > 0 && s.length <= max;
 const values = (items: unknown) => Array.isArray(items) && items.length > 0 && items.length <= 48 &&
   items.every(x => typeof x === "number" ? Math.abs(x) <= 1e9 : typeof x === "string" && x.length <= 80);
@@ -102,7 +106,6 @@ export function sliceIndices(size: number, start: number | null, stop: number | 
 }
 
 export function codeProject(language: Schema["EditorBlock"]["language"], source: string) {
-  const path = { python: "main.py", javascript: "main.js", typescript: "main.ts", java: "Main.java",
-    go: "main.go", csharp: "Program.cs" }[language];
+  const path = entrypoints[language];
   return { language, entrypoint: path, files: [{ path, content: source }] };
 }

@@ -76,3 +76,21 @@ class ExampleRunResult(Contract):
     terminal: ExampleTerminalView | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    result_quote: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def example_result_quote(command_id, case):
+    """Render an ungraded result for the learner to inspect before asking about it."""
+    if not case or case.get("outcome") != "completed" or case.get("exit_code") != 0:
+        return None
+    text = case["stdout"].replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(text) > 1000:
+        text = text[:1000] + "…（已截取）"
+    files = (case.get("file_listing") or {}).get("files", [])
+    plots = [item["name"] for item in files if item.get("png")]
+    if plots:
+        text += "\n已生成图表文件：" + "、".join(plots)
+    if not text:
+        return None
+    lines = "\n".join("> " + line for line in text.strip().split("\n"))
+    return f"【运行结果 {str(command_id)[:8]}】\n{lines}\n【引用结束】"

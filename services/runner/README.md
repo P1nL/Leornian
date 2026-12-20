@@ -14,7 +14,7 @@ Runner 不裁定 Gate 或掌握度。结果先由 execution 记录，再由 asse
 
 ## 教学中的执行环境
 
-基础语言工具链由应用负责管理，Tutor 不应要求学习者安装宿主 Python、Node、JDK、配置 PATH 或打开系统终端。旧路线中的“环境搭建与第一个程序”在教学时介绍应用内沙盒与一个最小程序；路线版本保持原记录。第三方依赖和框架仍通过应用内明确授权，由可信控制器准备到专用隔离环境。
+即时演示优先用消息内组件。教学示例、真实计算、隔离实验、受控测试及正式判题按需使用本机 Runner。基础工具链由应用管理，旧路线中的“环境搭建与第一个程序”仍可使用应用内沙盒。真实工程和专业工具可由 Tutor 指导学员在主机上配置和使用，操作受作品授权约束。原有隔离框架环境继续兼容。主机运行、受控执行和正式考核分别保留证据，评分由 Assessment 裁决。
 
 教学上下文默认携带 `execution_environments`，与 `get_execution_environments` 使用同一份本人、路线及版本过滤。模型据此读取引擎、需求和 `usable_environments`；配方存在、镜像已缓存、Docker 就绪或历史运行成功都不自动代表当前课程 release 可用。缺少准备时走原应用内需求和决定流程，示例代码只在原执行所有者返回回执后才可称为已运行。
 
@@ -24,7 +24,15 @@ Runner 不裁定 Gate 或掌握度。结果先由 execution 记录，再由 asse
 
 完整路线汇总受控环境清单，确认时由应用自动登记并准备基础工具链；TypeScript 类型包、SQL 驱动及浏览器依赖随各自工具链管理。额外课程框架在路线确认按钮气泡中统一询问，用户可明确选择同时安装或仅确认路线；专用隔离位置由应用管理，技术详情默认折叠。需求绑定本人、此电脑及可选的已确认路线版本；额外安装决定同时检查需求与决定 revision。获准后控制器领取准备任务，依次下载、隔离构建、实际烟测，最后发布冻结实际版本和镜像 ID 的环境 release。新 `project_stdio` / `web_project` 题包在请求、阶段执行、Runner 派发和回报应用时都要求本人当前精确 release；旧 Python / SQL 的公开合同保留原可选字段与执行语义。
 
-受控配方覆盖 Python 标准库 / Flask、JavaScript、TypeScript、Java、Go、C#、HTML/CSS、SQLite、PostgreSQL 和 MySQL。Rust / C++ 处于评估。依赖只进入应用专用镜像与卷，不修改全局 SDK。基础自动准备记录 `managed_base` 依据，不伪造用户同意；同一路线仅版本变化且依赖范围相同，可引用原同意恢复，不重复询问。扩大依赖锁、来源或权限后重新确认；撤销或暂停的环境不会自动恢复。已知下载失败在原授权和引擎就绪条件下恢复准备；租约结果未知保留 `blocked_unknown`，由用户明确选择原范围重建。
+受控配方覆盖 Python 标准库 / Flask / 科学计算、JavaScript、TypeScript、Java、Go、C#、C、C++、Rust、Linux / Bash / Git、HTML/CSS、SQLite、PostgreSQL 和 MySQL。依赖只进入应用专用镜像与卷。基础自动准备记录 `managed_base` 依据；同一路线仅版本变化且依赖范围相同，可引用原同意恢复。扩大依赖锁、来源或权限后重新确认。撤销或暂停的环境不会自动恢复。已知下载失败在原授权和引擎就绪条件下恢复准备，租约结果未知保留 `blocked_unknown`，由用户明确选择原范围重建。
+
+`c-standard.v1` 和 `cpp-standard.v1` 共用编译层。`rust-standard.v1` 使用 rustc 2021 edition。`bash-standard.v1` 在每个用例独立的 `/tmp/lab` 中运行，可练习 Linux 命令、初始化临时 Git 仓库、分支、冲突和恢复。作业结束释放临时内容。
+
+`python-scientific.v1` 通过课程额外依赖授权安装 NumPy、SymPy、SciPy、Matplotlib 和 Pandas。示例可用 `plt.savefig("/exports/plot.png")` 输出 PNG，每图最多 32768 字节、单边最多 2048 像素。展开图名查看图表。“引用结果提问”将成功运行的输出摘录及图名追加到现有草稿。发送后宿主按本人、会话、示例版本和回执核对引用，图像内容留在本地预览。
+
+### V4 本机验收
+
+独立 Docker 验收覆盖十语言标准输入输出、编译错误、三种 SQL、隔离 Chromium、临时 HTTP 和可写数据库。Git 实验分别验证冲突后中止合并、还原文件和分支合并。科学计算示例在 x=3 求 x² 的导数得到 6，积分简谐振子方程得到 21 个位置样本，与余弦函数误差小于 1e-7，位置均值 0.8379。正式构建的自动化浏览器在预置课程中经控制器真实运行，解码 512×384 图像，保留输入草稿并追加引用，未自动发出提问。各语言的完整课程效果需独立验收。
 
 路线的 `environment_dependencies` 声明语言、用途、包名与精确版本，以及 `stdio`、JS/TS 的 `vite` 或服务项目的 `http` 构建方式。应用从声明生成额外环境需求，在原路线按钮中一次请求同意；Runner 分别通过 pip、npm、Maven、Go modules 或 NuGet 准备专用镜像并核对实际版本。包管理器、公开来源、构建命令与配置由应用维护，模型和学习者不能提交安装命令、镜像或私有源凭据。Python 准备使用 wheel，npm 不运行包安装脚本；需要源码构建的原生或系统依赖仍须具备明确的受支持准备方式。
 
@@ -104,7 +112,7 @@ $env:LEORNIAN_RUNNER_TOKEN = $line.Substring($line.IndexOf('=') + 1)
 
 `execute_sql`、`execute_project`、`execute_stdio` 和 `execute_web` 消费 execution 的封闭公开 DTO，不接收任意镜像、命令、数据库 URL、宿主路径或预期答案。原队列、报告所有者与 Assessment 继续消费实际结果；客户端只查看业务合同允许的公开样例。claim 广告本机已有的精确环境，未具备对应能力的控制器不会领取新 Profile。
 
-- `project-stdio.v1`：六语言共同使用 1—32 个相对路径文件、合计最多 256KB UTF-8、明确入口和 1—3 个原始字符串 stdin。Python / JavaScript 直接运行，TypeScript / Java / Go / C# 先独立编译。构建只用可信参数与固定工程文件，拒绝学习者 `package.json`、`go.mod`、MSBuild / Dockerfile 等配置；源文件只读、编译产物进入本作业独立卷。Go 由控制器提供固定 `module learner.local/project` 与 `go 1.26`，编译入口所在目录，跨包导入使用此前缀，仅访问标准库和本题声明文件；代理、校验服务与工作区关闭。`RunnerReport.compilation` 记录编译结果；失败编译可以返回空 `cases`，成功编译或缺少编译记录时仍须有实际用例。Assessment 统一 CRLF 为 LF，并仅移除末尾一条换行后比较文本，保留其余空格。
+- `project-stdio.v1`：十语言共同使用 1—32 个相对路径文件、合计最多 256KB UTF-8、明确入口和 1—3 个原始字符串 stdin。Python / JavaScript / Bash 直接运行，TypeScript / Java / Go / C# / C17 / C++20 / Rust 先独立编译。构建只用可信参数与固定工程文件，拒绝学习者 `package.json`、`go.mod`、MSBuild / Dockerfile 等配置；源文件只读、编译产物进入本作业独立卷。Go 由控制器提供固定 `module learner.local/project` 与 `go 1.26`，编译入口所在目录，跨包导入使用此前缀，仅访问标准库和本题声明文件；代理、校验服务与工作区关闭。`RunnerReport.compilation` 记录编译结果；失败编译可以返回空 `cases`，成功编译或缺少编译记录时仍须有实际用例。Assessment 统一 CRLF 为 LF，并仅移除末尾一条换行后比较文本，保留其余空格。
 - `web-check.v1`：固定 Chromium 在无互联网的隔离环境中检查声明 HTML/CSS 文件的 DOM 存在、文本、计算样式和点击后的文本。只返回唯一 key 对应的字符串、严格布尔或 null 观测，预期答案不进入 Runner。Assessment 逐项比较 `web-check-result.v1`，HTML/CSS 环境就绪与题包课程资格分别校验。
 
 - `sql-query.v1`：SQLite 在受限 Python 容器内建内存库；PostgreSQL / MySQL 每组数据各启一个网络关闭、无宿主端口的临时数据库容器，数据目录仅在受限 tmpfs。可信客户端通过本作业命名卷中的 Unix socket 连接，使用只有 SELECT 权限的 learner 与只读事务，不取得业务/模型凭据。SQLite 同时使用 query_only、authorizer 及扩展禁用。

@@ -298,6 +298,27 @@ class EnvironmentInstaller:
                 "> main.go; GOCACHE=/tmp/cache GO111MODULE=off GOPROXY=off "
                 'go build -o /tmp/smoke main.go; test "$(/tmp/smoke)" = 5; go version',
             ],
+            "c": [
+                "sh", "-ceu",
+                "cd /tmp; printf '#include <stdio.h>\\nint main(void){puts(\"5\");}' > main.c; "
+                'gcc -std=c17 main.c -o smoke; test "$(./smoke)" = 5; gcc -dumpfullversion',
+            ],
+            "cpp": [
+                "sh", "-ceu",
+                "cd /tmp; printf '#include <iostream>\\nint main(){std::cout<<5;}' > main.cpp; "
+                'g++ -std=c++20 main.cpp -o smoke; test "$(./smoke)" = 5; g++ -dumpfullversion',
+            ],
+            "rust": [
+                "sh", "-ceu",
+                "cd /tmp; printf 'fn main(){println!(\"5\");}' > main.rs; "
+                'rustc --edition=2021 main.rs -o smoke; test "$(./smoke)" = 5; rustc --version',
+            ],
+            "bash": [
+                "bash", "--noprofile", "--norc", "-ceu",
+                "cd /tmp; git init -q -b main sample; cd sample; echo 5 > value; "
+                'git add value; git commit -qm example; test "$(git show HEAD:value)" = 5; '
+                'echo "$BASH_VERSION"',
+            ],
             "csharp": [
                 "sh",
                 "-ceu",
@@ -352,6 +373,9 @@ class EnvironmentInstaller:
             raise RuntimeError("The isolated runtime did not report an exact version.")
         runtime = match.group(1)
         toolchains = {language: runtime}
+        if language == "bash":
+            toolchains["git"] = run(image, ["git", "--version"]).split()[-1]
+            toolchains["kernel"] = run(image, ["uname", "-sr"])
         if language == "java":
             toolchains["java_observed"] = text[:800]
         if language == "typescript":
@@ -383,6 +407,17 @@ class EnvironmentInstaller:
                 )
             )
             toolchains.update(actual)
+        if maintained.requirement.recipe_id == "python-scientific.v1":
+            run(image, [
+                "python", "-I", "-B", "-c",
+                "import io, numpy, sympy, scipy.integrate, pandas, matplotlib.pyplot as plt\n"
+                "assert sympy.sqrt(9) == 3\n"
+                "assert scipy.integrate.quad(lambda x: x, 0, 2)[0] == 2\n"
+                "values = pandas.Series(numpy.arange(3))\n"
+                "assert values.mean() == 1\n"
+                "plt.plot(values); image=io.BytesIO(); plt.savefig(image, format='png')\n"
+                "assert image.getvalue().startswith(b'\\x89PNG')",
+            ])
         if maintained.requirement.recipe_id == "python-flask.v1":
             run(
                 image,
@@ -479,6 +514,14 @@ class EnvironmentInstaller:
                 pinned = "leornian-env-base:" + base.split(":")[1][:24]
                 self.operation(["tag", base, pinned], progress, "building", timeout=15)
                 tag = "leornian-env:" + maintained.requirement.recipe_id + "-r1"
+                build_options = []
+                if maintained.dockerfile == "Dockerfile.linux":
+                    language = maintained.requirement.language
+                    target = "native" if language in {"c", "cpp"} else language
+                    build_options = ["--target", target]
+                elif maintained.dockerfile == "Dockerfile.scientific":
+                    packages = " ".join(maintained.requirement.dependency_lock)
+                    build_options = ["--build-arg", "SCIENTIFIC_PACKAGES=" + packages]
                 self.operation(
                     [
                         "build",
@@ -486,6 +529,7 @@ class EnvironmentInstaller:
                         "--network=default",
                         "--build-arg",
                         "BASE_IMAGE=" + pinned,
+                        *build_options,
                         "--label",
                         "leornian.environment.recipe=" + maintained.requirement.recipe_id,
                         "--label",

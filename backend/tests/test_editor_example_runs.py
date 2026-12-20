@@ -22,6 +22,7 @@ from leornian.bootstrap.example_runs import ExampleRuns
 from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
 from leornian.bootstrap.journey import JourneyWorkflow
 from leornian.bootstrap.teaching_context import CONTEXT_PREFIX, TeachingContext
+from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
 from leornian.modules.execution.application import Execution
 from leornian.modules.execution.contracts import (
     ExecutionVerificationInput,
@@ -138,6 +139,91 @@ def test_edit_run_uses_only_the_current_draft_release_and_never_grades(
     expired = ExampleRuns(database).get(session.token, conversation.id,
                                         UUID(artifact["id"]), UUID(retry["command_id"]))
     assert expired.status == "expired" and expired.output is None
+
+
+@pytest.mark.skipif(os.getenv("LEORNIAN_TEST_DOCKER") != "1", reason="Real scientific runtime")
+@pytest.mark.parametrize("node_scene", ["python-scientific.v1"], indirect=True)
+def test_scientific_figure_and_result_reference_are_scoped_to_the_current_question(
+    node_scene, session, database, workflow, runner,
+):
+    client, session_path, focus, conversation, tutor, settings = node_scene
+    service = ExecutionEnvironmentWorkflow(database)
+    ready_engine(service)
+    demand, = service.snapshot(session.token).demands
+    assert demand.status == "waiting_authorization"
+    decide(service, session, demand)
+    work = claim(service)
+    local = engineering_release("scientific", recipe_id="python-scientific.v1")
+    release = service.report(work.job_id, EnvironmentPreparationReport(
+        claim_token=work.claim_token, outcome="ready",
+        **{key: local[key] for key in (
+            "runtime_version", "image_id", "image_ids", "toolchains", "verification",
+        )},
+    ))
+    local = {**local, "id": str(release.id)}
+    source = (
+        "import matplotlib.pyplot as plt, numpy as np\n"
+        "y = np.arange(3)**2\nprint('mean', round(y.mean(), 4))\n"
+        "plt.plot(y); plt.savefig('/exports/plot.png', dpi=80)"
+    )
+
+    def ask(text):
+        state = client.get(session_path).json()
+        accepted = client.post(f"/v1/conversations/{conversation.id}/turns", headers={
+            "Idempotency-Key": str(uuid4()),
+        }, json={
+            "text": text, "focus": focus, "node_pacing": True,
+            "teaching_session_revision": state["revision"],
+            "presentation_capabilities": {
+                "versions": ["learning_composition.v2"], "actions": ["learning_example_runs.v2"],
+            },
+        })
+        assert accepted.status_code == 202, accepted.text
+        return TurnAccepted(**accepted.json())
+
+    definition = greeting_editor()
+    definition["states"]["greeting"]["value"] = source
+    gateway, _, _ = composition_provider(
+        settings, definition=definition, reply_text="运行示例，观察平方值。",
+        pacing={"next_step": "wait_for_action", "resume_at": "平方值的均值"},
+    )
+    delivered = drain(tutor, settings, ask("看看平方的变化"), gateway, session.token)
+    assert delivered.status == "accepted"
+    root = f"/v2/conversations/{conversation.id}/learning-artifacts"
+    card = client.get(root + "?example_capability=learning_example_runs.v2").json()[0]
+    endpoint = root + "/" + card["id"] + "/example-runs"
+    command = {"command_id": str(uuid4()), "component_id": "greeting_editor",
+               "expected_artifact_revision": card["revision"], "language": "python", "code": source}
+    assert client.post(endpoint, json=command).status_code == 202
+    journey = JourneyWorkflow(database)
+    job = journey.claim("local-plot", [ProjectEnvironment(**release.environment())])
+    assert job.collect_files
+    _, cases = runner.execute_stdio(
+        job.program.model_dump(mode="json"), local, collect_files=job.collect_files,
+        authorize=lambda: journey.verify_execution(
+            job.job_id, ExecutionVerificationInput(claim_token=job.claim_token),
+        )["allowed"],
+    )
+    journey.report(job.job_id, RunnerReport(claim_token=job.claim_token, cases=cases))
+    result = client.get(endpoint + "/" + command["command_id"]).json()
+    assert result["output"]["file_listing"]["files"][0]["png"].startswith("iVBOR")
+    quote = result["result_quote"]
+    assert "mean 1.6667" in quote and "plot.png" in quote and "iVBOR" not in quote
+    turn = ask(quote + "\n为什么均值接近 1.67？")
+    with database.transaction() as conn:
+        facts = TeachingSessionWorkflow.context_in(
+            conn, session.actor, turn.turn_id, node_turn=True,
+        )
+        outcomes = facts["public_anchor"]["reported_example_outcomes"]
+        assert outcomes[0]["verified_learner_result_quote"] == command["command_id"][:8]
+        observed = Execution(conn).reported_example_outcomes
+        args = session.actor, conversation.id, card["id"], card["revision"]
+        for text in ("", quote.replace("1.6667", "2.6667")):
+            assert "verified_learner_result_quote" not in observed(*args, question=text)[0]
+        assert not observed(session.actor, uuid4(), card["id"], card["revision"], question=quote)
+        assert not observed(session.actor, conversation.id, card["id"], 99, question=quote)
+    assert not workflow.snapshot(session.token).execution_progress
+    assert not workflow.snapshot(session.token).node_progress
 
 
 @pytest.mark.parametrize("node_scene", ["python-standard.v1"], indirect=True)
@@ -501,13 +587,20 @@ def test_preview_read_only_and_assessed_editors_keep_their_own_actions():
     assert not ExampleRuns.editors(presentation)
 
 
-@pytest.mark.skipif(os.getenv("LEORNIAN_TEST_DOCKER") != "1", reason="Real local C# runtime")
-@pytest.mark.parametrize("node_scene", ["csharp-standard.v1"], indirect=True)
-def test_csharp_greeting_draft_and_compiler_error_use_the_ungraded_runner(
-    node_scene, session, database, workflow, runner,
+@pytest.mark.skipif(os.getenv("LEORNIAN_TEST_DOCKER") != "1", reason="Real local runtime")
+@pytest.mark.parametrize(("node_scene", "language", "starter"), [
+    ("csharp-standard.v1", "csharp",
+     'string name = "小雨";\nConsole.WriteLine($"你好，{name}！欢迎开始学 C#。");\n'),
+    ("c-standard.v1", "c", '#include <stdio.h>\nint main(void){puts("你好，小雨！");}'),
+    ("cpp-standard.v1", "cpp", '#include <iostream>\nint main(){std::cout << "你好，小雨！";}'),
+    ("rust-standard.v1", "rust", 'fn main(){println!("你好，小雨！");}'),
+    ("bash-standard.v1", "bash", 'echo "你好，小雨！"'),
+], indirect=["node_scene"])
+def test_editor_draft_and_compiler_error_use_the_ungraded_runner(
+    node_scene, session, database, workflow, runner, language, starter,
 ):
     client, _, focus, conversation, tutor, settings = node_scene
-    local = engineering_release("csharp")
+    local = engineering_release(language)
     environments = ExecutionEnvironmentWorkflow(database)
     ready_engine(environments)
     work = claim(environments)
@@ -517,7 +610,6 @@ def test_csharp_greeting_draft_and_compiler_error_use_the_ungraded_runner(
             "runtime_version", "image_id", "image_ids", "toolchains", "verification",
         )},
     ))
-    starter = 'string name = "小雨";\nConsole.WriteLine($"你好，{name}！欢迎开始学 C#。");\n'
     definition = greeting_editor()
     definition["states"]["greeting"]["value"] = starter
     accepted = client.post(f"/v1/conversations/{conversation.id}/turns", headers={
@@ -543,7 +635,7 @@ def test_csharp_greeting_draft_and_compiler_error_use_the_ungraded_runner(
 
     def run(code):
         command = {"command_id": str(uuid4()), "component_id": "greeting_editor",
-                   "expected_artifact_revision": card["revision"], "language": "csharp",
+                   "expected_artifact_revision": card["revision"], "language": language,
                    "code": code}
         assert client.post(endpoint, json=command).status_code == 202
         job = journey.claim("local-example-verification", [runtime])
@@ -569,8 +661,12 @@ def test_csharp_greeting_draft_and_compiler_error_use_the_ungraded_runner(
 
     edited = starter.replace("小雨", "阿岚").replace("你好", "晚上好")
     output = run(edited)
-    assert output["status"] == "reported" and output["compilation"]["exit_code"] == 0
-    assert output["output"]["stdout"].strip() == "晚上好，阿岚！欢迎开始学 C#。"
-    broken = run(edited.replace(";", "", 1))
-    assert broken["compilation"]["exit_code"] != 0 and broken["output"] is None
+    assert output["status"] == "reported"
+    expected = "晚上好，阿岚！" + ("欢迎开始学 C#。" if language == "csharp" else "")
+    assert output["output"]["stdout"].strip() == expected
+    assert expected in output["result_quote"]
+    if language != "bash":
+        assert output["compilation"]["exit_code"] == 0
+        broken = run(edited + "\n@@@")
+        assert broken["compilation"]["exit_code"] != 0 and broken["output"] is None
     assert not workflow.snapshot(session.token).execution_progress

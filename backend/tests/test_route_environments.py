@@ -25,6 +25,10 @@ def test_base_toolchain_dependencies_do_not_become_course_consent():
     assert "html-css-browser.v1" in automatic
     assert "postgresql-query.v1" in automatic
     assert "python-flask.v1" not in automatic
+    assert "python-scientific.v1" not in automatic
+    assert {"c-standard.v1", "cpp-standard.v1", "rust-standard.v1", "bash-standard.v1"} <= set(
+        automatic,
+    )
     assert recipe("typescript-standard.v1").requirement.dependency_lock
 
 

@@ -26,8 +26,9 @@ from leornian.shared_kernel.errors import BusinessError
 @pytest.mark.parametrize(("language", "entrypoint"), [
     ("python", "main.py"), ("javascript", "main.js"), ("typescript", "main.ts"),
     ("java", "Main.java"), ("go", "main.go"), ("csharp", "Program.cs"),
+    ("c", "main.c"), ("cpp", "main.cpp"), ("rust", "main.rs"), ("bash", "main.sh"),
 ])
-def test_six_language_items_preserve_raw_stdin_public_sample_and_file_manifest(
+def test_project_items_preserve_raw_stdin_public_sample_and_file_manifest(
     language, entrypoint,
 ):
     item = StdioItem.model_validate({

@@ -19,11 +19,13 @@ type SavedDraft = {
 const filenames = {
   python: "main.py", javascript: "main.js", typescript: "main.ts",
   java: "Main.java", go: "main.go", csharp: "Program.cs",
+  c: "main.c", cpp: "main.cpp", rust: "main.rs", bash: "main.sh",
 };
 
-export function ProjectFiles({ project, labels, change, savedDraft }: {
+export function ProjectFiles({ project, labels, change, savedDraft, onFile }: {
   project?: Project | null; labels: Labels; change?: (value: Project | null) => void;
   savedDraft?: SavedDraft;
+  onFile?: (path?: string) => void;
 }) {
   const code = useRef<HTMLTextAreaElement>(null);
   const [index, select] = useState(0);
@@ -42,7 +44,7 @@ export function ProjectFiles({ project, labels, change, savedDraft }: {
     </select>
   </label>;
   const { files, entrypoint, language } = project;
-  const file = files[index];
+  const file = files[index] ?? files[0];
   const fixedEntry = language === "java" || language === "csharp";
 
   function apply() {
@@ -73,7 +75,12 @@ export function ProjectFiles({ project, labels, change, savedDraft }: {
   return <div className={styles.files}>
     <div className={styles.row}>
       <select className={selectClass} aria-label={labels.file} value={index}
-        onChange={event => { select(Number(event.target.value)); setAction(undefined); }}>
+        onChange={event => {
+          const selected = Number(event.target.value);
+          select(selected);
+          onFile?.(files[selected].path);
+          setAction(undefined);
+        }}>
         {files.map((item, i) => <option key={item.path} value={i}>
           {item.path}{item.path === entrypoint ? ` · ${labels.entry}` : ""}
         </option>)}
@@ -104,10 +111,11 @@ export function ProjectFiles({ project, labels, change, savedDraft }: {
     </div>}
     {invalid && action && <p role="alert">{labels.invalid}</p>}
     {change ? <textarea key={file.path} ref={code} className={styles.bodyField} data-code="true" spellCheck={false}
+      data-work-path={file.path} onFocus={() => onFile?.(file.path)}
       aria-label={labels.source} maxLength={100000} value={file.content} onChange={event => change({
         ...project, files: files.map(item => item === file ? { ...item, content: event.target.value } : item),
       })} /> : <pre className={styles.source}><code>{file.content}</code></pre>}
-    {change && (savedDraft ? <ProjectEdits key={savedDraft.id} draft={savedDraft}
+    {change && (!onFile || savedDraft) && (savedDraft ? <ProjectEdits key={savedDraft.id} draft={savedDraft}
       path={file.path} code={code} labels={labels} /> : <p className={styles.hint}>{labels.draftHint}</p>)}
   </div>;
 }
@@ -217,6 +225,7 @@ export function ProjectChanges({ id, base, labels }: { id: string; base: string;
 
 type RunProps = {
   id: string; planId: string; labels: Labels; draft?: boolean; onRun?: (id: string) => void;
+  workId?: string;
 };
 
 export function ProjectRuns(props: RunProps) {
@@ -227,11 +236,13 @@ export function ProjectRuns(props: RunProps) {
   </details>;
 }
 
-function RunBody({ id, planId, labels, draft, onRun }: RunProps) {
+function RunBody({ id, planId, labels, draft, onRun, workId }: RunProps) {
   const path = draft ? `/v1/plans/${encodeURIComponent(planId)}/portfolio/draft/${encodeURIComponent(id)}/runs`
     : `/v1/portfolio/versions/${encodeURIComponent(id)}/runs`;
   const history = useCourseRead<Run[]>(path);
-  const snapshots = useCourseRead<Schema["PortfolioSnapshot"][]>(`/v1/plans/${encodeURIComponent(planId)}/portfolio/snapshots`);
+  const snapshots = useCourseRead<Schema["PortfolioSnapshot"][]>(
+    `/v1/plans/${encodeURIComponent(planId)}/portfolio/snapshots${workId ? `?work_id=${encodeURIComponent(workId)}` : ""}`,
+  );
   const [selected, select] = useState("");
   const [stdin, setInput] = useState("");
   const [expected, setExpected] = useState<string | null>(null);

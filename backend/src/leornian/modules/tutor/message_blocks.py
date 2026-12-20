@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, TypeAdapter, model_validator
 
+from leornian.modules.execution.contracts import ProjectLanguage
 from leornian.shared_kernel.contracts import Contract
 
 Label = Annotated[str, StringConstraints(min_length=1, max_length=120)]
@@ -12,7 +13,7 @@ Value = Annotated[str, StringConstraints(max_length=80)] | Annotated[
     float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)
 ]
 Code = Annotated[str, StringConstraints(min_length=1, max_length=12000)]
-Language = Literal["python", "javascript", "typescript", "java", "go", "csharp"]
+Language = ProjectLanguage
 Variable = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,31}$")]
 Number = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
 
@@ -203,7 +204,8 @@ DEMO_INSTRUCTION = (
     "short ASCII ids. Other kinds: slice with items (numbers or short strings), timeline "
     "or compare with rows [{label,text}], algorithm with frames [{label,values}] and "
     "optional source and language, code with language and source. Languages: python, java, "
-    "javascript, typescript, go, csharp. Java entry class: Main. Same group on adjacent blocks "
+    "javascript, typescript, go, csharp, c, cpp, rust, bash. Java entry class: Main. "
+    "Same group on adjacent blocks "
     "pairs their layout. "
     "Local demonstrations only. No HTML, commands, grades, invented sources or claims of execution."
 )

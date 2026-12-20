@@ -461,6 +461,22 @@ export function useCourseComposer(conversationId?: string, modelHint = '请在�
     try { if (key) sessionStorage.setItem(key, value); }
     catch { setError('草稿暂时只保存在当前页面，浏览器存储不可用。'); }
   };
+  useEffect(() => {
+    if (!node || !conversationId || !actorId || busy || localWaiting || attachments.uploading) return;
+    const prefill = (event: Event) => {
+      const { detail } = event as CustomEvent<{ actorId: string; root: string; quote: string }>;
+      if (detail.actorId !== actorId || !detail.root.startsWith(`/v2/conversations/${conversationId}/learning-artifacts/`)) return;
+      if (text.includes(detail.quote)) return;
+      const next = [text, detail.quote, '我想问：'].filter(Boolean).join('\n');
+      if (next.length > 4000) {
+        setError('当前草稿加上运行结果超过字数限制，请先缩短草稿。');
+        return;
+      }
+      change(next);
+    };
+    window.addEventListener('leornian:example-question', prefill);
+    return () => window.removeEventListener('leornian:example-question', prefill);
+  });
   const stopWaiting = localWaiting || awaitingSnapshot || replyConnection === 'reconnecting' ? () => {
     if (replyConnection === 'reconnecting' && liveRunId) setStoppedRun(liveRunId);
     if (!localWaiting && !awaitingSnapshot) return;

@@ -13,6 +13,9 @@ from leornian.modules.execution.environment_contracts import (
     RecipeId as RecipeId,
 )
 from leornian.modules.execution.program_contracts import (
+    PROJECT_ENTRYPOINTS as PROJECT_ENTRYPOINTS,
+)
+from leornian.modules.execution.program_contracts import (
     ExecutionProgram as ExecutionProgram,
 )
 from leornian.modules.execution.program_contracts import (
@@ -121,8 +124,12 @@ class ProgramExecutionClaim(Contract):
     claim_token: UUID
     program: ExecutionProgram
     interactive: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
-    collect_files: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
-    portfolio_data: PortfolioData | None = Field(default=None, exclude_if=lambda value: value is None)
+    collect_files: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    portfolio_data: PortfolioData | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class ExecutionVerificationInput(Contract):
@@ -134,7 +141,10 @@ class ExampleFile(Contract):
     size: int=Field(ge=0)
     preview: str=Field(max_length=160)
     truncated: bool
-    png:str|None=Field(default=None,max_length=43692,pattern=r"^[A-Za-z0-9+/]+=*$",exclude_if=lambda v:v is None)
+    png: str | None = Field(
+        default=None, max_length=43692, pattern=r"^[A-Za-z0-9+/]+=*$",
+        exclude_if=lambda value: value is None,
+    )
 
 
 class ExampleFiles(Contract):
@@ -148,7 +158,9 @@ class CaseOutput(Contract):
     stderr: str = Field(max_length=4096)
     outcome: Literal["completed", "timeout", "output_limit", "infrastructure_error"]
     file_listing: ExampleFiles|None=Field(default=None,exclude_if=lambda v:v is None)
-    portfolio_data: PortfolioData | None = Field(default=None, exclude_if=lambda value: value is None)
+    portfolio_data: PortfolioData | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class ExampleRunSurface(Contract):

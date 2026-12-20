@@ -4,6 +4,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from leornian.modules.execution.contracts import RunnerReport
+from leornian.modules.execution.example_contracts import example_result_quote
 from leornian.modules.identity.contracts import Actor
 from leornian.shared_kernel.errors import BusinessError
 
@@ -21,7 +22,8 @@ class Execution:
         )
 
     def claim(
-        self, runner_id: str, program_environments=(), *, example_terminal=False, portfolio_data=False,
+        self, runner_id: str, program_environments=(), *,
+        example_terminal=False, portfolio_data=False,
     ) -> dict | None:
         row = self.connection.execute(
             "SELECT * FROM execution.jobs WHERE status = 'queued' "
@@ -73,7 +75,8 @@ class Execution:
             return []
         distinct = "DISTINCT ON (example_input->>'version_id') " if latest_only else ""
         return self.connection.execute(
-            f"SELECT {distinct}example_input,program_environment,status,report,created_at,reported_at "
+            f"SELECT {distinct}example_input,program_environment,status,report,"
+            "created_at,reported_at "
             "FROM execution.jobs WHERE actor_id=%s AND example_input->>'kind'='portfolio' "
             "AND example_input->>'version_id'=ANY(%s) "
             "ORDER BY example_input->>'version_id', created_at DESC,id DESC"
@@ -114,7 +117,9 @@ class Execution:
             (actor.id, before, str(conversation_id), str(artifact_id), str(revision)),
         ).fetchone()
 
-    def reported_example_outcomes(self, actor, conversation_id, artifact_id, revision, before=None):
+    def reported_example_outcomes(
+        self, actor, conversation_id, artifact_id, revision, before=None, *, question="",
+    ):
         rows = self.connection.execute(
             "WITH reports AS (SELECT id,reported_at,example_input->>'command_id' AS command_id,"
             "example_input->>'component_id' AS component_id,example_input->>'language' AS language,"
@@ -137,7 +142,18 @@ class Execution:
             "FROM ranked WHERE position=1 ORDER BY reported_at DESC,id DESC",
             (actor.id, before, str(conversation_id), str(artifact_id), str(revision)),
         ).fetchall()
-        return [{**row, "reported_at": row["reported_at"].isoformat()} for row in rows]
+        outcomes = [{**row, "reported_at": row["reported_at"].isoformat()} for row in rows]
+        for outcome in outcomes:
+            command_id = outcome["command_id"]
+            if f"【运行结果 {command_id[:8]}】" not in question:
+                continue
+            # Only attest unchanged, explicitly quoted output of this actor and anchor.
+            reported = self.example(actor, command_id)
+            cases = reported["report"].get("cases", [])
+            quote = example_result_quote(command_id, cases[0]) if cases else None
+            if quote and quote in question:
+                outcome["verified_learner_result_quote"] = command_id[:8]
+        return outcomes
 
     def enqueue_example(self, actor, digest, example, environment):
         terminal = {"ready": False, "stopping": False, "transcript": "", "inputs": [], "frame": 0}
