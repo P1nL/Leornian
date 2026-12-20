@@ -20,12 +20,16 @@ from runner_runtime.api_client import (
     api,
     terminal_exchange,
 )
-from runner_runtime.sandbox import CleanupError, _stop_requested
+from runner_runtime.sandbox import CleanupError, _stop_requested, _unavailable_cases
 from runner_runtime.service import execute_http
 from runner_runtime.sql import execute_sql, verify_sql_environment
-from runner_runtime.stdio import execute_case, execute_project, execute_stdio, program_environments
-from runner_runtime.web import execute_web as execute_web
-from runner_runtime.web import execute_web_with_build
+from runner_runtime.stdio import (
+    execute_case,
+    execute_project,
+    execute_stdio,
+    program_environments,
+)
+from runner_runtime.web import execute_web, execute_web_with_build  # noqa: F401
 
 
 def _controller_lock(directory):
@@ -65,11 +69,6 @@ def _prepare_environment(installer, claim, token):
                 "/internal/environment-preparations/" + claim["job_id"] + "/progress", token,
                 {"claim_token": claim["claim_token"], "phase": value},
             )["allowed"]
-            from leornian.modules.execution.environment_runtime import (
-                engine_observation,
-            )
-
-            api("/internal/environment-engine", token, engine_observation())
             if not allowed:
                 stopped.set()
             return allowed
@@ -110,11 +109,27 @@ def _prepare_environment(installer, claim, token):
 
 
 
+def _observe_engine(token, ready, checked, finished):
+    from leornian.modules.execution.environment_runtime import engine_observation
+
+    while not finished.is_set() and not _stop_requested():
+        try:
+            observation = engine_observation()
+            api("/internal/environment-engine", token, observation)
+            if observation["status"] == "ready":
+                ready.set()
+            else:
+                ready.clear()
+            checked.set()
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            ready.clear()
+            checked.clear()
+            print("Engine observation unavailable:", type(error).__name__, flush=True)
+        finished.wait(10 if ready.is_set() else 2)
+
+
 def main():
-    from leornian.modules.execution.environment_runtime import (
-        EnvironmentInstaller,
-        engine_observation,
-    )
+    from leornian.modules.execution.environment_runtime import EnvironmentInstaller
 
     token = os.environ.get("LEORNIAN_RUNNER_TOKEN", "")
     if not token:
@@ -122,22 +137,36 @@ def main():
     if urlparse(API).hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit("The local controller only connects to this device's application API.")
     installer = EnvironmentInstaller(verify_sql=verify_sql_environment)
-    controller_lock = _controller_lock(installer.directory)
+    with _controller_lock(installer.directory):
+        ready, checked, finished = threading.Event(), threading.Event(), threading.Event()
+        observer = threading.Thread(
+            target=_observe_engine, args=(token, ready, checked, finished), daemon=True,
+        )
+        observer.start()
+        try:
+            _serve(installer, token, ready, checked)
+        finally:
+            finished.set()
+            observer.join(timeout=12)
+
+
+def _serve(installer, token, ready, checked):
     next_scan, environments = 0.0, []
     missing_reported = set()
     print("Leornian local controller connected; course environments are prepared on demand.",
           flush=True)
     while not _stop_requested():
         try:
+            if not checked.wait(timeout=1):
+                continue
+            if not ready.is_set():
+                next_scan = 0.0
+                api("/internal/environment-preparations/claim", token, {
+                    "runner_id": "local-docker",
+                })
+                time.sleep(2)
+                continue
             if time.monotonic() >= next_scan:
-                observation = engine_observation()
-                api("/internal/environment-engine", token, observation)
-                if observation["status"] != "ready":
-                    api("/internal/environment-preparations/claim", token, {
-                        "runner_id": "local-docker",
-                    })
-                    time.sleep(2)
-                    continue
                 prepared, missing = installer.program_environments()
                 environments = program_environments() + prepared
                 for release_id in set(missing) - missing_reported:
@@ -163,8 +192,19 @@ def main():
             compilation = None
             if "program" in claim:
                 program = claim["program"]
-                release = installer.release(program["environment_release_id"]) \
-                    if program.get("environment_release_id") else None
+                try:
+                    release = installer.release(program["environment_release_id"]) \
+                        if program.get("environment_release_id") else None
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    print("Runner image inspection unavailable:", type(error).__name__, flush=True)
+                    count = len(program.get("inputs") or program.get("datasets")
+                                or program.get("scenarios") or [None])
+                    _report("/internal/executions/" + claim["job_id"] + "/report", token, {
+                        "claim_token": claim["claim_token"],
+                        "cases": _unavailable_cases(count, "image_inspection_unavailable"),
+                    })
+                    next_scan = 0.0
+                    continue
                 release_authorize = _release_authorizer(program, token) \
                     if program.get("environment_release_id") else None
                 authorize = _execution_authorizer(claim, token, release_authorize)
@@ -191,14 +231,18 @@ def main():
                 cases = [
                     execute_case(claim["code"], numbers, authorize) for numbers in claim["inputs"]
                 ]
+            if authorize.failure:
+                for outcome in [compilation, *cases]:
+                    if (outcome and outcome["outcome"] == "infrastructure_error"
+                            and outcome["stderr"].endswith("authorization_changed")):
+                        outcome["stderr"] = authorize.failure
             report = {"claim_token": claim["claim_token"], "cases": cases}
             if compilation is not None:
                 report["compilation"] = compilation
             _report("/internal/executions/" + claim["job_id"] + "/report", token, report)
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (urllib.error.URLError, TimeoutError, OSError, subprocess.TimeoutExpired) as error:
             print("Runner unavailable:", type(error).__name__, flush=True)
             time.sleep(2)
-    controller_lock.close()
 
 
 

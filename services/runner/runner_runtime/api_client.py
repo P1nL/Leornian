@@ -47,41 +47,44 @@ def _release_authorizer(program, token):
         if _stop_requested():
             return False
         try:
-            return api(
+            allowed = api(
                 "/internal/environment-releases/" + program["environment_release_id"] + "/verify",
                 token, body, timeout=2,
             )["allowed"]
-        except (urllib.error.URLError, OSError, TimeoutError):
+            if not allowed:
+                print("Runner release authorization withdrawn.", flush=True)
+            return allowed
+        except (urllib.error.URLError, OSError, TimeoutError) as error:
+            authorize.failure = "release_verification_unavailable"
+            print("Runner release verification unavailable:", type(error).__name__, flush=True)
             return False
 
+    authorize.failure = None
     return authorize
 
 
 
 def _execution_authorizer(claim, token, release_authorize=None):
-    next_observation = time.monotonic() + 10
-
     def authorize():
-        nonlocal next_observation
         if _stop_requested():
             return False
         try:
-            if claim.get("interactive") and time.monotonic() >= next_observation:
-                from leornian.modules.execution.environment_runtime import engine_observation
-
-                observation = engine_observation()
-                api("/internal/environment-engine", token, observation, timeout=2)
-                next_observation = time.monotonic() + 10
-                if observation["status"] != "ready":
-                    return False
             current = api(
                 "/internal/executions/" + claim["job_id"] + "/verify", token,
                 {"claim_token": claim["claim_token"]}, timeout=2,
             )["allowed"]
-            return current and (release_authorize is None or release_authorize())
-        except (urllib.error.URLError, OSError, TimeoutError):
+            if not current:
+                print("Runner execution authorization withdrawn.", flush=True)
+            if current and release_authorize is not None:
+                current = release_authorize()
+                authorize.failure = getattr(release_authorize, "failure", None)
+            return current
+        except (urllib.error.URLError, OSError, TimeoutError) as error:
+            authorize.failure = "execution_verification_unavailable"
+            print("Runner execution verification unavailable:", type(error).__name__, flush=True)
             return False
 
+    authorize.failure = None
     return authorize
 
 
