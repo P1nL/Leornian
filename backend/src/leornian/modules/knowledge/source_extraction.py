@@ -20,6 +20,18 @@ class SourceLinks(HTMLParser):
         self.candidates, self.include_navigation = [], include_navigation
 
     def handle_starttag(self, tag, attrs):
+        if tag == "link":
+            values=dict(attrs)
+            if ("alternate" in (values.get("rel") or "").lower().split() and
+                    (values.get("hreflang") or "").lower().split("-")[0] in {"zh","en"}
+                    and values.get("href")):
+                try:
+                    candidate=approved_source_url(urldefrag(urljoin(self.url,values["href"]))[0],self.prefixes)
+                except BusinessError:
+                    return
+                if candidate!=self.url and candidate not in self.candidates:
+                    self.candidates.append(candidate)
+            return
         if self.skip:
             if tag == self.skip:
                 self.skip_depth += 1
@@ -160,6 +172,14 @@ def content_format(content, content_type, expected=None):
         actual = "png"
     elif content.startswith(b"\xff\xd8\xff"):
         actual = "jpeg"
+    elif content.startswith(b"PK") and (expected=="xlsx" or content_type=="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"):
+        actual="xlsx"
+    elif content.startswith(b"PK") and (expected == "epub" or content_type == "application/epub+zip"):
+        actual = "epub"
+    elif content.startswith(b"PK") and (
+        expected == "pptx" or content_type == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    ):
+        actual = "pptx"
     elif content.startswith(b"PK") and (
         expected == "docx"
         or content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -169,6 +189,10 @@ def content_format(content, content_type, expected=None):
         actual = "html"
     elif content_type in {"text/markdown", "text/x-markdown"}:
         actual = "markdown"
+    elif content_type in {"application/x-bibtex", "text/x-bibtex"} or (
+        expected == "bibtex" and content_type in {"text/plain", ""}
+    ):
+        actual = "bibtex"
     elif content_type in {"text/plain", ""}:
         actual = "text"
     else:

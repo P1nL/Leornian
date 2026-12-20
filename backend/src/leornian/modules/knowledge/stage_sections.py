@@ -175,7 +175,7 @@ class StageSections:
     def __init__(self, connection):
         self.connection = connection
 
-    def chunks(self, actor, demand, stage, builds, *, topics=None, reviewed=(), examples=None):
+    def mapped_chunks(self, actor, demand, stage, builds, node_key):
         by_version = {}
         for build in builds:
             version = (build["document_id"], build["document_revision"])
@@ -187,7 +187,7 @@ class StageSections:
             record = self.connection.execute(
                 "SELECT node_sections->%s AS chunks FROM knowledge.stage_material_sections "
                 "WHERE actor_id=%s AND plan_id=%s AND plan_revision=%s AND stage_key=%s "
-                "AND build_id=%s", (demand.node_key, *keys),
+                "AND build_id=%s", (node_key, *keys),
             ).fetchone()
             if record is None:
                 rows = self.connection.execute(
@@ -206,9 +206,13 @@ class StageSections:
                     "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                     (*keys, Jsonb(mapping)),
                 )
-                chunks.extend(mapping[demand.node_key])
+                chunks.extend(mapping[node_key])
             else:
                 chunks.extend(record["chunks"] or ())
+        return by_version, chunks
+
+    def chunks(self, actor, demand, stage, builds, *, topics=None, reviewed=(), examples=None):
+        by_version, chunks = self.mapped_chunks(actor, demand, stage, builds, demand.node_key)
         if not chunks and topics is None:
             return chunks
         node = next(item for item in stage["nodes"] if item["key"] == demand.node_key)

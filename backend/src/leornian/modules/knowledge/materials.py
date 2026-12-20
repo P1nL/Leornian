@@ -88,6 +88,14 @@ class Materials:
         self.connection = connection
         self.check_days = check_days
 
+    def latest_for_goal(self, actor, goal_id, after, limit):
+        rows = self.connection.execute(
+            "SELECT id,latest_revision FROM knowledge.documents WHERE actor_id=%s AND goal_id=%s "
+            "AND (%s::uuid IS NULL OR id>%s) ORDER BY id LIMIT %s",
+            (actor.id, goal_id, after, after, limit),
+        ).fetchall()
+        return [self.version(actor, row["id"], row["latest_revision"]) for row in rows]
+
     def version(self, actor: Actor, document_id: UUID, revision: int) -> DocumentVersion:
         row = self.connection.execute(
             "SELECT d.goal_id,d.next_check_at,v.* FROM knowledge.documents d "
@@ -238,8 +246,13 @@ class Materials:
     def permits_partial_text(job, version):
         scope = job.get("prepared_scope") or {}
         return (
-            version.format == "html" and bool(version.unresolved_regions)
-            and scope.get("basis") == "selected-source-text.v1"
+            (
+                version.format == "html" and bool(version.unresolved_regions)
+                and scope.get("basis") == "selected-source-text.v1"
+                or version.format == "pdf" and scope.get("basis") == "readable-pages.v1"
+                and bool(scope.get("pages"))
+                and scope["pages"] == sorted(p.number for p in version.pages if not p.requires_ocr)
+            )
             and scope.get("document_id") == str(version.document_id)
             and scope.get("document_revision") == version.revision
             and scope.get("content_digest") == version.content_digest
@@ -249,6 +262,7 @@ class Materials:
     def import_ocr(self, actor, original, page_texts):
         from leornian.modules.knowledge.file_contracts import FileMaterialInput
         from leornian.modules.knowledge.file_parser import _assemble
+        from leornian.modules.knowledge.pdf_chapters import figure_regions
 
         self.require_use(actor, original.document_id, original.revision, "indexing")
         blocks, pages = [], []
@@ -271,6 +285,7 @@ class Materials:
             blocks.extend({**block, "source_page": page.number} for block in parsed)
         extracted = _assemble(
             blocks, pages=pages,
+            unresolved_regions=figure_regions(blocks) if original.format == "pdf" else (),
             parser_version="pdf.page-ocr.v1" if original.format == "pdf" else "image.region-ocr.v1",
             complete=True,
         )
@@ -287,6 +302,7 @@ class Materials:
             actor, document_id, original.revision + 1, data, extracted["blocks"],
             parser_version=extracted["parser_version"], text=extracted["text"],
             pages=pages, upload_id=original.upload_id, text_basis="extracted_text",
+            unresolved_regions=extracted["unresolved_regions"],
         )
         return self.version(actor, document_id, original.revision + 1)
 
@@ -461,17 +477,35 @@ class Materials:
         identities = sorted({(ref.document_id, ref.document_revision) for ref in refs})
         for document_id, revision in identities:
             self.require_use(actor, document_id, revision, purpose, goal_id=goal_id)
+        if not refs:
+            return []
+        blocks = self.connection.execute(
+            "SELECT b.*,v.text_basis FROM knowledge.document_blocks b "
+            "JOIN knowledge.document_versions v ON v.document_id=b.document_id "
+            "AND v.revision=b.document_revision JOIN "
+            "unnest(%s::uuid[],%s::uuid[],%s::int[]) AS r(block_id,document_id,revision) "
+            "ON b.id=r.block_id AND b.document_id=r.document_id AND b.document_revision=r.revision",
+            ([r.block_id for r in refs], [r.document_id for r in refs],
+             [r.document_revision for r in refs]),
+        )
+        by_id = {row["id"]: row for row in blocks}
+        selection_ids = {ref.selection_id for ref in refs if ref.selection_id is not None}
+        selections = {}
+        if selection_ids:
+            selections = {
+                row["id"]: row["refs"] for row in self.connection.execute(
+                    "SELECT id,refs FROM knowledge.material_selections WHERE id=ANY(%s) "
+                    "AND actor_id=%s AND goal_id=%s AND purpose=%s",
+                    (list(selection_ids), actor.id, goal_id, purpose),
+                )
+            }
         result = []
         for ref in refs:
-            row = self.connection.execute(
-                "SELECT b.*,v.text_basis FROM knowledge.document_blocks b "
-                "JOIN knowledge.document_versions v ON v.document_id=b.document_id "
-                "AND v.revision=b.document_revision WHERE b.id=%s AND b.document_id=%s "
-                "AND b.document_revision=%s",
-                (ref.block_id, ref.document_id, ref.document_revision),
-            ).fetchone()
+            row = by_id.get(ref.block_id)
             if (
                 not row or row["text"] is None
+                or (row["document_id"], row["document_revision"])
+                != (ref.document_id, ref.document_revision)
                 or not row["span_start"] <= ref.span.start < ref.span.end <= row["span_end"]
             ):
                 raise BusinessError(
@@ -483,12 +517,7 @@ class Materials:
             if digest(excerpt) != ref.content_digest:
                 raise BusinessError("stale_version", "Material content identity changed.")
             if ref.selection_id is not None:
-                selection = self.connection.execute(
-                    "SELECT refs FROM knowledge.material_selections WHERE id=%s AND actor_id=%s "
-                    "AND goal_id=%s AND purpose=%s",
-                    (ref.selection_id, actor.id, goal_id, purpose),
-                ).fetchone()
-                if not selection or ref.model_dump(mode="json") not in selection["refs"]:
+                if ref.model_dump(mode="json") not in selections.get(ref.selection_id, []):
                     raise BusinessError(
                         "not_found", "Material selection does not grant this range."
                     )
@@ -516,7 +545,7 @@ class Materials:
             )
         return self.version(actor, document_id, revision)
 
-    def purge_retained(self, *, limit=50):
+    def purge_retained_revisions(self, *, limit=50):
         rows = self.connection.execute(
             "SELECT v.document_id,v.revision FROM knowledge.document_versions v "
             "JOIN knowledge.document_permissions p ON p.document_id=v.document_id "
@@ -538,4 +567,7 @@ class Materials:
                 "WHERE document_id=%s AND document_revision=%s",
                 params,
             )
-        return len(rows)
+        return [(row["document_id"], row["revision"]) for row in rows]
+
+    def purge_retained(self, *, limit=50):
+        return len(self.purge_retained_revisions(limit=limit))

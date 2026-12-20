@@ -70,11 +70,14 @@ class MaterialIntake:
             return self.demand(actor, previous["demand_id"])
         return None
 
-    def create_demand(self, actor, key, data):
+    def create_demand(self, actor, key, data, *, index_mode=None):
         previous = self.replay_demand(actor, key, data)
         if previous:
             return previous
         request = self.demand_request(data)
+        specification = request if index_mode is None else self.demand_request(
+            data.model_copy(update={"index_mode": index_mode})
+        )
         demand_id = uuid4()
         self.connection.execute(
             "INSERT INTO knowledge.material_demands"
@@ -83,7 +86,7 @@ class MaterialIntake:
                 demand_id,
                 actor.id,
                 data.goal_id,
-                Jsonb(request),
+                Jsonb(specification),
                 "learner-material-demand:" + str(demand_id),
             ),
         )

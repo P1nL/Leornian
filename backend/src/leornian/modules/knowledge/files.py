@@ -54,7 +54,10 @@ class MaterialFiles:
             (actor.id, key),
         ).fetchone()
         if previous:
-            if previous["request"] != request:
+            original = {
+                k: v for k, v in previous["request"].items() if k not in {"parser", "parse_policy"}
+            }
+            if original != request:
                 raise BusinessError("idempotency_conflict", "Material upload key changed.")
             return self.view(self.row(actor, previous["upload_id"]))
         return None
@@ -63,7 +66,33 @@ class MaterialFiles:
         self, actor, demand_id, key, data, *, extraction_policy=None, source_id=None,
         selected_pages=None,
     ):
+        from leornian.modules.knowledge.course_engines import PARSERS
+        from leornian.modules.knowledge.policy import MaterialPolicies
+
         request = data.model_dump(mode="json")
+        fmt = data.material.format
+        policy = MaterialPolicies(self.connection).read(actor).policy
+        candidates = [
+            name for name in policy.parser_priority if name == "builtin" or fmt in PARSERS[name][1]
+        ]
+        if policy.parser != "auto":
+            if policy.parser == "builtin" or fmt in PARSERS[policy.parser][1]:
+                candidates.insert(0, policy.parser)
+        if fmt == "pdf":
+            request["parser"] = "auto"
+            request["parse_policy"] = {
+                "priority": candidates, "fallback": policy.fallback,
+                "structure": policy.formula_table == "auto", "ocr": policy.ocr,
+            }
+        elif fmt in {"docx", "pptx"}:
+            defaults = ["markitdown", "docling"] if fmt == "docx" else ["docling"]
+            request["parser"] = (candidates or defaults)[0]
+            request["parse_policy"] = {
+                "priority": list(dict.fromkeys([*candidates, *defaults, "builtin"])),
+                "fallback": policy.fallback, "ocr": policy.ocr,
+            }
+        elif policy.ocr == "off" and fmt in {"png", "jpeg"}:
+            request["parse_policy"] = {"ocr": "off"}
         if extraction_policy:
             request["extraction_policy"] = extraction_policy
         if source_id:

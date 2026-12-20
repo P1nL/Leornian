@@ -4,11 +4,15 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from leornian.modules.knowledge.material_contracts import MaterialPurpose, TextMaterialImport
+from leornian.modules.knowledge.material_contracts import (
+    MaterialFileFormat,
+    MaterialPurpose,
+    TextMaterialImport,
+)
 from leornian.shared_kernel.contracts import Contract
 
 MAX_FILE_BYTES = 20_000_000
-FileFormat = Literal["text", "markdown", "html", "pdf", "png", "jpeg", "docx"]
+FileFormat = MaterialFileFormat
 
 
 class FileMaterialInput(Contract):

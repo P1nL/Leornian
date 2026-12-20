@@ -1,4 +1,3 @@
-import heapq
 import math
 import re
 from uuid import uuid4, uuid5
@@ -7,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from leornian.modules.knowledge.material_contracts import MaterialRef
 from leornian.modules.knowledge.materials import Materials, digest
+from leornian.modules.knowledge.policy import MaterialPolicies, pgvector_available
 from leornian.modules.knowledge.retrieval_contracts import (
     MaterialCoverage,
     MaterialEvidence,
@@ -29,15 +29,30 @@ def terms(text):
     return sorted(result)
 
 
-def planning_evidence_rows(rows, query):
+def index_terms(text):
+    # Keep the full identifier and its words, including headings joined by PDF text extraction.
+    separated = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|_+", " ", text)
+    return " ".join(sorted(set(terms(text)) | set(terms(separated))))
+
+
+def planning_evidence_rows(rows, query, *, engine="native"):
     """Read introductions and relevant representative text before planning a curriculum."""
     documents = {}
     for row in rows:
         documents.setdefault((row["document_id"], row["document_revision"]), []).append(row)
     wanted = set(terms(query))
+    engine_rank = {}
+    if engine != "native":
+        from leornian.modules.knowledge.course_retrievers import rank
+
+        ranked, _ = rank(engine, rows, query, None)
+        engine_rank = {row["id"]: i for i, row in enumerate(ranked)}
     selected = set()
     for parts in documents.values():
-        if len(parts) <= 4:
+        if len(parts) <= 4 or (
+            sum(row.get("kind") != "heading" for row in parts) <= 4
+            and sum(len(row["text"]) for row in parts) <= CHUNK_CHARS
+        ):
             selected.update(row["id"] for row in parts)
             continue
         selected.add(parts[0]["id"])
@@ -49,6 +64,7 @@ def planning_evidence_rows(rows, query):
         ranked = sorted(
             parts,
             key=lambda row: (
+                engine_rank.get(row["id"], len(engine_rank)),
                 -len(wanted & set(terms(" ".join(row["section_path"]) + " " + row["text"]))),
                 row["ordinal"], str(row["id"]),
             ),
@@ -57,14 +73,21 @@ def planning_evidence_rows(rows, query):
     return [row for row in rows if row["id"] in selected]
 
 
-def ranges(text):
+def ranges(text, *, size=CHUNK_CHARS, kind="paragraph", strategy="structure"):
     start = 0
     while start < len(text):
-        end = min(start + CHUNK_CHARS, len(text))
-        if end < len(text):
-            newline = text.rfind("\n", start + CHUNK_CHARS // 2, end)
+        end = min(start + size, len(text))
+        if strategy == "structure" and end < len(text):
+            newline = text.rfind("\n", start + size // 2, end)
             if newline > start:
                 end = newline + 1
+            elif kind == "paragraph":
+                boundary = max(
+                    text.rfind(mark, start + size // 2, end)
+                    for mark in ("。", "！", "？", ". ", "! ", "? ", "；")
+                )
+                if boundary > start:
+                    end = boundary + 1
         yield start, end
         start = end
 
@@ -269,19 +292,32 @@ class Retrieval:
                 "AND document_revision=%s AND space=%s FOR UPDATE",
                 (job["id"], version.document_id, version.revision, Jsonb(space)),
             ).fetchone()
+        chunk_policy = job.get("chunk_policy")
+        if not chunk_policy:
+            policy = MaterialPolicies(self.connection).read(actor).policy
+            chunk_policy = self.connection.execute(
+                "UPDATE knowledge.material_jobs SET chunk_policy=coalesce(chunk_policy,%s) "
+                "WHERE id=%s RETURNING chunk_policy",
+                (Jsonb({"size": policy.chunk_size, "strategy": policy.chunk_strategy}), job["id"]),
+            ).fetchone()["chunk_policy"]
         after, ordinal = -1, 0
+        prepared = job.get("prepared_scope") or {}
+        readable = set(prepared["pages"]) if prepared.get("basis") == "readable-pages.v1" else None
         while True:
             page = materials.blocks(
                 actor, version.document_id, version.revision, "indexing", after=after, limit=100
             )
             for block in page.blocks:
-                for start, end in ranges(block.text):
+                if readable is not None and block.source_page not in readable:
+                    continue
+                for start, end in ranges(block.text, kind=block.kind, **chunk_policy):
                     text = block.text[start:end]
                     self.connection.execute(
                         "INSERT INTO knowledge.material_chunks"
                         "(id,build_id,ordinal,block_id,span_start,span_end,"
                         "content_digest,text,lexemes) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,to_tsvector('simple',%s))",
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,"
+                        "setweight(to_tsvector('simple',%s),'A') || to_tsvector('simple',%s))",
                         (
                             uuid5(build_id, str(ordinal)),
                             build_id,
@@ -291,7 +327,8 @@ class Retrieval:
                             block.ref.span.start + end,
                             digest(text),
                             text,
-                            " ".join(terms(text)),
+                            index_terms(text),
+                            index_terms(" ".join(block.section_path)),
                         ),
                     )
                     ordinal += 1
@@ -339,23 +376,26 @@ class Retrieval:
                 (source["id"], build_id),
             )
         if not self.pending(build_id):
-            self.connection.execute(
-                "UPDATE knowledge.material_index_builds SET state='indexed' WHERE id=%s",
-                (build_id,),
-            )
+            self.publish_index(build_id)
 
-    def pending(self, build_id):
+    def pending(self, build_id, *, limit=10):
         return self.connection.execute(
-            "SELECT id,text FROM knowledge.material_chunks WHERE build_id=%s "
-            "AND embedding IS NULL ORDER BY ordinal LIMIT 10",
-            (build_id,),
+            "SELECT id,text FROM (SELECT DISTINCT ON (c.content_digest,c.text,"
+            "CASE WHEN j.chunk_policy IS NULL THEN c.id END) c.id,c.text,c.ordinal "
+            "FROM knowledge.material_chunks c JOIN knowledge.material_index_builds b "
+            "ON b.id=c.build_id JOIN knowledge.material_jobs j ON j.id=b.job_id "
+            "WHERE c.build_id=%s AND c.embedding IS NULL "
+            "ORDER BY c.content_digest,c.text,CASE WHEN j.chunk_policy IS NULL THEN c.id END,"
+            "c.ordinal) AS inputs ORDER BY ordinal LIMIT %s",
+            (build_id, limit),
         ).fetchall()
 
     def unaffected_refs(self, builds, findings, *, planning_query=None, chunk_ids=None):
         if chunk_ids == []:
             return []
         rows = self.connection.execute(
-            "SELECT c.*,b.document_id,b.document_revision,db.section_path,db.kind "
+            "SELECT c.id,c.ordinal,c.block_id,c.span_start,c.span_end,c.text,c.content_digest,"
+            "b.document_id,b.document_revision,db.section_path,db.kind "
             "FROM knowledge.material_chunks c "
             "JOIN knowledge.material_index_builds b ON b.id=c.build_id "
             "JOIN knowledge.document_blocks db ON db.id=c.block_id "
@@ -385,19 +425,52 @@ class Retrieval:
         for chunk, vector in zip(chunks, vectors, strict=True):
             norm = math.hypot(*vector)
             self.connection.execute(
-                "UPDATE knowledge.material_chunks SET embedding=%s WHERE id=%s AND build_id=%s "
-                "AND embedding IS NULL",
+                "UPDATE knowledge.material_chunks c SET embedding=%s,"
+                "reused_from_chunk_id=CASE WHEN c.id<>source.id THEN source.id END "
+                "FROM knowledge.material_chunks source WHERE source.id=%s "
+                "AND source.build_id=%s AND c.build_id=source.build_id AND c.embedding IS NULL "
+                "AND c.content_digest=source.content_digest AND c.text=source.text",
                 ([v / norm for v in vector], chunk["id"], build_id),
             )
         if not self.pending(build_id):
-            self.connection.execute(
-                "UPDATE knowledge.material_index_builds SET state='indexed' WHERE id=%s",
-                (build_id,),
-            )
+            self.publish_index(build_id)
 
-    def scope(self, actor, demand, binding=None):
+    def publish_index(self, build_id):
+        build = self.connection.execute(
+            "SELECT id,state,space FROM knowledge.material_index_builds WHERE id=%s FOR UPDATE",
+            (build_id,),
+        ).fetchone()
+        if build["state"] == "indexed":
+            return
+        semantic = build["space"].get("mode") != "lexical"
+        sample = self.connection.execute(
+            "SELECT text,embedding FROM knowledge.material_chunks WHERE build_id=%s "
+            "AND text IS NOT NULL AND (length(lexemes)>0 OR %s) ORDER BY ordinal LIMIT 1",
+            (build_id, semantic),
+        ).fetchone()
+        if sample and (not semantic or sample["embedding"]):
+            query = " ".join(terms(sample["text"])[:6])
+            hits = self.candidates([build], query, vector=sample["embedding"] if semantic else None)
+            if hits and all(digest(hit["text"]) == hit["content_digest"] for hit in hits):
+                self.connection.execute(
+                    "UPDATE knowledge.material_index_builds SET state='indexed' WHERE id=%s",
+                    (build_id,),
+                )
+                return
+        raise BusinessError("material_quality_pending", "候选索引未能检索到可核对的原文。")
+
+    def scope(self, actor, demand, binding=None, *, historical=False):
+        return self._scope(
+            actor, demand.goal_id, demand.purpose, binding,
+            latest_only=not binding and not historical,
+        )
+
+    def reference_builds(self, actor, goal_id):
+        return self._scope(actor, goal_id, "reference", None, latest_only=True, local_only=True)
+
+    def _scope(self, actor, goal_id, purpose, binding, *, latest_only=False, local_only=False):
         candidates = self.connection.execute(
-            "SELECT b.*,v.source_url FROM knowledge.material_index_builds b "
+            "SELECT b.*,v.source_url,j.state AS job_state FROM knowledge.material_index_builds b "
             "JOIN knowledge.material_jobs j ON j.id=b.job_id "
             "JOIN knowledge.material_demands origin ON origin.id=j.demand_id "
             "JOIN knowledge.documents d ON d.id=b.document_id "
@@ -406,8 +479,11 @@ class Retrieval:
             "WHERE b.actor_id=%s AND d.goal_id=%s AND b.state='indexed' "
             "AND j.state<>'cancelled' AND origin.status<>'cancelled' "
             "AND j.demand_revision=origin.revision "
+            "AND (NOT %s OR d.latest_revision=b.document_revision) "
+            "AND (NOT %s OR (b.space->>'mode'='lexical' AND (j.state='ready' OR "
+            "(j.state='waiting_config' AND j.phase='indexing')))) "
             "ORDER BY b.created_at,b.id",
-            (actor.id, demand.goal_id),
+            (actor.id, goal_id, latest_only, local_only),
         ).fetchall()
         result = []
         for build in candidates:
@@ -422,8 +498,8 @@ class Retrieval:
                     actor,
                     build["document_id"],
                     build["document_revision"],
-                    demand.purpose,
-                    goal_id=demand.goal_id,
+                    purpose,
+                    goal_id=goal_id,
                 )
             except BusinessError as error:
                 if error.code != "source_not_current":
@@ -432,23 +508,47 @@ class Retrieval:
             result.append(build)
         return result
 
-    def candidates(self, builds, query, *, vector=None, binding=None):
+    def candidates(self, builds, query, *, vector=None, binding=None, engine="native", limit=40):
         if not builds:
             return []
-        ids = [b["id"] for b in builds]
+        # Repeated imports of one revision may have several equivalent published builds.
+        ids = list({
+            (b.get("document_id", b["id"]), b.get("document_revision")): b["id"]
+            for b in builds
+        }.values())
         query_terms = terms(query)
         tsquery = " | ".join("'" + term + "'" for term in query_terms) or "'__empty__'"
-        rows = self.connection.execute(
-            "SELECT c.*,b.document_id,b.document_revision,v.title,v.source_url,"
-            "db.source_page,db.section_path FROM knowledge.material_chunks c "
+        source = (
+            "SELECT c.id,c.ordinal,c.block_id,c.span_start,c.span_end,c.text,c.content_digest,"
+            "b.document_id,b.document_revision,v.title,v.source_url,"
+            "db.source_page,db.section_path,db.ordinal AS document_ordinal "
+            "FROM knowledge.material_chunks c "
             "JOIN knowledge.material_index_builds b ON b.id=c.build_id "
             "JOIN knowledge.document_versions v ON v.document_id=b.document_id "
             "AND v.revision=b.document_revision "
             "JOIN knowledge.document_blocks db ON db.id=c.block_id "
             "WHERE c.build_id=ANY(%s) AND c.text IS NOT NULL "
-            "ORDER BY ts_rank(c.lexemes,to_tsquery('simple',%s)) DESC,c.id",
-            (ids, tsquery),
         )
+        args = [ids]
+        if binding:
+            source += (
+                "AND EXISTS (SELECT FROM unnest(%s::uuid[],%s::int[],%s::int[]) "
+                "AS r(block_id,lo,hi) WHERE r.block_id=c.block_id AND r.lo<c.span_end "
+                "AND r.hi>c.span_start) "
+            )
+            args.extend([
+                [ref.block_id for ref in binding.refs], [ref.span.start for ref in binding.refs],
+                [ref.span.end for ref in binding.refs],
+            ])
+        if not binding and engine in {"native", "llamaindex"}:
+            rows = self.connection.execute(
+                source + "AND c.lexemes @@ to_tsquery('simple',%s) "
+                "ORDER BY (c.lexemes @@ plainto_tsquery('simple',%s)) DESC,"
+                "ts_rank(c.lexemes,to_tsquery('simple',%s)) DESC,c.ordinal,c.id LIMIT %s",
+                [*args, tsquery, " ".join(query_terms), tsquery, limit],
+            ).fetchall()
+        else:
+            rows = self.connection.execute(source + "ORDER BY c.id", args).fetchall()
         if binding:
             rows = self.bound_ranges(rows, binding.refs)
             if rows:
@@ -464,36 +564,36 @@ class Retrieval:
                         enumerate(rows), key=lambda item: (-scores[item[0]], str(item[1]["id"]))
                     )
                 ]
-        lexical, semantic, visited = [], [], set()
-        if vector:
-            norm = math.hypot(*vector)
-            vector = [v / norm for v in vector]
-        # All authorized rows are visited; top-k limits output, not corpus coverage.
-        for row in rows:
-            identity = (
-                row["document_id"], row["document_revision"], row["block_id"],
-                row["span_start"], row["span_end"], row["content_digest"],
+        lexical = rows
+        if binding or engine == "native":
+            wanted = set(query_terms)
+            lexical = [
+                row for row in rows
+                if wanted.intersection(index_terms(row["text"]).split())
+                or (not binding and wanted and wanted <= set(terms(" ".join(row["section_path"]))))
+            ]
+        if engine != "native":
+            from leornian.modules.knowledge.course_retrievers import rank
+
+            lexical, _ = rank(engine, rows, query, None)
+        semantic = []
+        if vector is not None:
+            # The parent vector ranks a bound slice. Only the permitted text leaves this method.
+            distance = (
+                "c.embedding::vector <=> %s::float8[]::vector"
+                if pgvector_available(self.connection)
+                else "(SELECT -sum(a*b)/nullif(sqrt(sum(a*a)*sum(b*b)),0) "
+                "FROM unnest(c.embedding,%s::float8[]) AS pairs(a,b))"
             )
-            if identity in visited:
-                continue
-            visited.add(identity)
-            if len(lexical) < 40 and set(query_terms) & set(terms(row["text"])):
-                lexical.append(row)
-            if vector is not None:
-                # Semantic recall uses the indexed parent, never a fictitious slice vector.
-                value = row["embedding"]
-                if value is None or len(value) != len(vector):
-                    raise BusinessError("index_space_mismatch", "Embedding space changed.")
-                denominator = math.hypot(*value)
-                score = sum(a * b for a, b in zip(value, vector, strict=True)) / denominator
-                item = (score, str(row["id"]), row)
-                if len(semantic) < 40:
-                    heapq.heappush(semantic, item)
-                elif item[:2] > semantic[0][:2]:
-                    heapq.heapreplace(semantic, item)
-        semantic = [item[2] for item in sorted(semantic, reverse=True)]
+            semantic = self.connection.execute(
+                source + "AND c.embedding IS NOT NULL AND cardinality(c.embedding)=%s "
+                "ORDER BY " + distance + " ASC,c.id DESC LIMIT %s",
+                [*args, len(vector), vector, limit],
+            ).fetchall()
+            if binding:
+                semantic = self.bound_ranges(semantic, binding.refs)
         fused, values = {}, {}
-        for sequence in (lexical, semantic):
+        for sequence in (lexical[:limit], semantic[:limit]):
             for rank, row in enumerate(sequence, 1):
                 key = row["id"]
                 fused[key] = fused.get(key, 0) + 1 / (60 + rank)
@@ -583,10 +683,20 @@ class Retrieval:
         )
         return self.selection(actor, selection_id)
 
-    def reuse_goal_selection(self, actor, demand, binding=None, *, build_ids=None):
-        """Reuse an identical checked task, retaining its receipt and exact live source scope."""
+    def reuse_goal_selection(self, actor, demand, binding=None, *, build_ids=None,
+                             reusable_nodes=None, topics=()):
+        """Reuse a checked task or its explicitly supported topics within the same stage."""
+        if not MaterialPolicies(self.connection).read(actor).policy.prefer_existing:
+            return None
+        fields = (
+            "language", "language_version", "framework",
+            "framework_version", "plan_id", "plan_revision",
+        )
+        target = demand.model_dump(mode="json")
+        required = {key: target[key] for key in fields if target.get(key) is not None}
         rows = self.connection.execute(
-            "SELECT s.*,d.specification AS demand_spec FROM knowledge.material_selections s "
+            "SELECT s.*,d.specification AS demand_spec,d.consumer_ref AS origin_consumer "
+            "FROM knowledge.material_selections s "
             "JOIN knowledge.material_demands d ON d.id=s.demand_id "
             "WHERE s.actor_id=%s AND s.goal_id=%s AND s.purpose=%s "
             "AND s.coverage->>'status'='sufficient' "
@@ -594,20 +704,38 @@ class Retrieval:
             "('semantic-goal-evidence.v1','planning-batch-evidence.v1',"
             "'route-planning-evidence.v1') "
             "AND s.scope ? 'coverage_root_id' "
-            "AND s.demand_id<>%s ORDER BY s.created_at DESC,s.id LIMIT 20",
-            (actor.id, demand.goal_id, demand.purpose, demand.id),
+            "AND s.demand_id<>%s AND d.specification @> %s "
+            "AND (COALESCE(d.specification->>'preparation','complete')='complete')=%s "
+            "AND ((d.specification->>'node_key' IS NOT DISTINCT FROM %s::text "
+            "AND d.specification->>'goal_text' IS NOT DISTINCT FROM %s::text) "
+            "OR d.specification->>'node_key'=ANY(%s::text[])) "
+            "ORDER BY s.created_at DESC,s.id LIMIT 20",
+            (actor.id, demand.goal_id, demand.purpose, demand.id, Jsonb(required),
+             demand.preparation == "complete", demand.node_key, demand.goal_text,
+             list(reusable_nodes or {})),
         ).fetchall()
-        fields = (
-            "goal_text", "language", "language_version", "framework",
-            "framework_version", "plan_id", "plan_revision", "node_key",
-        )
-        target = demand.model_dump(mode="json")
         for row in rows:
-            if (
-                row["demand_spec"].get("preparation", "complete") == "complete"
-            ) != (demand.preparation == "complete"):
-                continue
             if any(row["demand_spec"].get(key) != target.get(key) for key in fields):
+                continue
+            origin = row["demand_spec"].get("node_key")
+            narrow = row["demand_spec"].get("goal_text") != target.get("goal_text")
+            if origin != target.get("node_key"):
+                prior_topics = (reusable_nodes or {}).get(origin)
+                if (binding or row["scope"].get("request", {}).get("binding_id")
+                        or not prior_topics or not topics
+                        or not (row["origin_consumer"] or "").startswith("node-material:")
+                        or row["coverage"]["basis"] != "semantic-goal-evidence.v1"):
+                    continue
+                if narrow:
+                    before = "\n".join(prior_topics)
+                    after = "\n".join(topics)
+                    original = row["demand_spec"]["goal_text"]
+                    if (row["scope"].get("node_checklist") != list(dict.fromkeys(prior_topics))
+                            or not set(topics) <= set(prior_topics)
+                            or not original.startswith(before)
+                            or after + original[len(before):] != demand.goal_text):
+                        continue
+            elif narrow:
                 continue
             if binding and (
                 row["scope"].get("request", {}).get("binding_id") != str(binding.id)
@@ -629,6 +757,10 @@ class Retrieval:
             }
             if not set(row["scope"].get("build_ids", ())) <= builds:
                 continue
+            if narrow:
+                row = self.narrow_node_selection(row, selected, topics, demand)
+                if not row:
+                    continue
             selection_id = uuid4()
 
             def retarget(value, target_id=selection_id):
@@ -658,6 +790,39 @@ class Retrieval:
             )
             return self.selection(actor, selection_id)
         return None
+
+    @staticmethod
+    def narrow_node_selection(row, selected, topics, demand):
+        required = {item.facet: item for item in selected.coverage.required
+                    if item.status == "supported" and item.evidence}
+        checklist = list(dict.fromkeys(topics))
+        if not required.keys() >= set(checklist):
+            return None
+        facets = [required[topic] for topic in checklist]
+        refs = {ref.model_copy(update={"selection_id": None}).model_dump_json()
+                for facet in facets for ref in facet.evidence}
+        evidence = [item for item in selected.evidence
+                    if item.ref.model_copy(update={"selection_id": None}).model_dump_json() in refs]
+        if len(evidence) != len(refs):
+            return None
+        report = MaterialCoverage(
+            status="sufficient", basis=selected.coverage.basis, required=facets,
+            missing_facets=[], lexical_coverage=coverage([demand.goal_text], evidence).required,
+            reviewed_parts=selected.coverage.reviewed_parts,
+        )
+        query = "\n".join(checklist)[:4000]
+        scope = {key: value for key, value in row["scope"].items() if not key.startswith("node_")}
+        scope.update(node_checklist=checklist, node_topics=checklist, node_carried={})
+        scope["request"] = {
+            **scope["request"], "query": query,
+            "required_refs": [item.ref.model_copy(update={"selection_id": None})
+                              .model_dump(mode="json") for item in evidence],
+        }
+        return {
+            **row, "query": query, "facets": [demand.goal_text], "scope": scope,
+            "refs": [item.ref.model_dump(mode="json") for item in evidence],
+            "coverage": report.model_dump(mode="json"),
+        }
 
     def selection(self, actor, selection_id):
         row = self.connection.execute(

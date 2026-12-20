@@ -93,7 +93,7 @@ def parse_docx(content):
                     )
                 )
 
-            def media(relationship_id):
+            def media(relationship_id,parent=None):
                 name = image_part(rels.get(relationship_id, {}))
                 if not name or name not in archive.namelist():
                     issues.append("docx_external_or_missing_image")
@@ -118,6 +118,7 @@ def parse_docx(content):
                             reason_code="docx_image_ocr",
                             region=region,
                             original_part=name,
+                            **({"parent_part":parent} if parent else {}),
                             location_basis="document_part",
                         )
                     )
@@ -143,7 +144,7 @@ def parse_docx(content):
                     elif item.tag == A + "blip":
                         text_part("".join(fragments), "code" if code else "paragraph", locator)
                         fragments = []
-                        media(item.get(R + "embed") or item.get(R + "link"))
+                        media(item.get(R + "embed") or item.get(R + "link"), locator)
                     elif item.tag.endswith("}chart") or item.tag == W + "object":
                         issues.append("docx_embedded_object_pending")
                     elif item.tag == W + "hyperlink":
@@ -182,7 +183,7 @@ def parse_docx(content):
                                 issues.append("docx_nested_table_pending")
                         cells.append("\n".join(values))
                         for image in cell.iter(A + "blip"):
-                            media(image.get(R + "embed") or image.get(R + "link"))
+                            media(image.get(R + "embed") or image.get(R + "link"), locator)
                     rows.append("\t".join(cells))
                 text_part("\n".join(rows), "table", locator)
 

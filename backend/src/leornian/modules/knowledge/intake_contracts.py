@@ -4,7 +4,11 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from leornian.modules.knowledge.material_contracts import MaterialPurpose, TextMaterialImport
+from leornian.modules.knowledge.material_contracts import (
+    MaterialFileFormat,
+    MaterialPurpose,
+    TextMaterialImport,
+)
 from leornian.shared_kernel.contracts import Contract
 
 MaterialJobState = Literal[
@@ -114,7 +118,10 @@ class MaterialJobStep(Contract):
 
 
 class MaterialPreparedScope(Contract):
-    basis: Literal["whole-source-index.v1", "selected-source-text.v1"] = "whole-source-index.v1"
+    basis: Literal[
+        "whole-source-index.v1", "selected-source-text.v1", "readable-pages.v1",
+    ] = "whole-source-index.v1"
+    pages: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
     document_id: UUID
     document_revision: int = Field(ge=1)
     content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -137,7 +144,7 @@ class MaterialJob(Contract):
     document_revision: int | None
     upload_id: UUID | None = None
     title: str = "Material"
-    format: Literal["text", "markdown", "html", "pdf", "png", "jpeg", "docx"] | None = None
+    format: MaterialFileFormat | None = None
     prepared_scope: MaterialPreparedScope | None = None
     steps: list[MaterialJobStep]
     created_at: datetime

@@ -7,7 +7,9 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import ExitStack, redirect_stdout
 from html.parser import HTMLParser
+from tempfile import TemporaryDirectory
 
 from leornian.modules.knowledge.file_contracts import MAX_FILE_BYTES
 from leornian.modules.knowledge.materials import MAX_BLOCKS, parse_blocks
@@ -367,10 +369,10 @@ def parse_file(content, format):
         raise BusinessError("material_file_limit", "Material exceeds the file limit.")
     if format == "pdf":
         return _pdf(content)
-    if format == "docx":
-        from leornian.modules.knowledge.docx_parser import parse_docx
+    if format in {"docx","epub","pptx","xlsx"}:
+        from leornian.modules.knowledge.publication_parsers import ENGINES
 
-        return parse_docx(content)
+        return ENGINES[format](content)
     if format in {"png", "jpeg"}:
         from PIL import Image
 
@@ -409,6 +411,11 @@ def parse_file(content, format):
         ) from None
     if len(content) > MAX_FILE_BYTES or "\x00" in text:
         raise BusinessError("material_text_limit", "Text is too large or contains binary data.")
+    if format == "bibtex":
+        from leornian.vendor.deeptutor.bibtex import bibtex_to_markdown
+
+        body = bibtex_to_markdown(text)
+        return _assemble(parse_blocks(body, True), parser_version="bibtex.dt-122cd984")
     if format in {"html", "html-main"}:
         embedded = EmbeddedSource()
         if format == "html-main":
@@ -482,6 +489,33 @@ def parse_file(content, format):
     )
 
 
+def _page_marker(text):
+    lines = [s.strip() for s in text.splitlines() if s.strip()]
+    if len(lines) < 2:
+        return None
+    matches = []
+    for place, line in (("header", lines[0]), ("footer", lines[-1])):
+        m = re.fullmatch(r"(?:Page\s+(\d{1,5})|第\s*(\d{1,5})\s*页)", line, re.I)
+        if m:
+            matches.append((place, int(m.group(1) or m.group(2))))
+    return matches[0] if len(matches) == 1 else None
+
+
+def _confirmed_page_labels(markers):
+    labels, series = {}, []
+    for page, marker in [*markers, (None, None)]:
+        if series and (
+            not marker or page != series[-1][0] + 1 or marker[0] != series[-1][1][0]
+            or marker[1] != series[-1][1][1] + 1
+        ):
+            if len(series) >= 3:
+                labels.update({p: str(m[1]) for p, m in series})
+            series = []
+        if marker:
+            series.append((page, marker))
+    return labels
+
+
 def _pdf(content, page_start=1, page_end=None):
     from pypdf import PdfReader, apply_configuration
     from pypdf.errors import LimitReachedError, PdfReadError
@@ -490,7 +524,8 @@ def _pdf(content, page_start=1, page_end=None):
         raise BusinessError("material_format_mismatch", "Upload is not a PDF document.")
     blocks, pages, issues = [], [], []
     try:
-        with apply_configuration(
+        with ExitStack() as stack:
+            stack.enter_context(apply_configuration(
             maximum_declared_stream_length=10_000_000,
             array_based_stream_maximum_output_length=10_000_000,
             lzw_maximum_output_length=10_000_000,
@@ -499,7 +534,7 @@ def _pdf(content, page_start=1, page_end=None):
             stream_decoding_work_maximum_length=30_000_000,
             page_tree_maximum_entries=MAX_PDF_PAGES * 4,
             page_tree_maximum_page_entries=MAX_PDF_PAGES,
-        ):
+            ))
             reader = PdfReader(
                 io.BytesIO(content), strict=True, xref_stream_maximum_entries=100_000
             )
@@ -510,9 +545,49 @@ def _pdf(content, page_start=1, page_end=None):
             if not 1 <= page_start <= end:
                 raise BusinessError("material_page_limit", "PDF range is outside its bounds.")
             total = 0
+            labels = reader.page_labels if "/PageLabels" in reader.root_object else []
+            markers = []
+            headings = {}
+            def visit_outline(items, path=()):
+                current = path
+                for dest in items:
+                    if isinstance(dest, list):
+                        visit_outline(dest, current)
+                    else:
+                        physical = reader.get_destination_page_number(dest)
+                        current = (*path, str(dest.title)[:300])
+                        if physical is not None and physical >= 0:
+                            headings[physical + 1] = list(current)
+            visit_outline(reader.outline)
+            chapter = next(
+                (headings[p] for p in sorted(headings, reverse=True) if p <= page_start), []
+            )
+            layout = None
+            if not headings:
+                import pymupdf
+
+                from leornian.modules.knowledge.pdf_chapters import (
+                    apply_layout_chapters,
+                    heading_lines,
+                    pdf_page_blocks,
+                )
+
+                try:
+                    layout = stack.enter_context(pymupdf.open(stream=content, filetype="pdf"))
+                except (pymupdf.FileDataError, RuntimeError, ValueError):
+                    pass
             for number in range(page_start, end + 1):
+                chapter = headings.get(number, chapter)
                 page = reader.pages[number - 1]
                 value = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+                if not value.strip() and layout is not None:
+                    # Form XObjects can hold an entire printable page outside pypdf's layout text.
+                    try:
+                        value = layout[number - 1].get_text("text")
+                    except (IndexError, RuntimeError, ValueError):
+                        pass
+                if not labels:
+                    markers.append((number, _page_marker(value)))
                 total += len(value.encode("utf-8"))
                 if total > MAX_TEXT_BYTES:
                     raise BusinessError("material_text_limit", "Split the extracted PDF text.")
@@ -524,6 +599,8 @@ def _pdf(content, page_start=1, page_end=None):
                 pages.append(
                     dict(
                         number=number,
+                        **({"printed_label": str(labels[number - 1])[:80]}
+                           if number <= len(labels) else {}),
                         method="embedded_text" if value.strip() else "none",
                         requires_ocr=needs_ocr,
                         reason_code="pdf_text_quality"
@@ -535,9 +612,23 @@ def _pdf(content, page_start=1, page_end=None):
                 )
                 # Even questionable extracted text stays distinct from any later OCR result.
                 if "\x00" not in value:
-                    blocks.extend(
-                        {**block, "source_page": number} for block in parse_blocks(value, False)
-                    )
+                    if layout is not None and not needs_ocr:
+                        try:
+                            candidates = heading_lines(layout[number - 1], value)
+                        except (IndexError, RuntimeError, ValueError):
+                            candidates = {}
+                        blocks.extend(pdf_page_blocks(value, number, candidates, parse_blocks))
+                    else:
+                        for block in parse_blocks(value, False):
+                            block.update(source_page=number, section_path=chapter)
+                            blocks.append(block)
+            if layout is not None:
+                apply_layout_chapters(blocks)
+            if not labels:
+                confirmed = _confirmed_page_labels(markers)
+                for page in pages:
+                    if page["number"] in confirmed:
+                        page["printed_label"] = confirmed[page["number"]]
     except LimitReachedError:
         raise BusinessError(
             "material_pdf_limit", "PDF exceeds safe parser capacity; split it."
@@ -548,7 +639,7 @@ def _pdf(content, page_start=1, page_end=None):
         blocks,
         pages=pages,
         issues=issues,
-        parser_version="pypdf-6.21.4.layout.v1",
+        parser_version="pypdf-6.21.4.layout.v4",
     )
 
 
@@ -560,17 +651,27 @@ def extract_file(content, format):
         if key in os.environ
     }
     environment["PYTHONIOENCODING"] = "utf-8"
+    # Spreadsheet parsing may import NumPy; keep BLAS inside the parser's memory limit.
+    environment["OPENBLAS_NUM_THREADS"] = "1"
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "leornian.modules.knowledge.file_parser", format],
-            input=content,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=PARSER_SECONDS,
-            env=environment,
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
+        with ExitStack() as stack:
+            if format.startswith("engine:"):
+                profile = stack.enter_context(TemporaryDirectory(prefix="leornian-parser-"))
+                environment.update(
+                    HOME=profile, USERPROFILE=profile, HF_HOME=profile,
+                    HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", OMP_NUM_THREADS="1",
+                    RAYON_NUM_THREADS="1", MALLOC_ARENA_MAX="1",
+                )
+            result = subprocess.run(
+                [sys.executable, "-m", "leornian.modules.knowledge.file_parser", format],
+                input=content,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=PARSER_SECONDS,
+                env=environment,
+                check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
     except subprocess.TimeoutExpired:
         raise BusinessError(
             "material_parser_timeout", "Split the document into smaller uploads."
@@ -787,6 +888,16 @@ def main():
         elif mode.startswith("pdf-range:"):
             _, start, end = mode.split(":")
             output = _pdf(content, int(start), int(end))
+        elif mode.startswith("engine:"):
+            from leornian.modules.knowledge.course_parsers import parse_with_engine
+
+            with redirect_stdout(sys.stderr):
+                output = parse_with_engine(content, mode)
+        elif mode.startswith(("epub-image:", "pptx-image:")):
+            from leornian.modules.knowledge.course_books import render_book_image
+
+            fmt, number = mode.split("-image:")
+            output = render_book_image(content, fmt, int(number))
         elif mode.startswith("docx-image:"):
             from leornian.modules.knowledge.docx_parser import render_docx_image
 

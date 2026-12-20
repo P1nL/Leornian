@@ -19,8 +19,13 @@ class MaterialPreparation:
     def __init__(self, connection):
         self.connection = connection
 
-    def for_demand(self, actor, demand_id):
+    def for_demand(self, actor, demand_id, *, exact=False):
         demand = MaterialIntake(self.connection).demand(actor, demand_id)
+        if demand.status == "cancelled":
+            return MaterialPreparationProgress(
+                demand_id=demand.id, preparation=demand.preparation,
+                goal=demand.goal_text, status="cancelled",
+            )
         discovery = self.connection.execute(
             "SELECT id,status,error_code,search_id,selection_id "
             "FROM knowledge.material_discovery_jobs "
@@ -28,19 +33,33 @@ class MaterialPreparation:
             "AND demand_revision=%s",
             (actor.id, demand.id, demand.revision),
         ).fetchone()
+        if not discovery:
+            job = self.connection.execute(
+                "SELECT 1 FROM knowledge.material_jobs WHERE demand_id=%s AND actor_id=%s LIMIT 1",
+                (demand.id, actor.id),
+            ).fetchone()
+            if not job:
+                return MaterialPreparationProgress(
+                    demand_id=demand.id, preparation=demand.preparation, goal=demand.goal_text,
+                )
         prefix = f"discovery:{discovery['id']}:shallow-v1:%" if discovery else ""
+        observed_scope = (
+            "EXISTS(SELECT 1 FROM knowledge.material_source_check_commands c "
+            "WHERE c.observation_id=o.id AND c.command_key LIKE %s)"
+            if exact else
+            "(r.depth=0 OR EXISTS(SELECT 1 FROM knowledge.material_source_check_commands c "
+            "JOIN knowledge.source_observations chosen ON chosen.id=c.observation_id "
+            "WHERE chosen.resource_id=o.resource_id AND c.command_key LIKE %s)) "
+            "AND NOT EXISTS(SELECT 1 FROM knowledge.source_observations newer "
+            "WHERE newer.resource_id=o.resource_id AND newer.created_at>o.created_at)"
+        )
         observations = self.connection.execute(
             "SELECT o.id,o.job_id,o.status,o.error_code,o.recorded_at "
             "FROM knowledge.source_observations o "
             "JOIN knowledge.material_source_registrations s ON s.id=o.source_id "
             "JOIN knowledge.material_source_resources r ON r.id=o.resource_id "
             "WHERE o.actor_id=%s AND s.goal_id=%s AND s.admission='allowed' "
-            "AND o.status<>'cancelled' AND r.depth<=%s AND (r.depth=0 OR EXISTS("
-            "SELECT 1 FROM knowledge.material_source_check_commands c "
-            "JOIN knowledge.source_observations chosen ON chosen.id=c.observation_id "
-            "WHERE chosen.resource_id=o.resource_id AND c.command_key LIKE %s)) "
-            "AND NOT EXISTS(SELECT 1 FROM knowledge.source_observations newer "
-            "WHERE newer.resource_id=o.resource_id AND newer.created_at>o.created_at)",
+            "AND o.status<>'cancelled' AND r.depth<=%s AND " + observed_scope,
             (actor.id, demand.goal_id, MAX_GAP_SOURCE_DEPTH, prefix),
         ).fetchall()
         required = []
@@ -65,7 +84,9 @@ class MaterialPreparation:
             ))
         jobs = self.connection.execute(
             "SELECT DISTINCT ON (COALESCE(j.document_id,j.upload_id,j.id)) "
-            "j.id,j.state,j.phase,j.reason_code,j.issues,"
+            "j.id,j.demand_id,j.state,j.phase,j.reason_code,j.issues,"
+            "EXISTS(SELECT 1 FROM knowledge.material_job_steps s "
+            "WHERE s.job_id=j.id AND s.phase='ocr') AS used_ocr,"
             "COALESCE(j.document_id,j.upload_id,j.id) AS document_key,"
             "COALESCE(u.specification->'material'->>'title',v.title,'Material') "
             "AS title FROM knowledge.material_jobs j "
@@ -82,7 +103,8 @@ class MaterialPreparation:
             "WHERE ref.document_id=j.document_id AND ref.document_revision=j.document_revision)) "
             "ORDER BY COALESCE(j.document_id,j.upload_id,j.id),"
             "j.document_revision DESC,j.created_at DESC,j.id",
-            (actor.id, demand.goal_id, demand.id, demand.preparation == "complete" and not frozen,
+            (actor.id, demand.goal_id, demand.id,
+             demand.preparation == "complete" and not frozen and not exact,
              [row["job_id"] for row in observations if row["job_id"]] if not frozen else [],
              json.dumps(required)),
         ).fetchall()
@@ -117,7 +139,7 @@ class MaterialPreparation:
             "WHERE j.actor_id=%s AND d.goal_id=%s AND j.state<>'cancelled' "
             "AND COALESCE(j.document_id,j.upload_id,j.id)<>ALL(%s::uuid[])",
             (actor.id, demand.goal_id, [job["document_key"] for job in jobs]),
-        ).fetchone()
+        ).fetchone() if not exact else {"total": 0, "ready": 0}
         progress = self.connection.execute(
             "SELECT max(first_seen) AS last_progress_at FROM ("
             "SELECT min(created_at) AS first_seen FROM knowledge.material_job_steps "
@@ -142,6 +164,16 @@ class MaterialPreparation:
     def summarize(demand_id, discovery, observations, jobs, builds, checks=None):
         items = []
         documents = []
+        if discovery and discovery["status"] == "ready" and discovery.get("selection_id"):
+            jobs = [
+                {**job, "state": "ready", "reason_code": None}
+                if job.get("demand_id", demand_id) != demand_id
+                and job["state"] == "waiting_dependency" and job["phase"] == "validating"
+                and job["reason_code"] in {
+                    "semantic_material_coverage_gap", "semantic_coverage_pending",
+                }
+                else job for job in jobs
+            ]
         for job in jobs:
             rank = {"parsing": 2, "ocr": 3, "checking": 4, "indexing": 5, "validating": 8}[
                 job["phase"]
@@ -198,6 +230,16 @@ class MaterialPreparation:
         )
         steps = []
         for index, key in enumerate(STAGES):
+            if key == "ocr" and not any(
+                job.get("used_ocr") or job["phase"] == "ocr"
+                or "html_nontext_content_pending" in (job.get("issues") or [])
+                for job in jobs
+            ):
+                continue
+            if key == "embedding" and not any(
+                build["space"].get("mode") != "lexical" for build in builds
+            ):
+                continue
             complete = len(items) if ready else sum(rank > index for rank, _, _ in items)
             state = "completed" if complete == len(items) else "pending"
             active = [item for item in items if item[0] == index]

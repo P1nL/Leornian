@@ -96,6 +96,9 @@ class DocumentPermission(Contract):
 
 class DocumentPage(Contract):
     number: int = Field(ge=1)
+    printed_label: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    parent_part: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    caption: str | None = Field(default=None, exclude_if=lambda v: v is None)
     method: Literal["embedded_text", "none", "ocr"]
     requires_ocr: bool
     reason_code: str | None
@@ -113,13 +116,16 @@ class UnresolvedRegion(Contract):
     after_block: int = Field(ge=0)
 
 
+MaterialFileFormat = Literal["text", "markdown", "html", "pdf", "png", "jpeg", "docx", "pptx", "epub", "bibtex","xlsx"]
+
+
 class DocumentVersion(Contract):
     document_id: UUID
     goal_id: UUID
     revision: int
     title: str
     source_url: str
-    format: Literal["text", "markdown", "html", "pdf", "png", "jpeg", "docx"]
+    format: MaterialFileFormat
     content_digest: str
     parser_version: str
     provenance: Literal["learner_supplied", "legacy_excerpt"]

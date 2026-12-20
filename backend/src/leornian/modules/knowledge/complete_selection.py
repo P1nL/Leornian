@@ -83,7 +83,8 @@ class CompleteMaterialSelection:
         if binding:
             require_covered(targets, binding.refs)
         rows = self.connection.execute(
-            "SELECT c.*,b.document_id,b.document_revision,v.title,v.source_url,"
+            "SELECT c.id,c.block_id,c.span_start,c.span_end,c.text,c.content_digest,"
+            "b.document_id,b.document_revision,v.title,v.source_url,"
             "db.source_page,db.section_path FROM knowledge.material_chunks c "
             "JOIN knowledge.material_index_builds b ON b.id=c.build_id "
             "JOIN knowledge.document_versions v ON v.document_id=b.document_id "
