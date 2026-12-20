@@ -377,11 +377,13 @@ def create_app(settings: Settings | None = None, *, lifespan=None) -> FastAPI:
     )
     if settings.workspace_home:
         install_workspace(app, settings, database, bearer, tutor)
+    from leornian.entrypoints.collaboration import install as install_collaboration
     from leornian.entrypoints.dialogue import install_dialogue_routes
     from leornian.entrypoints.portfolio_runs import install_portfolio_runs
     from leornian.entrypoints.rag import install as install_rag
     from leornian.entrypoints.study_tools import install as install_study_tools
 
+    install_collaboration(app, database, bearer)
     install_study_tools(app, database, bearer, material_files, settings)
     install_dialogue_routes(app, database, bearer, settings, tutor)
     install_rag(app, database, bearer, settings)

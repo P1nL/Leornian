@@ -1,6 +1,7 @@
 import json
 from uuid import UUID
 
+from leornian.agent_runtime.collaboration import Collaboration
 from leornian.agent_runtime.context_compaction import (
     CHECKPOINT,
     COMPACT,
@@ -1115,6 +1116,9 @@ class TutorWorkflow:
                         manifest["teaching_skill"] = {
                             "version": 2,
                             "help_policy": "adaptive",
+                            "collaboration_mode": Collaboration(connection, actor.id).mode(
+                                str(conversation_id), "course",
+                            ),
                             **({"practice_disabled": True}
                                if "practice" in disabled_features else {}),
                             **memory.node_preferences(data.focus),
