@@ -437,6 +437,16 @@ function Study({ snapshot }: { snapshot: S["Snapshot"] }) {
     }
   }
   const c = snapshot.conversations.find((x) => x.id === conversationId);
+  const pendingLookup = !c && conversationId !== "new" ? `${snapshot.actor.id}:${conversationId}` : "";
+  const [checked, setChecked] = useState("");
+  useEffect(() => {
+    if (!pendingLookup) return;
+    let current = true;
+    void nativeStore.ensureConversation(snapshot.actor.id, conversationId)
+      .catch(() => {})
+      .finally(() => { if (current) setChecked(pendingLookup); });
+    return () => { current = false; };
+  }, [conversationId, pendingLookup, snapshot.actor.id]);
   const plan = snapshot.plans.find((p) => p.goal_id === c?.goal_id);
   const observeMaterial = useMemo(() => materialObserver(snapshot.actor.id, conversationId), [snapshot.actor.id, conversationId]);
   const conversationSession = useMemo(() => c ? courseSession(snapshot, c.id, observeMaterial, plan) : null, [snapshot, c, observeMaterial, plan]);
@@ -519,7 +529,8 @@ function Study({ snapshot }: { snapshot: S["Snapshot"] }) {
             {node && <ResumeGuidance key={c.id} conversationId={c.id} />}
             <CourseRouteConfirmation conversationId={c.id} actorId={snapshot.actor.id} />
           </>
-        ) : conversationId !== "new" ? <EmptyState icon={<BookOpen size={20} />} title="找不到这段学习会话"
+        ) : pendingLookup && checked !== pendingLookup ? <ReadPlaceholder label="正在读取课程…" />
+          : conversationId !== "new" ? <EmptyState icon={<BookOpen size={20} />} title="找不到这段学习会话"
           description="可以切换到已有课程，或从新的学习目标开始。" action={<Button size="sm" variant="secondary"
             onClick={() => navigate("/c/new")}>新建学习目标</Button>} />
           : composer.localTurn && <CoursePendingMessage key={composer.localTurn.id} {...composer.localTurn} />}

@@ -345,6 +345,14 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
     /** @param {{conversationId: string, text: string, error: string, draftKey?: string} | null} composerNotice */
     setComposerNotice(composerNotice) { emit({ composerNotice }); },
     refresh,
+    /** A parked pane can still be reading the snapshot from before a chat-to-course transfer. */
+    async ensureConversation(actorId, conversationId) {
+      if (refreshing) await refreshing;
+      const snapshot = state.snapshot;
+      if (snapshot?.actor.id === actorId && !snapshot.conversations.some(c => c.id === conversationId)) {
+        await refresh();
+      }
+    },
     refreshTeaching,
     openTeaching(conversationId) {
       const actorId = state.snapshot?.actor.id;

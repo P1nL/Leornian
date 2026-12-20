@@ -90,6 +90,26 @@ test('restoring the tab snapshot shows history immediately without replaying acc
   assert.deepEqual(store.getSnapshot().live, {});
 });
 
+test('opening a transferred conversation waits out an older sidebar snapshot before checking it', async () => {
+  let finish;
+  let reads = 0;
+  const before = { ...snapshot(body), conversations: [] };
+  const created = { ...before, conversations: [{ id: 'created' }] };
+  const store = createNativeStore({ storage: null, request: () => {
+    reads += 1;
+    if (reads === 1) return new Promise(resolve => { finish = resolve; });
+    return Promise.resolve(created);
+  } });
+  store.restoreSnapshot(before);
+  const loading = store.refresh();
+  const opening = store.ensureConversation(before.actor.id, 'created');
+  finish(before);
+  await Promise.all([loading, opening]);
+  assert.equal(store.getSnapshot().snapshot.conversations[0].id, 'created');
+  await store.ensureConversation(before.actor.id, 'created');
+  assert.equal(reads, 2);
+});
+
 test('accepted text plays locally after success and survives the terminal snapshot refresh', async (t) => {
   const fixture = await playback(t), { store } = fixture;
   await fixture.send('tutor.thinking', { thinking_text: '先确认学习基础。' });
