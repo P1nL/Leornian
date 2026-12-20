@@ -14,6 +14,20 @@ from leornian.shared_kernel.errors import BusinessError
 
 TEXT_LIMIT = 2_000_000
 RESERVED = {".git", ".hg", ".svn"}
+_PRIVATE = RESERVED | {
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".npmrc", ".pypirc",
+    ".netrc", "_netrc", ".gitconfig", ".git-credentials", "credentials", "credentials.json",
+    "id_rsa", "id_ed25519", "secrets.json", ".secrets", ".env",
+}
+
+
+def private_path(path: Path) -> bool:
+    for part in path.parts:
+        name = part.casefold()
+        if (name in _PRIVATE or name.startswith(".env.")
+                or name.endswith((".key", ".pem", ".pfx", ".p12", ".kdbx"))):
+            return True
+    return False
 
 
 class OpenLocation(Contract):
@@ -37,6 +51,14 @@ class LocalText(Contract):
     path: str
     content: str
     revision: str
+
+
+class LocalChange(Contract):
+    path: str
+    before: str | None
+    current: str
+    changed: bool
+    restored: bool
 
 
 class LocalEdit(Contract):
@@ -90,10 +112,13 @@ def canonical_location(raw: str, *, create: bool) -> Path:
 
 
 class LocalFiles:
-    def __init__(self, connection, actor_id: UUID, work_id: UUID, *, writing=False):
+    def __init__(
+        self, connection, actor_id: UUID, work_id: UUID, *, writing=False, for_model=False,
+    ):
         self.connection = connection
         self.actor_id = actor_id
         self.work_id = work_id
+        self.for_model = for_model
         row = connection.execute(
             "SELECT * FROM execution.local_works WHERE actor_id=%s AND id=%s "
             + ("FOR UPDATE" if writing else ""),
@@ -102,6 +127,8 @@ class LocalFiles:
         if not row:
             raise BusinessError("not_found", "请先打开对应的本地作品。")
         self.location = Path(row["location"])
+        if for_model and private_path(self.location):
+            raise BusinessError("precondition_failed", "该位置包含本地私密配置，不能用于模型协作。")
         self.directory = row["is_directory"]
         self.root = self.location if self.directory else self.location.parent
         try:
@@ -147,6 +174,8 @@ class LocalFiles:
                        or part.endswith((" ", ".")) for part in parts)):
             raise BusinessError("invalid_request", "请选择作品内的相对路径。")
         file = self.root.joinpath(*parts)
+        if self.for_model and private_path(file):
+            raise BusinessError("precondition_failed", "请使用不含本地私密配置的项目文件。")
         if not self.directory and file != self.location:
             raise BusinessError("not_found", "该文件在当前作品范围之外。")
         if file.resolve() != file or not file.resolve().is_relative_to(self.root):
@@ -167,7 +196,8 @@ class LocalFiles:
             raise BusinessError("not_found", "当前作品仅关联一个文件。")
         entries = []
         for file in files:
-            if file.name.lower() in RESERVED or file.is_symlink() or file.is_junction():
+            if (file.name.lower() in RESERVED or file.is_symlink() or file.is_junction()
+                    or self.for_model and private_path(file)):
                 continue
             entries.append(FileEntry(
                 name=file.name, path=file.relative_to(self.root).as_posix(),
@@ -180,6 +210,47 @@ class LocalFiles:
     def read(self, path: str) -> LocalText:
         data = _read(self.resolve(path))
         return LocalText(path=path, content=_text(data), revision=_revision(data))
+
+    def change(self, command_id: UUID) -> LocalChange:
+        row = self.connection.execute(
+            "SELECT relative_path,before_text,updated_revision,restored_by "
+            "FROM execution.work_changes WHERE actor_id=%s AND work_id=%s AND command_id=%s",
+            (self.actor_id, self.work_id, command_id),
+        ).fetchone()
+        if not row:
+            raise BusinessError("not_found", "找不到对应的文件修改。")
+        path = row["relative_path"]
+        disk = self.read(path)
+        return LocalChange(
+            path=path, before=row["before_text"], current=disk.content,
+            changed=disk.revision != row["updated_revision"],
+            restored=row["restored_by"] is not None,
+        )
+
+    def undo(self, command_id: UUID, undo_id: UUID):
+        row = self.connection.execute(
+            "SELECT * FROM execution.work_changes WHERE actor_id=%s AND work_id=%s "
+            "AND command_id=%s FOR UPDATE", (self.actor_id, self.work_id, command_id),
+        ).fetchone()
+        if row and row["restored_by"] == undo_id:
+            return row["relative_path"]
+        if not row or row["restored_by"] is not None:
+            raise BusinessError("not_found", "找不到可撤销的修改。")
+        path = row["relative_path"]
+        if self.read(path).revision != row["updated_revision"]:
+            raise BusinessError("stale_version", "文件后来又被编辑过，请先核对差异。")
+        if row["before_text"] is None:
+            self.resolve(path).unlink()
+        else:
+            self.edit(LocalEdit(
+                path=path, expected_revision=row["updated_revision"],
+                command_id=undo_id, content=row["before_text"],
+            ))
+        self.connection.execute(
+            "UPDATE execution.work_changes SET restored_by=%s "
+            "WHERE actor_id=%s AND command_id=%s", (undo_id, self.actor_id, command_id),
+        )
+        return path
 
     def preview(self, path: str) -> tuple[bytes, str]:
         file = self.resolve(path)

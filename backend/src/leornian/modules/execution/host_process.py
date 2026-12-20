@@ -12,22 +12,15 @@ from tempfile import TemporaryDirectory
 
 from leornian.shared_kernel.errors import BusinessError
 
-from .local_files import RESERVED
+from .local_files import private_path
 
-_PRIVATE = RESERVED | {
-    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".npmrc", ".pypirc",
-    ".netrc", "_netrc", ".gitconfig", ".git-credentials", "credentials", "credentials.json",
-    "id_rsa", "id_ed25519", "secrets.json", ".secrets", ".env",
-}
 _MAX_FILES = 25000
 _MAX_SIZE = 512 * 1024**2
 
 
 def _excluded(path: Path):
     name = path.name.casefold()
-    return (name in _PRIVATE or name.startswith(".env.") or
-            name.endswith((".key", ".pem", ".pfx", ".p12", ".kdbx", " ", ".")) or
-            ":" in name or path.is_reserved())
+    return private_path(path) or name.endswith((" ", ".")) or ":" in name or path.is_reserved()
 
 
 def _plain(path: Path):

@@ -345,7 +345,9 @@ def test_backend_readiness_requires_all_workspace_migrations(database, monkeypat
     connection.execute.return_value.fetchone.return_value = {"ok": False}
     monkeypatch.setattr(database, "transaction", lambda: nullcontext(connection))
     assert not database.ready()
-    assert "version BETWEEN '0101' AND '0107'" in connection.execute.call_args.args[0]
+    query = connection.execute.call_args.args[0]
+    assert "version BETWEEN '0101' AND '0109'" in query
+    assert "version IN ('0112','0113')" in query
 
 
 def test_api_returns_durable_task_and_reads_do_not_parse(database, session, intake_setup):

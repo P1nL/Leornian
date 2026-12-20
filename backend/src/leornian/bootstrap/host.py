@@ -24,7 +24,7 @@ def require_device(settings, actor):
 
 def read_local_snapshot(connection, actor, work_id, revisions, settings):
     require_device(settings, actor)
-    files = LocalFiles(connection, actor.id, work_id, writing=True)
+    files = LocalFiles(connection, actor.id, work_id, writing=True, for_model=True)
     selected = {}
     for name, revision in revisions.items():
         item = files.read(name)
@@ -36,7 +36,7 @@ def read_local_snapshot(connection, actor, work_id, revisions, settings):
 
 def require_local_model_use(connection, actor, work_id, model, settings):
     require_device(settings, actor)
-    LocalFiles(connection, actor.id, work_id, writing=True)
+    LocalFiles(connection, actor.id, work_id, writing=True, for_model=True)
     if not model:
         raise BusinessError("model_unavailable", "请先选择可处理本地作品内容的模型。")
     UserModels(connection, settings).validate_binding(actor, model, require_private=True)

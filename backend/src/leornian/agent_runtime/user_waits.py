@@ -1,0 +1,107 @@
+"""Persist a user decision before presenting it in the current assistant message."""
+
+import asyncio
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from psycopg.types.json import Jsonb
+
+from leornian.agent_runtime.collaboration import Collaboration
+from leornian.platform.database import Database
+from leornian.shared_kernel.errors import BusinessError
+
+
+@dataclass(frozen=True)
+class UserWait:
+    database: Database
+    actor_id: UUID
+    session: str
+    turn: str
+    call: str
+
+    def start(self, message: str, kind: str, request: dict):
+        with self.database.transaction() as connection:
+            current = Collaboration(connection, self.actor_id).get(
+                self.session, "chat", create=True, lock=True,
+            )
+            row = connection.execute(
+                "INSERT INTO runtime.user_waits "
+                "(id,actor_id,session_key,generation,turn_key,message_key,tool_call_id,kind,"
+                "request,status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'waiting') "
+                "ON CONFLICT (actor_id,session_key,turn_key,tool_call_id) DO NOTHING "
+                "RETURNING *",
+                (uuid4(), self.actor_id, self.session, current.generation, self.turn,
+                 message, self.call, kind, Jsonb(request)),
+            ).fetchone()
+            if row is None:
+                row = self.current(connection)
+                if (row["request"] != request or row["message_key"] != message
+                        or row["kind"] != kind):
+                    raise BusinessError("idempotency_conflict", "原请求的操作范围已变化。")
+            return row
+
+    def current(self, connection):
+        row = connection.execute(
+            "SELECT w.* FROM runtime.user_waits w JOIN runtime.collaboration_sessions s "
+            "ON s.actor_id=w.actor_id AND s.session_key=w.session_key "
+            "AND s.generation=w.generation WHERE w.actor_id=%s AND w.session_key=%s "
+            "AND w.turn_key=%s AND w.tool_call_id=%s FOR UPDATE OF w",
+            (self.actor_id, self.session, self.turn, self.call),
+        ).fetchone()
+        if not row or row["status"] in {"cancelled", "superseded"}:
+            raise BusinessError("resume_not_allowed", "原协作已结束，请查看当前作品。")
+        return row
+
+    def suspend(self):
+        with self.database.transaction() as connection:
+            row = self.current(connection)
+            connection.execute(
+                "UPDATE runtime.user_waits SET status='suspended' WHERE id=%s "
+                "AND status='waiting'", (row["id"],),
+            )
+
+    def answer(self, answer: dict):
+        with self.database.transaction() as connection:
+            row = self.current(connection)
+            if row["answer"] is not None:
+                if row["answer"] != answer:
+                    raise BusinessError("idempotency_conflict", "此请求已经收到决定。")
+                return row
+            return connection.execute(
+                "UPDATE runtime.user_waits SET status='answered',answer=%s,answered_at=now() "
+                "WHERE id=%s RETURNING *", (Jsonb(answer), row["id"]),
+            ).fetchone()
+
+    def resolve(self, result: dict):
+        with self.database.transaction() as connection:
+            row = self.current(connection)
+            if row["status"] == "resolved":
+                return row["result"]
+            if row["status"] != "answered":
+                raise BusinessError("precondition_failed", "请先完成当前选择。")
+            connection.execute(
+                "UPDATE runtime.user_waits SET status='resolved',result=%s WHERE id=%s",
+                (Jsonb(result), row["id"]),
+            )
+            return result
+
+    async def receive(self, row, waiter, *, seconds=180):
+        """One in-memory notification while connected, no database or model polling."""
+        if row["answer"] is not None:
+            return row["answer"]
+        waiting = asyncio.ensure_future(waiter())
+        try:
+            if row["status"] == "waiting":
+                done, _ = await asyncio.wait({waiting}, timeout=seconds)
+                if not done:
+                    await asyncio.to_thread(self.suspend)
+            raw = await waiting
+            if raw is None:
+                return None
+            answer = raw if isinstance(raw, dict) else {"text": str(raw)}
+            recorded = await asyncio.to_thread(self.answer, answer)
+            return recorded["answer"]
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+                await asyncio.gather(waiting, return_exceptions=True)

@@ -12,7 +12,6 @@ from deeptutor.agents.loop.agent_loop import (
     MAX_SETTLEMENT_ROUNDS,
 )
 from deeptutor.agents.loop.agent_loop import AgentLoop as StreamEffects
-from deeptutor.agents.loop.loop_host import AgentLoopHost
 from deeptutor.multi_user.context import get_current_user
 from deeptutor.multi_user.models import LOCAL_ADMIN_ID
 from deeptutor.services.session import get_session_store
@@ -21,7 +20,9 @@ from deeptutor.services.workspace import get_content_workspace_service
 from leornian.agent_runtime.dialogue import DialogueTurn
 from leornian.agent_runtime.loop import AgentLoop
 from leornian.bootstrap.dialogue import DialogueSupport
+from leornian.bootstrap.work_context import WorkTurn
 from leornian.entrypoints.dialogue import ordinary_store
+from leornian.entrypoints.workspace_actions import WorkspaceLoopHost, work_schema
 from leornian.entrypoints.workspace_knowledge import (
     install_workspace_knowledge,
     selected_knowledge,
@@ -32,10 +33,11 @@ from leornian.shared_kernel.errors import BusinessError
 
 
 class WorkspaceEffects(StreamEffects):
-    def __init__(self, turn, support, **options):
+    def __init__(self, turn, support, work=None, **options):
         super().__init__(**options)
         self.turn = turn
         self.support = support
+        self.work = work
         self.provider = self.client.chat.completions
         # The SDK client may be pooled across identities. Wrap only this turn's invocation.
         self.client = SimpleNamespace(chat=SimpleNamespace(completions=self))
@@ -58,24 +60,16 @@ class WorkspaceEffects(StreamEffects):
 
     def verify_context(self, connection):
         verify_selected_knowledge()
-        return self.support.verify(connection) if self.support else {}
+        result = self.support.verify(connection) if self.support else {}
+        if self.work:
+            result.update(self.work.verify(connection))
+        return result
 
     async def create(self, **request):
         if self.call_id is not None:
             raise BusinessError("unknown_unresolved", "上一次模型调用结果待核对，请查看原会话。")
         tools = [tool["function"]["name"] for tool in request.get("tools") or []
                  if tool.get("type") == "function"]
-        if wants_simulation(self.context.user_message or ""):
-            messages = list(request["messages"])
-            if messages and messages[0]["role"] == "system" and isinstance(
-                messages[0].get("content"), str
-            ):
-                messages[0] = {
-                    **messages[0], "content": messages[0]["content"] + SIMULATION_INSTRUCTION,
-                }
-            else:
-                messages.insert(0, {"role": "system", "content": SIMULATION_INSTRUCTION})
-            request["messages"] = messages
         if self.support:
             # Keep private context outside the workspace's replay history and the stable prefix.
             await ordinary_store(self.support.session_id)
@@ -111,7 +105,7 @@ class WorkspaceEffects(StreamEffects):
         return result
 
     async def _run_loop(self, *, messages, state, checkpoint_boundary, scheduler=None):
-        host = AgentLoopHost(self, messages, state, checkpoint_boundary)
+        host = WorkspaceLoopHost(self, messages, state, checkpoint_boundary)
         outcome = await AgentLoop.stream(
             host,
             max_rounds=max(1, self.pipeline.effective_max_rounds(self.context)),
@@ -148,11 +142,23 @@ async def _effects(pipeline, context, stream, turn, settings):
             prior = (context.runtime.previous_model_turn or {}).get("tools") or []
             order = {item["function"]["name"]: i for i, item in enumerate(prior)}
             schemas.sort(key=lambda item: order.get(item["function"]["name"], len(order)))
-    support = None
-    if (context.active_capability in {None, "", "chat"} and context.session_id
+    support, work = None, None
+    ordinary = (context.active_capability in {None, "", "chat"} and context.session_id
             and pipeline._current_user_id() == LOCAL_ADMIN_ID
-            and not pipeline._is_partner_turn(context)
-            and DialogueSupport.requested(context.user_message)):
+            and not pipeline._is_partner_turn(context))
+    if ordinary:
+        work = await asyncio.to_thread(
+            WorkTurn.prepare, turn.database, settings, context.session_id,
+            model=pipeline.model, base_url=pipeline.base_url, api_key=pipeline.api_key,
+        )
+    pipeline.leornian_snapshots = work.snapshots() if work else {}
+    if (work and work.binding and context.allowed_builtin_tools is None
+            and pipeline._can_use_native_tool_calling()
+            and not work.facts.get("storage") == "internal"):
+        schemas = [*(schemas or []), work_schema()]
+    if wants_simulation(context.user_message or ""):
+        pipeline.leornian_snapshots["leornian.simulation"] = SIMULATION_INSTRUCTION
+    if ordinary and DialogueSupport.requested(context.user_message):
         try:
             support = await asyncio.to_thread(
                 DialogueSupport.prepare, turn.database, settings, context.session_id,
@@ -163,7 +169,7 @@ async def _effects(pipeline, context, stream, turn, settings):
             # Missing optional context does not block free conversation.
             support = None
     return WorkspaceEffects(
-        turn, support, pipeline=pipeline, context=context, stream=stream, enabled_tools=tools,
+        turn, support, work, pipeline=pipeline, context=context, stream=stream, enabled_tools=tools,
         tool_schemas=schemas, client=pipeline._build_openai_client(),
     )
 
@@ -185,7 +191,14 @@ async def reconcile_dialogues(database):
 
 
 def install_dialogue(database, settings):
+    from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
+
     install_workspace_knowledge()
+
+    def build_system(pipeline, *args, **kwargs):
+        result = AgenticLoopPipeline._build_system_prompt(pipeline, *args, **kwargs)
+        pipeline._runtime_snapshots.update(getattr(pipeline, "leornian_snapshots", {}))
+        return result
 
     async def run(pipeline, context, stream):
         turn = await asyncio.to_thread(
@@ -207,4 +220,5 @@ def install_dialogue(database, settings):
         finally:
             await asyncio.shield(asyncio.to_thread(turn.finish, status))
 
+    AgenticChatPipeline._build_system_prompt = build_system
     AgenticChatPipeline.run = run

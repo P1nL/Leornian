@@ -1,0 +1,174 @@
+import subprocess
+from uuid import UUID, uuid4
+
+import pytest
+from test_web_browser import workspace_home as workspace_home
+from test_workspace_models import saved_provider as saved_provider
+from test_workspace_models import select_course_flash
+
+from leornian.agent_runtime.collaboration import Collaboration
+from leornian.agent_runtime.dialogue import DialogueTurn
+from leornian.bootstrap.work_actions import WorkActions
+from leornian.modules.execution.work_operations import WorkAction, WorkOperations
+from leornian.platform.models import UserModels
+from leornian.shared_kernel.errors import BusinessError
+
+
+@pytest.fixture
+def project(database, saved_provider, session, tmp_path):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    path = tmp_path / "Ledger"
+    path.mkdir()
+    (path / "main.py").write_text("value = 21\n")
+    (path / ".env").write_text("offline-only")
+    work_id = UUID(client.post("/v1/host/open", json={"path": str(path)}).json()["id"])
+    thread = client.post(f"/v1/works/{work_id}/threads", json={}).json()["session_id"]
+    assert client.put(f"/v1/collaboration/context/{thread}", json={
+        "work_id": str(work_id),
+    }).status_code == 204
+    with database.transaction() as connection:
+        binding = UserModels(connection, settings).binding(session.actor, "tutor.v1")
+    actions = WorkActions(
+        database, settings, session.actor.id, thread, str(uuid4()), work_id, binding,
+    )
+    return client, path, actions
+
+
+def configure(client, thread, access, approval="ask"):
+    url = f"/v1/collaboration/sessions/{thread}?surface=work"
+    state = client.get(url).json()
+    result = client.patch(url, json={
+        "approval": approval, "access": access, "expected_revision": state["revision"],
+        "generation": state["generation"], "defaults_revision": state["defaults_revision"],
+    })
+    assert result.status_code == 200, result.text
+    return result.json()
+
+
+def execute(actions, row, answer=None):
+    return actions.execute(row["id"], answer, lambda *_: None, lambda: False)
+
+
+@pytest.mark.parametrize("access", ["read", "work", "extended"])
+@pytest.mark.parametrize("approval", ["ask", "existing"])
+def test_real_file_admission_and_replay_after_interrupted_summary(project, access, approval):
+    client, path, actions = project
+    configure(client, actions.session, access, approval)
+    edit = WorkAction(action="edit", path="main.py", original="21", text="42")
+    if access == "read" and approval == "existing":
+        with pytest.raises(BusinessError, match="已有权限"):
+            actions.prepare("edit", edit)
+        assert (path / "main.py").read_text() == "value = 21\n"
+        return
+    turn = DialogueTurn.start(actions.database, "test", actions.session, actions.turn, "chat")
+    first = turn.dispatch("fixture", "fixture", ["local_work"], "high")
+    turn.complete(first, {}, "tool_calls", 0.1)
+    row = actions.prepare("edit", edit)
+    assert bool(row["scope"]["permission"]) == (access == "read")
+    result = execute(actions, row, "仅此一次" if access == "read" else None)
+    assert (path / "main.py").read_text() == "value = 42\n"
+    turn.dispatch("fixture", "fixture", ["local_work"], "high")
+    turn.finish("failed")
+    with pytest.raises(BusinessError, match="核对"):
+        turn.dispatch("fixture", "fixture", ["local_work"], "high")
+    (path / "main.py").write_text("later edit")
+    receipt = client.get(f"/v1/host/operations/{row['id']}").json()
+    assert receipt["status"] == "completed" and receipt["result"] == result
+    assert execute(actions, actions.prepare("edit", edit)) == result
+    assert (path / "main.py").read_text() == "later edit"
+    with pytest.raises(BusinessError, match="变化"):
+        actions.prepare("edit", edit.model_copy(update={"text": "90"}))
+
+
+def test_recheck_approved_version_and_lifetime_on_each_effect(project):
+    client, path, actions = project
+    configure(client, actions.session, "read")
+    edit = WorkAction(action="edit", path="main.py", original="21", text="42")
+    row = actions.prepare("1", edit)
+    assert execute(actions, row, "改为只分析原因")["status"] == "declined"
+    assert (path / "main.py").read_text() == "value = 21\n"
+    row = actions.prepare("2", edit)
+    (path / "main.py").write_text("value = 21 * 2\n")
+    with pytest.raises(BusinessError, match="更新"):
+        execute(actions, row, "本次会话允许")
+    grants = f"/v1/host/works/{actions.work_id}/permissions"
+    assert client.get(grants, params={"session_id": actions.session}).json() == []
+    row = actions.prepare("3", edit)
+    execute(actions, row, "本次会话允许")
+    reverse = edit.model_copy(update={"original": "42", "text": "21"})
+    row = actions.prepare("4", reverse)
+    assert row["scope"]["permission"] is None
+    with actions.database.transaction() as connection:
+        controls = Collaboration(connection, actions.actor_id)
+        controls.end(actions.session, row["generation"])
+    with pytest.raises(BusinessError, match="改变"):
+        execute(actions, row)
+    configure(client, actions.session, "read")
+    row = actions.prepare("5", reverse)
+    assert row["scope"]["permission"]
+    execute(actions, row, "此作品始终允许")
+    with actions.database.transaction() as connection:
+        Collaboration(connection, actions.actor_id).end(actions.session, row["generation"])
+    configure(client, actions.session, "read", "existing")
+    row = actions.prepare("6", edit)
+    grant, = client.get(grants, params={"session_id": actions.session}).json()
+    assert grant["lifetime"] == "work"
+    assert client.delete(f"{grants}/{grant['id']}").status_code == 204
+    with pytest.raises(BusinessError, match="撤销"):
+        execute(actions, row)
+    assert (path / "main.py").read_text() == "value = 21 * 2\n"
+
+
+def test_model_context_and_search_exclude_private_configuration(project):
+    _, _, actions = project
+    for action in [WorkAction(action="tree"), WorkAction(action="search", text="offline-only")]:
+        result = execute(actions, actions.prepare(action.action, action))
+        assert ".env" not in str(result) and "offline-only" not in str(result)
+    read = actions.prepare("read", WorkAction(action="read", path=".env"))
+    assert execute(actions, read)["outcome"] == "failed"
+
+
+def test_running_grant_revocation_and_operation_cancellation(project):
+    _, _, actions = project
+    row = actions.prepare("terminal", WorkAction(action="terminal", text="Get-Date"))
+    claimed, _ = actions.claim(row["id"], "本次会话允许")
+    with actions.database.transaction() as connection:
+        records = WorkOperations(connection, actions.actor_id)
+        assert actions._active(connection, claimed)
+        grant, = records.grants(actions.work_id, row["generation"])
+        records.revoke(actions.work_id, grant.id)
+        assert not actions._active(connection, claimed)
+        records.finish(claimed["id"], "cancelled", {"outcome": "cancelled"})
+    second = actions.prepare("cancel", WorkAction(action="terminal", text="Get-Date"))
+    with actions.database.transaction() as connection:
+        WorkOperations(connection, actions.actor_id).cancel(second["id"])
+    assert execute(actions, second)["status"] == "cancelled"
+
+
+def test_git_uses_selected_files_and_preserves_other_staged_work(project):
+    _, path, actions = project
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=path, text=True).strip()
+
+    init = WorkAction(action="git_init")
+    assert not execute(actions, actions.prepare("init", init), "仅此一次")["existing"]
+    assert execute(actions, actions.prepare("reuse", init), "仅此一次")["existing"]
+    git("config", "--local", "user.name", "Test learner")
+    git("config", "--local", "user.email", "test@example.invalid")
+    (path / "pending.txt").write_text("unrelated")
+    git("add", "--", "pending.txt")
+    commit = WorkAction(action="git_commit", text="Implement ledger", paths=["main.py"])
+    row = actions.prepare("save", commit)
+    result = execute(actions, row, "仅此一次")
+    assert result["commit"] == git("rev-parse", "HEAD")
+    assert git("ls-tree", "--name-only", "HEAD") == "main.py"
+    assert git("diff", "--cached", "--name-only") == "pending.txt"
+    assert execute(actions, actions.prepare("save", commit)) == result
+    assert git("rev-list", "--count", "HEAD") == "1"
+    (path / "main.py").write_text("value = 22\n")
+    diff = execute(actions, actions.prepare("diff", WorkAction(action="git_diff")))
+    assert "+value = 22" in diff["output"]
+    history = execute(actions, actions.prepare("log", WorkAction(action="git_history")))
+    assert "Implement ledger" in history["output"]
