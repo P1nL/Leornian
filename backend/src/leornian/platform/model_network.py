@@ -97,7 +97,9 @@ class PinnedModelTransport(httpx.BaseTransport):
 class AsyncPinnedModelTransport(httpx.AsyncBaseTransport):
     def __init__(self, origin, destination, inner=None):
         self.origin, self.destination = origin, destination
-        self.inner = inner or httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+        # HTTPX retries only TCP/TLS establishment, before sending any HTTP bytes.
+        # Keep the pinned address and the caller's single overall deadline.
+        self.inner = inner or httpx.AsyncHTTPTransport(retries=2, trust_env=False)
 
     async def handle_async_request(self, request):
         pin_request(request, self.origin, self.destination)

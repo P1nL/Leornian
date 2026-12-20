@@ -40,6 +40,8 @@ class Exchange:
 
     def trace(self, name, _info):
         # httpcore's info may contain headers and stream objects. Only use known phase names.
+        if name == "connection.retry.started":
+            event("external_call.reconnect", phase=self.phase, duration_ms=elapsed_ms(self.started))
         if name.endswith(".started") and (phase := _PHASES.get(name.split(".")[-2])):
             self.phase = phase
             event("external_call.phase", level=logging.DEBUG, phase=phase,

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from leornian.agent_runtime.call_diagnostics import call_context
+from leornian.agent_runtime.call_diagnostics import Exchange, call_context
 from leornian.agent_runtime.contracts import StoredCall, TurnAccepted
 from leornian.agent_runtime.gateway import ChatCompletionsGateway, DeliveryUnknown
 from leornian.entrypoints.api import create_app
@@ -106,6 +106,52 @@ def test_connect_timeout_has_no_fabricated_http_response(log_lines):
     )
     assert "http_status" not in row and "headers_ms" not in row and "first_body_ms" not in row
     assert "secret provider context" not in str(row)
+
+
+def test_delayed_listener_connects_before_the_only_model_request(monkeypatch, log_lines):
+    sent = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            sent.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False) as server:
+        server.server_bind()
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        original = Exchange.trace
+
+        def trace(exchange, name, info):
+            original(exchange, name, info)
+            if name == "connection.retry.started" and thread.ident is None:
+                server.server_activate()
+                thread.start()
+
+        monkeypatch.setattr(Exchange, "trace", trace)
+        settings = Settings(
+            model_enabled=True, model_local_endpoint=True, model_network_guard=True,
+            model_base_url=f"http://127.0.0.1:{server.server_port}",
+            model_name="test", model_api_key="private-api-key",
+        )
+        gateway = ChatCompletionsGateway(settings)
+        policy = {"timeout_seconds": 10, "connect_timeout_seconds": 3, "response_bytes": 256}
+        try:
+            response = gateway.send(gateway.endpoint, {"model": "test"}, policy=policy)
+        finally:
+            if thread.ident is not None:
+                server.shutdown()
+                thread.join()
+    assert response.http_status == 200
+    assert len(sent) == 1
+    assert [log["phase"] for log in log_lines() if log["event"] == "external_call.reconnect"] == [
+        "tcp_connect",
+    ]
 
 
 def test_http_request_can_be_joined_to_run_without_logging_raw_paths_or_errors(log_lines):
