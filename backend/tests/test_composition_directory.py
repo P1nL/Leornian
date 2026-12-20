@@ -39,7 +39,7 @@ def bfs_composition():
 
 
 def test_directory_matches_all_31_existing_component_names_and_eight_categories():
-    text = (ROOT / "apps/librechat/component-catalog.mjs").read_text(encoding="utf-8")
+    text = (ROOT / "packages/course-ui/src/component-catalog.mjs").read_text(encoding="utf-8")
     frontend = set(re.findall(r"^\s{2}([A-Z][A-Za-z]+):", text, re.MULTILINE))
     assert frontend == {entry[0] for entry in COMPONENTS}
     assert len(frontend) == 31 and len({entry[1] for entry in COMPONENTS}) == 8

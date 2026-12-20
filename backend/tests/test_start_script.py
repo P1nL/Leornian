@@ -64,7 +64,7 @@ function pnpm {
     $global:LASTEXITCODE = 0
     if ($global:scenario -in @('frontend-only', 'acceptance') -and
         ($args -notcontains '--wait-backend' -or $args -notcontains $port)) {
-        throw 'Standalone web modes must wait for the selected backend and honor the requested web port.'
+        throw 'Standalone web modes must wait for the backend and honor the web port.'
     }
     $global:events.Add("pnpm-$($args[0])")
     if ($global:scenario -in @('frontend-failure', 'runner-reused-frontend-failure') -and
@@ -74,7 +74,7 @@ function pnpm {
 }
 
 function node {
-    if ($args[0] -ne 'apps/deeptutor/restore-local-owner.mjs') { throw 'Unexpected Node command.' }
+    if ($args[0] -ne 'apps/web/restore-local-owner.mjs') { throw 'Unexpected Node command.' }
     $global:LASTEXITCODE = 0
 }
 
@@ -159,7 +159,9 @@ $options = @{WebPort = $port}
 if ($Scenario -notin @('busy-port', 'backend-only')) { $listener.Stop() }
 if ($Scenario -eq 'frontend-only') { $options.Frontend = $true }
 if ($Scenario -eq 'acceptance') { $options.Acceptance = $true }
-if ($Scenario -eq 'backend-only') { $options = @{Backend = $true; SkipRunner = $true; BuildBackend = $true} }
+if ($Scenario -eq 'backend-only') {
+    $options = @{Backend = $true; SkipRunner = $true; BuildBackend = $true}
+}
 if ($Scenario -eq 'conflict') { $options = @{Frontend = $true; Backend = $true} }
 if ($Scenario -eq 'runner-reused-backend') { $options = @{Backend = $true} }
 if ($Scenario -eq 'build') { $options.Build = $true }
@@ -203,17 +205,21 @@ Write-Output ('TEST_RESULT=' + ($result | ConvertTo-Json -Compress -Depth 5))
                 "backend-up",
                 "pnpm-build",
                 "runner-start",
-                "pnpm-deeptutor:start",
+                "pnpm-web:start",
                 "runner-stop",
             ],
             None,
         ),
         ("busy-port", [], "Cannot listen on 127.0.0.1:"),
         ("frontend-only", ["pnpm-dev"], None),
-        ("acceptance", ["pnpm-deeptutor:acceptance"], None),
+        ("acceptance", ["pnpm-web:acceptance"], None),
         ("conflict", [], "Choose only one"),
         ("backend-only", ["docker-info", "backend-build", "backend-up"], None),
-        ("runner-reused-backend", ["docker-info", "config", "backend-up", "runner-start", "runner-lookup"], None),
+        (
+            "runner-reused-backend",
+            ["docker-info", "config", "backend-up", "runner-start", "runner-lookup"],
+            None,
+        ),
         ("skip", ["docker-info", "backend-up", "pnpm-dev"], None),
         ("missing-python", ["docker-info"], "Missing project Python"),
         ("missing-token", ["docker-info", "config"], "Configure LEORNIAN_RUNNER_TOKEN"),
@@ -310,5 +316,6 @@ def test_combined_startup(tmp_path, scenario, events, error):
     if scenario.startswith("runner-reused"):
         assert "Reusing this project's Runner: PID 56789" in completed.stdout
         if scenario != "runner-reused-backend":
-            assert "Existing Runner processes and backend services remain running." in completed.stdout
+            message = "Existing Runner processes and backend services remain running."
+            assert message in completed.stdout
         assert "runner-stop" not in result["events"]

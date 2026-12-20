@@ -70,7 +70,7 @@ def test_all_eight_endpoint_counters_agree_with_actual_shared_client_traces():
             {"id": "c", "x": 3, "y": 4},
         ]}, {}),
     ]
-    uri = (ROOT / "apps/librechat/algorithm-demos.mjs").as_uri()
+    uri = (ROOT / "packages/course-ui/src/algorithm-demos.mjs").as_uri()
     script = (
         f"import {{compositionAlgorithm}} from {json.dumps(uri)};"
         "let body='';for await(const chunk of process.stdin)body+=chunk;"

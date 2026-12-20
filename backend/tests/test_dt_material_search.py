@@ -9,11 +9,11 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_material_lifecycle import material_setup as material_setup
 from test_material_processing_retrieval import rag as rag
 from test_material_sources_and_goals import source_case as source_case
 from test_material_web import setup_search
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.agent_runtime.call_diagnostics import DeliveryUnknown
 from leornian.agent_runtime.repository import Runs

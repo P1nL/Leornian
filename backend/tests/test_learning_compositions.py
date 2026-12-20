@@ -10,7 +10,7 @@ from leornian.modules.tutor.composition_guidance import composition_guidance
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = json.loads(
-    (ROOT / "apps/librechat/composition-examples.json").read_text(encoding="utf-8")
+    (ROOT / "packages/course-ui/src/composition-examples.json").read_text(encoding="utf-8")
 )
 
 
@@ -76,6 +76,6 @@ def test_guidance_uses_the_current_schema_without_changing_tool_registry():
 
 def test_exported_schema_matches_backend():
     exported = json.loads(
-        (ROOT / "apps/librechat/composition-schema.json").read_text(encoding="utf-8")
+        (ROOT / "packages/course-ui/src/composition-schema.json").read_text(encoding="utf-8")
     )
     assert exported == LearningComposition.model_json_schema()

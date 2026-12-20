@@ -6,9 +6,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_goal_flow import event_id
 from test_material_lifecycle import material_setup as material_setup
+from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 from test_workspace_models import select_course_flash
 

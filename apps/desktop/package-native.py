@@ -27,7 +27,7 @@ def copy_tree(source, destination, excluded=()):
 
 def stage_bootstrap(destination):
     copy_tree(ROOT / "apps/desktop/native-bootstrap", destination)
-    source = ROOT / "apps/deeptutor/web"
+    source = ROOT / "apps/web"
     shutil.copy2(source / "leornian/leornian-logo.css", destination)
     (destination / "brand").mkdir(exist_ok=True)
     for name in ("leornian-owl-icon.png", "leornian-owl-loading.webp",
@@ -216,7 +216,7 @@ def frontend_runtime(destination, frontend):
     copy_tree(frontend, destination / "frontend")
     stage_bootstrap(destination / "frontend")
     for name in ("native-server.mjs", "native-messages.mjs", "native-reply-outcome.mjs"):
-        shutil.copy2(ROOT / "apps" / "librechat" / name, destination / name)
+        shutil.copy2(ROOT / "archive" / "librechat" / name, destination / name)
     (destination / "frontend.mjs").write_text(FRONTEND_LAUNCHER, encoding="utf-8")
 
 

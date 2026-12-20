@@ -23,15 +23,45 @@ def runner_rootfs(target):
         subprocess.run(["docker", "rm", container], check=True)
 
 
+def stage_frontend(standalone, destination):
+    """Ship the traced files without following pnpm links to the build workstation."""
+    product = standalone / "apps/web"
+    if not product.is_dir():
+        product = standalone
+    shutil.copytree(
+        product, destination,
+        ignore=shutil.ignore_patterns("node_modules", ".env*", ".git", "cache", "leornian-pane-*"),
+    )
+    dependencies = standalone / "node_modules"
+    store = dependencies / ".pnpm"
+    if not store.is_dir():
+        shutil.copytree(dependencies, destination / "node_modules")
+        return
+
+    # Next traces package files into the virtual store. Its Windows symlinks
+    # point to the source checkout and cannot be distributed with the app.
+    for modules in store.glob("*/node_modules"):
+        for entry in modules.iterdir():
+            packages = entry.iterdir() if entry.name.startswith("@") else (entry,)
+            for package in packages:
+                if package.is_symlink() or package.is_junction() or not package.is_dir():
+                    continue
+                target = destination / "node_modules" / package.relative_to(modules)
+                if target.exists():
+                    raise ValueError(f"Multiple versions in the standalone bundle: {target.name}")
+                shutil.copytree(package, target)
+
+
 def package(output, postgres, frontend, archive, ports):
     if os.name != "nt" or sys.version_info[:2] != (3, 12):
         raise SystemExit("Build with Windows and the project's Python 3.12 environment.")
     if output.exists() or not output.is_relative_to(ROOT / ".local"):
         raise SystemExit("Choose a new folder under .local; existing files are not replaced.")
+    product = frontend / "apps/web" if (frontend / "apps/web").is_dir() else frontend
     for file in (postgres / "bin/pg_ctl.exe", postgres / "bin/initdb.exe",
-                 postgres / "bin/postgres.exe", frontend / "server.js",
-                 frontend / ".next-leornian-native/BUILD_ID",
-                 frontend / "public/leornian-pane/index.html"):
+                 postgres / "bin/postgres.exe", product / "server.js",
+                 product / ".next-leornian-native/BUILD_ID",
+                 product / "public/leornian-pane/index.html"):
         if not file.is_file():
             raise SystemExit(f"Missing release input: {file}")
     values = ports.values()
@@ -60,13 +90,7 @@ def package(output, postgres, frontend, archive, ports):
                        excluded=("data", "pgAdmin*", "StackBuilder*"))
     (resources / "node").mkdir()
     shutil.copy2(shutil.which("node"), resources / "node/node.exe")
-    web = resources / "frontend"
-    web.mkdir()
-    for name in ("server.js", "package.json"):
-        shutil.copy2(frontend / name, web / name)
-    for name in ("node_modules", ".next-leornian-native", "public"):
-        packager.copy_tree(frontend / name, web / name,
-                           excluded=(".env*", ".git", "cache", "leornian-pane-dev-*"))
+    stage_frontend(frontend, resources / "frontend")
     if archive:
         shutil.copy2(archive, resources / "runner-rootfs.tar")
     else:
@@ -102,7 +126,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--postgres-root", type=Path, required=True)
     parser.add_argument("--frontend", type=Path, default=ROOT /
-                        ".local/upstream/DeepTutor-product/web/.next-leornian-native/standalone")
+                        "apps/web/.next-leornian-native/standalone")
     parser.add_argument("--runner-rootfs", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / ".local/windows-product")
     parser.add_argument("--api-port", type=int, default=8123)

@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_dt_model_protocols import responses_result, sse_response
 from test_generated_lessons import lesson_setup as lesson_setup
 from test_item_supply import authored_reply, blind, document, request_data, review
@@ -19,6 +18,7 @@ from test_material_lifecycle import material_setup as material_setup
 from test_material_processing_retrieval import prepare
 from test_material_processing_retrieval import rag as rag
 from test_tutor_runtime import setup_tutor as setup_tutor
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.agent_runtime.contracts import Receipt, RoleSpec
 from leornian.agent_runtime.gateway import ChatCompletionsGateway

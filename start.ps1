@@ -65,7 +65,7 @@ try {
         }
     }
     if ($Frontend -or $Acceptance) {
-        $webScript = if ($Acceptance) { 'deeptutor:acceptance' } else { 'dev' }
+        $webScript = if ($Acceptance) { 'web:acceptance' } else { 'dev' }
         & pnpm $webScript --port $WebPort --wait-backend
         if ($LASTEXITCODE -ne 0) { throw "Web frontend exited with an error on port $WebPort." }
         return
@@ -106,7 +106,7 @@ try {
         }
     }
 
-    & node 'apps/deeptutor/restore-local-owner.mjs'
+    & node 'apps/web/restore-local-owner.mjs'
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not read the existing local learning identity.'
     }
@@ -196,7 +196,7 @@ try {
     else {
         Write-Host 'Ctrl+C stops the web frontend. Existing Runner processes and backend services remain running.'
     }
-    $webScript = if ($Build) { 'deeptutor:start' } else { 'dev' }
+    $webScript = if ($Build) { 'web:start' } else { 'dev' }
     & pnpm $webScript --port $WebPort
     if ($LASTEXITCODE -ne 0) {
         throw "Web frontend exited with an error. Check the output above (including any port $WebPort conflict)."

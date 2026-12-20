@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 from test_course_material_engines import layout_pdf
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_material_files import pdf_bytes
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.entrypoints.workspace_knowledge import (
     install_workspace_knowledge,

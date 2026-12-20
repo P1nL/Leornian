@@ -3,8 +3,8 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_dt_model_protocols import responses_result, sse_response
+from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 
 from leornian.bootstrap.model_tests import ModelTestWorkflow

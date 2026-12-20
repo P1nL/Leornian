@@ -3,7 +3,7 @@ import json
 
 import httpx
 import pytest
-from test_deeptutor_browser import workspace_home as workspace_home
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.entrypoints.api import create_app
 from leornian.platform.config import Settings
@@ -95,12 +95,13 @@ def test_workspace_installs_remote_only_tool_in_current_and_reloaded_registries(
 ):
     from deeptutor.api.routers import tools
     from deeptutor.runtime.registry import tool_registry
-    from deeptutor.tools.builtin_specs import BUILTIN_TOOL_SPEC_BY_NAME
+    from deeptutor.tools.builtin_specs import BUILTIN_TOOL_SPEC_BY_NAME, BUILTIN_TOOL_SPECS
 
     monkeypatch.setattr(tool_registry, "_default_registry", None)
     monkeypatch.setattr(tool_registry, "_default_plugin_scope", None)
     monkeypatch.setattr(tools, "BUILTIN_TOOL_TYPES", tools.BUILTIN_TOOL_TYPES)
-    fetch_spec = BUILTIN_TOOL_SPEC_BY_NAME["web_fetch"]
+    # Another app in this test process may already have replaced the mutable registry.
+    fetch_spec = next(spec for spec in BUILTIN_TOOL_SPECS if spec.name == "web_fetch")
     monkeypatch.setitem(BUILTIN_TOOL_SPEC_BY_NAME, fetch_spec.name, fetch_spec)
     registry = tool_registry.get_tool_registry()
     assert not isinstance(registry.get("web_fetch"), WorkspaceWebFetchTool)

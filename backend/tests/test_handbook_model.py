@@ -3,8 +3,8 @@ from dataclasses import replace
 
 import httpx
 import pytest
-from test_deeptutor_browser import workspace_home as workspace_home
 from test_user_models import model_setup as model_setup
+from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 
 from leornian.bootstrap.handbook_model import handbook_binding, handbook_gateway

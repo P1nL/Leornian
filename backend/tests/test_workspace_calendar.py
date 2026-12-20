@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from test_deeptutor_browser import workspace_home as workspace_home
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.entrypoints.api import create_app
 from leornian.platform.config import Settings

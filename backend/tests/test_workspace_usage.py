@@ -13,7 +13,7 @@ from deeptutor.services.workspace import get_content_workspace_service
 from deeptutor.services.workspace.context import workspace_context
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
-from test_deeptutor_browser import workspace_home as workspace_home
+from test_web_browser import workspace_home as workspace_home
 
 from leornian.entrypoints.api import create_app
 from leornian.entrypoints.workspace_service_usage import _meter, _resolver

@@ -1,5 +1,5 @@
-# A blank context line in a unified diff consists of one space.
-apps/deeptutor/*.patch text eol=lf whitespace=-blank-at-eol
+apps/web/** text=auto eol=lf
+packages/course-ui/** text=auto eol=lf
 
 # These files are copied into the Linux runner image from a Windows checkout.
 apps/desktop/windows-runner/start-engine text eol=lf
