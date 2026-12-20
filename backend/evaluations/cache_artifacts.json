@@ -1,0 +1,63 @@
+{
+  "py_stock": {
+    "request": "我想自己做题。请把题库里的单选练习《货架筛选》做成能点选、提交和查看反馈的工件，只给这一题，先别告诉我答案。",
+    "component": "ChoiceAnswer", "slot": "practice_1", "allow_native_choice": true,
+    "answer": {"selected_key": "A"}, "correct": false,
+    "switch_to_demo": {
+      "request": "刚才那题我已经提交了。换成一个可逐步播放、能记录播放完成的演示工件，按原顺序逐个检查刚才列表中的四个元素，每步一个，帮我看清重复项怎么处理，不要再出题。每步文字以“值=”和这个元素的数字开头。",
+      "component": "StepPlayer", "min_steps": 4, "expected_values": [5, 1, 4, 1]
+    }
+  },
+  "java_fares": {
+    "request": "给我一个能编辑的 Java 代码工件，放入 double price = 225 / 100; 让我自己改。只需要编辑区，先别改好，也不用运行。",
+    "component": "CodeEditor", "code": "double price = 225 / 100;",
+    "question": "我还没改。为什么这里接收结果的是 double，除法还是会丢掉小数？请对照刚才那行讲。"
+  },
+  "sql_sales": {
+    "request": "请给我可逐步播放、能记录完成的演示工件。用至少三步展示 WHERE qty > 0 如何筛选 2、0、NULL，每一步看一条记录。",
+    "component": "StepPlayer", "min_steps": 3
+  },
+  "math_scale": {
+    "request": "请打开题库《换算步骤》这一题，让我在工件里拖动各步排序并提交。只给这道练习，不要先说正确顺序。",
+    "component": "OrderingAnswer", "slot": "practice_2",
+    "answer": {"type": "ordering", "ordered_ids": ["b", "c", "a"]}, "correct": true
+  },
+  "en_cafe": {
+    "request": "做一张可播放并能记录完成的时序图工件。顾客点茶、店员问堂食还是外带、顾客选择外带，用英语展示这三次对话。",
+    "component": "SequenceDiagram", "min_steps": 3
+  },
+  "general_light": {
+    "request": "想看一步步演示影子形成的工件，至少三步，能播放到最后并确认完成。按开灯、放纸片、拿走纸片的顺序来。",
+    "component": "StepPlayer", "min_steps": 3
+  },
+  "py_logs": {
+    "request": "请把题库练习《整理站名》放进工件，让我输入预测的输出并提交。只给这一题，别替我运行或作答。",
+    "component": "TextAnswer", "slot": "practice_1",
+    "answer": {"type": "prediction", "text": "西 站|7"}, "correct": true
+  },
+  "java_queue": {
+    "request": "我想练习逐行找错。只给题库里的《比较内容》这一题，用可以选中代码行、写理由并提交的工件。",
+    "component": "LineRangeAnswer", "slot": "practice_1",
+    "answer": {"type": "line_review", "annotations": [{"line": 3, "reason": "应按字符串内容比较。"}]},
+    "correct": true
+  },
+  "sql_library": {
+    "request": "用一句话告诉我，为什么图书表放在 LEFT JOIN 左边可以保留没借过的书？这次只用文字解释，不要打开工件或出题。",
+    "component": null
+  },
+  "math_data": {
+    "request": "请在可提交的多选工件里打开《保留观测》这道题。我想自己选哪些数据要保留，别提前讲答案。",
+    "component": "ChoiceAnswer", "slot": "practice_2",
+    "answer": {"type": "multiple", "selected_ids": ["a", "b"]}, "correct": false
+  },
+  "en_notes": {
+    "request": "只给我题库的《找出时间》，用能多选并查看反馈的练习工件，让我先选一遍。",
+    "component": "ChoiceAnswer", "slot": "practice_1",
+    "answer": {"type": "multiple", "selected_ids": ["c", "b"]}, "correct": true
+  },
+  "general_archive": {
+    "request": "我想独立完成《保留限定词》这道简答练习。请用工件让我写完再对照参考答案，不需要自动判对错。",
+    "component": "TextAnswer", "slot": "practice_1",
+    "answer": {"type": "short", "text": "少了‘约’，把估计的年份写成了确定年份。"}, "correct": null
+  }
+}

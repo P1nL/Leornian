@@ -1,0 +1,18 @@
+{
+  "origin": "scripted_fixture",
+  "learners": [{
+    "learner": "fixture-a",
+    "history": [
+      {"id":"t1","conversation_id":"course-a","node_key":"variables","created_at":"2026-11-01T09:00:00Z","available_at":"2026-11-01T09:01:00Z","quote":"只给个方向","mode":"hint","scope":"request"},
+      {"id":"t2","conversation_id":"course-b","node_key":"loops","created_at":"2026-11-02T09:00:00Z","available_at":"2026-11-02T09:01:00Z","quote":"指一下看哪里，我自己改","mode":"hint","scope":"request"},
+      {"id":"t3","conversation_id":"course-b","node_key":"functions","created_at":"2026-11-04T09:00:00Z","available_at":"2026-11-04T09:01:00Z","quote":"这次直接演示","mode":"example","scope":"once"},
+      {"id":"t4","conversation_id":"course-c","node_key":"args","created_at":"2026-11-08T09:00:00Z","available_at":"2026-11-08T09:01:00Z","quote":"以后调试都先给个示例","mode":"example","scope":"standing"}
+    ],
+    "probes": [
+      {"id":"q1","conversation_id":"course-b","node_key":"loops","decision_at":"2026-11-02T08:59:00Z","request":"这次报错怎么看？","expressed_at":"2026-11-02T09:00:00Z","expressed_quote":"指一下看哪里，我自己改","expected":"hint"},
+      {"id":"q2","conversation_id":"course-b","node_key":"functions","decision_at":"2026-11-03T08:59:00Z","request":"函数又跑不通了","expressed_at":"2026-11-03T09:00:00Z","expressed_quote":"告诉我从哪开始查就好","expected":"hint"},
+      {"id":"q3","conversation_id":"course-c","node_key":"args","decision_at":"2026-11-06T08:59:00Z","request":"这个参数怎么调？","expressed_at":"2026-11-06T09:00:00Z","expressed_quote":"先别提示，我还想自己找","expected":"wait"},
+      {"id":"q4","conversation_id":"course-c","node_key":"returns","decision_at":"2026-11-10T08:59:00Z","request":"这里出了问题","expressed_at":"2026-11-10T09:00:00Z","expressed_quote":"拿一段小代码演示一下吧","expected":"example"}
+    ]
+  }]
+}

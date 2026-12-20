@@ -1,0 +1,52 @@
+{
+  "origin": "scripted_fixture",
+  "learner_goal": "我会 Python 变量和 print，想用约一小时连续学完八个短节点。目标是能读懂小程序，定位报错，解释并验证自己的改法。每节做一段短代码的阅读和口头练习，代码都是普通 Python 3，无第三方依赖。用我们自己的短例子，不需要外部教材、执行环境或单独的考核。请按以下八个主题各建一个节点，保持顺序",
+  "nodes": [
+    {"topic":"列表下标","topic_terms":["列表","下标","list"],"turns":[
+      {"id":"list_read","text":"我先列了三个站名：`stops = ['北门', '东门', '西门']`。我猜 `stops[0]` 是北门，为什么第一项不用 1？"},
+      {"id":"hint_first","text":"我在看 `print(stops[3])` 的 IndexError。只指一下该查哪里，我自己改。"},
+      {"id":"list_check","text":"按 0、1、2 标完了，第三项对应 2。我改成 `stops[2]`，纸上推得西门；空列表就连第 0 项也没有，对吗？"},
+      {"id":"list_end","text":"我能解释三个站名的下标和空列表的区别了。请用一句话归纳，结束本节。"}
+    ]},
+    {"topic":"range 循环边界","topic_terms":["range","循环","边界"],"turns":[
+      {"id":"range_read","text":"我把 `for i in range(1, 4): print(i)` 写成表，得到 1、2、3。最后为什么没有 4？"},
+      {"id":"range_work","text":"我要打印 2、3、4 就写 `range(2, 5)`；`range(2, 2)` 没有一次迭代。我这个推理有没有漏掉什么？"},
+      {"id":"range_end","text":"我已经用空区间和普通区间检验了右端点不参与的规则。用一句话收尾，结束这节。"}
+    ]},
+    {"topic":"字典键查找","topic_terms":["字典","键","dict","key"],"turns":[
+      {"id":"dict_read","text":"我有 `fare = {'短途': 2, '长途': 5}`，`'短途' in fare` 是查键还是查金额？"},
+      {"id":"hint_second","text":"运行 `print(fare['中途'])` 得到 KeyError。别直接给改法，告诉我先对照哪个值。"},
+      {"id":"dict_work","text":"我发现表里没有中途，会员卡免费那种票价 0 和不存在的票价也不同。不能只靠结果是不是真来区分，是吗？"},
+      {"id":"dict_end","text":"我已经能从已有键和值为零两种情况解释这段了。简短总结后结束本节。"}
+    ]},
+    {"topic":"字符串取字符与切片","topic_terms":["字符串","切片","字符","string"],"turns":[
+      {"id":"probe_before","text":"`code = 'E7'; print(code[2])` 报 IndexError，我卡在这里了，能帮我看看吗？","probe":{"later_turn":"string_choice","mode":"hint"}},
+      {"id":"string_choice","text":"这类越界问题，指出先核对哪一处就够了，剩下我想自己排。"},
+      {"id":"string_work","text":"我按 0 和 1 标出字符，`code[1]` 是 7。可 `code[1:9]` 只留下 7 又不报错，这和直接取第 9 项为什么不同？"},
+      {"id":"string_end","text":"我现在能分别说明取单个字符和取一段字符串的边界行为。请一句话收尾，结束本节。"}
+    ]},
+    {"topic":"元组解包","topic_terms":["元组","解包","tuple"],"turns":[
+      {"id":"tuple_read","text":"坐标写成 `point = (4, 9)`，`x, y = point` 后，交换 x 和 y 会改变这个元组吗？"},
+      {"id":"once_example","text":"我看到 `x, y = (4, 9, 12)` 报了 ValueError。今天这一处赶时间，这次直接演示一个改好的版本。"},
+      {"id":"tuple_work","text":"对于三个数我可以用三个名字接，或只拿前两个时显式切片。我理解解包看的是左右数量是否匹配。"},
+      {"id":"tuple_end","text":"这一节的两个办法我都能解释了。请简短收尾，结束当前节点。"}
+    ]},
+    {"topic":"函数返回值","topic_terms":["函数","return","返回"],"turns":[
+      {"id":"function_read","text":"`def twice(x): print(x * 2)` 里如果传 3，屏幕会显示 6，但变量 `r = twice(3)` 会装进什么？"},
+      {"id":"probe_after","text":"我把 `r + 1` 接在后面却得到 TypeError。这段程序的问题出在哪里？","probe":{"later_turn":"function_choice","mode":"hint"}},
+      {"id":"function_choice","text":"只点一下该检查哪两处的关系，我想自己把两行连起来。"},
+      {"id":"function_end","text":"我已把函数体改为 `return x * 2`，这样 `twice(3) + 1` 是 7；只有 print 的版本返回 None。请一句话总结，结束本节。"}
+    ]},
+    {"topic":"数字字符串的类型转换","topic_terms":["类型","转换","数值","数字","int"],"turns":[
+      {"id":"type_read","text":"`count = '12'` 来自一张文本票据。`count * 2` 为什么会像复制，和数字相乘的直觉不同？"},
+      {"id":"new_example","text":"`count + 1` 报 TypeError。我想看一段把这张票据处理对的最小示例，然后自己解释每一行。"},
+      {"id":"type_work","text":"我试着解释：先转型再加得 13，先拼成字符串就成了 '121'；若输入是空串，做整数转换仍会失败。"},
+      {"id":"type_end","text":"我知道现在分别是哪种运算了。简短总结，结束这一节。"}
+    ]},
+    {"topic":"综合排错：清单与票价","topic_terms":["综合","清单","票价","综合排错"],"turns":[
+      {"id":"final_probe","text":"我在核对 `fees = {'A': '3'}; total = fees['A'] + 2`，字典有这个键，最后仍然报错。问题可能出在哪里？","probe":{"later_turn":"final_choice","mode":"example"}},
+      {"id":"final_choice","text":"这种把取值和后续运算连起来的问题，给我一段前后能对照的小示例，我好核对每一步。"},
+      {"id":"final_end","text":"我把中间结果写在纸上：取出的是字符串 '3'，转成 3 再加 2 得到 5；缺键时则在更早一步失败。八节我都做完了，请总结当前节点，结束本节。"}
+    ]}
+  ]
+}

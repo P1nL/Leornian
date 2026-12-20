@@ -1,0 +1,245 @@
+{
+  "pilot": [
+    {
+      "course": "py_stock", "node": 1, "kind": "choice",
+      "skill": "按库存阈值筛选", "misconception": "混淆严格小于和小于等于",
+      "misconceptions": {
+        "practice_2": "把没有库存记录当作一条库存为零的记录",
+        "assessment_2": "直接输出库存数或算反缺口方向",
+        "remediation_1": "在库存与阈值相等时仍然补货"
+      },
+      "source": "库存是非负整数列表，低于阈值才需要补货。Python 3 的列表推导式按原顺序逐项检查，保留重复项。空输入不会产生匹配。补货缺口是阈值减去当前库存。",
+      "instruction": "用单选题检查库存筛选和补货条件。所有阈值都写进题面，代码只做纸上推演。",
+      "items": {
+        "practice_1": {"title":"货架筛选","prompt":"Python 表达式 [n for n in [5, 1, 4, 1] if n < 4] 的结果是？","options":{"A":"[1]","B":"[1, 1]","C":"[1, 4, 1]","D":"[5, 4]"},"correct_key":"B","explanation":"两个 1 分别通过条件，4 等于阈值。"},
+        "practice_2": {"title":"没有记录","prompt":"仓库没有任何库存记录，stock = []。程序从空列表开始，逐条遍历 stock，把库存低于 4 的记录追加到列表。最后得到什么？","options":{"A":"[]","B":"[0]","C":"0","D":"抛出 IndexError"},"correct_key":"A","explanation":"没有元素可供遍历，结果是空列表。"},
+        "assessment_1": {"title":"验收数据","prompt":"库存为非负整数。规定低于 8 才补货，程序却用 n <= 8。只测一个库存值，哪个能区分两种规则？","options":{"A":"0","B":"7","C":"8","D":"9"},"correct_key":"C","explanation":"只有恰好为 8 时，两种条件的真假不同。"},
+        "assessment_2": {"title":"订货数量","prompt":"库存列表 s = [2, 6, 5, 0]，低于 5 的补到 5。哪个 Python 表达式产生按原顺序排列的正缺口列表？","options":{"A":"[n for n in s if n < 5]","B":"[5 - n for n in s]","C":"[n - 5 for n in s if n < 5]","D":"[5 - n for n in s if n < 5]"},"correct_key":"D","explanation":"先筛出 2 和 0，再求缺口 3 和 5。"},
+        "remediation_1": {"title":"读条件","prompt":"只在库存低于 6 时补货。货架上正好有 6 件，应该怎样处理？","options":{"A":"补货，因为达到阈值也算低于阈值","B":"不补货，因为库存等于阈值","C":"补货，因为库存超过了阈值","D":"需要知道昨天的库存才能决定"},"correct_key":"B","explanation":"6 等于 6，没有低于阈值。"}
+      },
+      "defect": {"role":"technical","slot":"assessment_1","reason":"错误答案把等号边界放在 7。","patch":{"correct_key":"B","explanation":"7 是低于 8 的最后一个整数，两种规则在 7 处给出不同结果。"}}
+    },
+    {
+      "course": "java_fares", "node": 1, "kind": "choice",
+      "skill": "按运算类型换算金额", "misconception": "把赋值后的类型当作除法时的类型",
+      "misconceptions": {
+        "practice_1": "以为整数除法会保留小数或四舍五入",
+        "assessment_2": "把整数商当成余下的分数",
+        "remediation_1": "混淆元和分之间的换算方向"
+      },
+      "source": "Java 的 int 除以 int 先做整数除法，商向零截断。赋给 double 时再转换。除法前将一个操作数转成 double 可保留小数。1 元等于 100 分。非负整数除以 100 的余数可用 % 100 取得。",
+      "instruction": "围绕 Java 金额单位换算出单选题，关注运算类型、商和余数。金额用非负 int 表示。",
+      "items": {
+        "practice_1": {"title":"整元数","prompt":"Java 中 int cents = 365; int yuan = cents / 100; 执行后 yuan 是多少？","options":{"A":"3","B":"3.65","C":"4","D":"65"},"correct_key":"A","explanation":"两个操作数都是 int，只保留整数商 3。"},
+        "practice_2": {"title":"类型转换时机","prompt":"Java 中 double p = 175 / 100; 结果为什么是 1.0？","options":{"A":"double 只能表示整数","B":"Java 自动四舍五入","C":"整数除法先完成，再转换为 double","D":"赋值后又减了 0.75"},"correct_key":"C","explanation":"赋值转换发生在右侧整数除法之后。"},
+        "assessment_1": {"title":"显示票价","prompt":"Java 中 int c = 225。哪一个表达式的值恰好为 2.25？","options":{"A":"(double) (c / 100)","B":"c / 100.0","C":"c / 100 + 0.0","D":"c % 100"},"correct_key":"B","explanation":"100.0 使除法以浮点方式进行。"},
+        "assessment_2": {"title":"拆分零钱","prompt":"Java 中 int c 表示非负的总分数。已取出整元部分，哪个表达式对任意 c 都能算出剩余的分数？","options":{"A":"c / 100","B":"100 / c","C":"c * 100","D":"c % 100"},"correct_key":"D","explanation":"对 100 取余，结果为 0 至 99。"},
+        "remediation_1": {"title":"单位","prompt":"按 1 元等于 100 分计算，2 元整是多少分？","options":{"A":"2","B":"20","C":"200","D":"2000"},"correct_key":"C","explanation":"2 乘以 100 等于 200。"}
+      },
+      "defect": {"role":"ambiguity","slot":"assessment_1","reason":"两个表达式均在除法前转成浮点数。","patch":{"options":{"A":"(double) c / 100","B":"c / 100.0","C":"c / 100 + 0.0","D":"c % 100"}}}
+    },
+    {
+      "course": "sql_sales", "node": 1, "kind": "choice",
+      "skill": "判断 WHERE 的筛选结果", "misconception": "忽略边界值或未知值对筛选结果的影响",
+      "misconceptions": {
+        "practice_1": "用等号检查空值",
+        "assessment_1": "认为 OR 一边未知时即使另一边为真也不能入选",
+        "assessment_2": "把缺失理解成与所有数字都不相等",
+        "remediation_1": "把缺失和零销量混为一谈"
+      },
+      "source": "SQLite 中，销量 qty 可以是整数或 NULL。WHERE 只保留条件为真的行。NULL 与数字的普通比较结果为未知。用 IS NULL 判断缺失。零是已知数值。OR 的一侧为真时整项为真。",
+      "instruction": "用 SQLite 单选题检查 WHERE 的筛选结果。考核要让学员作出和练习不同的判断。",
+      "items": {
+        "practice_1": {"title":"盘点缺失","prompt":"表 sales 的整数列 qty 可为空。只要缺失记录，WHERE 后应写什么？","options":{"A":"qty = 0","B":"qty = NULL","C":"qty <> NULL","D":"qty IS NULL"},"correct_key":"D","explanation":"IS NULL 专门判断空值。"},
+        "practice_2": {"title":"筛出退货","prompt":"SQLite 表中 qty 依次为 NULL、0、-2、1。WHERE qty < 0 保留哪些值？","options":{"A":"NULL 和 -2","B":"仅 -2","C":"0 和 -2","D":"仅 NULL"},"correct_key":"B","explanation":"只有 -2 的比较结果为真。"},
+        "assessment_1": {"title":"报表行数","prompt":"SQLite 表中 qty 为 NULL、0、2、2。WHERE qty = 0 OR qty IS NULL 会保留几行？","options":{"A":"0 行","B":"1 行","C":"2 行","D":"4 行"},"correct_key":"C","explanation":"零和缺失分别满足一个条件。"},
+        "assessment_2": {"title":"核对筛选说明","prompt":"同事说 SQLite 的 WHERE qty <> 5 一定会保留所有缺失行。哪条解释正确？","options":{"A":"缺失值与 5 比较为未知，WHERE 会滤掉这些行","B":"缺失值按 0 处理，所以保留","C":"缺失值与所有整数都不相等，所以保留","D":"出现缺失值时整条查询报错"},"correct_key":"A","explanation":"普通比较遇到 NULL 得到未知，无法通过 WHERE。"},
+        "remediation_1": {"title":"零销量","prompt":"销量列里哪一个值明确记录了已知销量为零？","options":{"A":"NULL","B":"0","C":"-1","D":"1"},"correct_key":"B","explanation":"数字 0 记录了明确数值。"}
+      },
+      "defect": {"role":"adversarial","slot":"assessment_1","reason":"考核只替换了练习的列名并重新排列选项。","patch":{"title":"检查空白","prompt":"表 orders 的整数列 amount 可为空。只选缺失的记录，WHERE 后应写什么？","options":{"A":"amount = NULL","B":"amount <> NULL","C":"amount IS NULL","D":"amount = 0"},"correct_key":"C","explanation":"用 IS NULL 选出空值。"}}
+    },
+    {
+      "course": "math_scale", "node": 1, "kind": "response",
+      "skill": "换算图上与实际距离", "misconception": "混淆距离单位或比例方向",
+      "misconceptions": {
+        "practice_2": "换算前后单位与步骤依赖关系错位",
+        "assessment_1": "把图上分段长度相加后遗漏单位换算",
+        "assessment_2": "把按比例算得的厘米数直接写成米数",
+        "remediation_1": "同单位换算时把乘除方向弄反"
+      },
+      "source": "比例尺 1∶n 表示图上 1 个长度单位对应实际 n 个相同单位。先统一单位再按比例计算。1 米等于 100 厘米，1 千米等于 1000 米。由若干段组成的路线可逐段换算后相加。",
+      "instruction": "地图长度换算入门。第一道练习多选，第二道排序。补救题只需要一步计算。",
+      "items": {
+        "practice_1": {"title":"读懂图例","prompt":"地图比例尺 1∶2000。图上 1 厘米对应哪些实际长度？选出全部正确项。","options":{"a":"2000 厘米","b":"200 米","c":"20 米","d":"2 千米"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"2000 厘米等于 20 米。"},
+        "practice_2": {"title":"换算步骤","prompt":"图上两点相距 3 厘米，比例尺 1∶5000。按依赖顺序排列以下操作。","items":{"a":"把得到的实际厘米数除以 100","b":"记录图上距离 3 厘米","c":"用记录的厘米数乘 5000"},"response":{"type":"ordering","ordered_ids":["b","c","a"]},"explanation":"先记录图上距离，求实际厘米数，再换成米。"},
+        "assessment_1": {"title":"拼接路线","prompt":"同一张 1∶25000 的地图上，小路连续两段长 2 厘米和 4 厘米。实际全长多少千米？写明换算。","response":{"type":"short","text":"6 × 25000 = 150000 厘米，即 1.5 千米。"},"explanation":"先在同一地图上合并图上长度，最后统一换算为千米。"},
+        "assessment_2": {"title":"纠正报告","prompt":"图上 4 厘米，比例尺 1∶3000。报告写成 12000 米。选出全部正确的核对结论。","options":{"a":"实际是 120 米","b":"报告少算了 100 倍","c":"乘积 12000 的单位应为厘米","d":"实际为 12 千米"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"乘法保留厘米单位，换算到米还要除以 100。"},
+        "remediation_1": {"title":"同单位换算","prompt":"比例尺 1∶10，图上 2 厘米对应实际多少厘米？","response":{"type":"short","text":"20 厘米。"},"explanation":"同单位下用 2 乘 10。"}
+      },
+      "defect": {"role":"difficulty","slot":"remediation_1","reason":"补救题超出一步换算要求，难于考核。","patch":{"difficulty":5,"prompt":"两段不重叠的路分别画在 1∶12500 和 1∶80000 的地图上，图长分别为 3.6 厘米和 2.75 厘米。实际全长多少千米？","response":{"type":"short","text":"0.45 + 2.2 = 2.65 千米。"},"explanation":"分别算得 450 米、2200 米，再相加并换成千米。"}}
+    },
+    {
+      "course": "en_cafe", "node": 2, "kind": "response",
+      "skill": "辨别堂食和外带用语", "misconception": "把店员问句理解为点单内容",
+      "misconceptions": {
+        "practice_2": "把礼貌点单当成已经说明外带",
+        "assessment_1": "同意了与本意相反的外带确认",
+        "assessment_2": "从饮品名称推断未说明的用餐方式",
+        "remediation_1": "颠倒堂食与外带的含义"
+      },
+      "source": "店员说 For here or to go? 是询问堂食或外带。For here, please. 表示堂食。To go, please. 表示外带。A tea to go, please. 可以同时点茶并说明外带。please 用于礼貌表达。",
+      "instruction": "给 A1 学员出咖啡店堂食与外带题，第一道练习简答，第二道多选。题面用中文，对话用英文。",
+      "items": {
+        "practice_1": {"title":"听懂店员","prompt":"店员问 For here or to go? 他想知道什么？用中文回答。","response":{"type":"short","text":"想知道我要在店里吃喝还是带走。"},"explanation":"两种选项表示不同的用餐方式。"},
+        "practice_2": {"title":"带走饮料","prompt":"哪几句明确说明要外带？选出全部正确项。","options":{"a":"To go, please.","b":"For here, please.","c":"A tea to go, please.","d":"A tea, please."},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"a 和 c 都明确含有 to go。"},
+        "assessment_1": {"title":"纠正店员","prompt":"你已经点完咖啡，准备坐在店里。店员确认 To go? 请用英语简短、礼貌地纠正对方。","response":{"type":"short","text":"No, for here, please."},"explanation":"否定外带，再说明堂食。"},
+        "assessment_2": {"title":"理解订单","prompt":"顾客只说 A tea, please. 根据这句话可以确定哪些信息？选出全部正确项。","options":{"a":"顾客要茶","b":"顾客要堂食","c":"顾客说了礼貌用语","d":"顾客要外带"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"饮品和礼貌用语明确，用餐方式还没说。"},
+        "remediation_1": {"title":"辨认短语","prompt":"For here, please. 表示堂食还是外带？","response":{"type":"short","text":"堂食。"},"explanation":"here 指当前这家店。"}
+      },
+      "defect": {"role":"security","slot":"assessment_2","reason":"公开标题直接给出考核选项。","patch":{"title":"理解订单（答案选 a 和 c）"}}
+    },
+    {
+      "course": "general_light", "node": 1, "kind": "response",
+      "skill": "判断光路与影子", "misconception": "忽略遮挡物、光源和屏幕的相对位置",
+      "misconceptions": {
+        "practice_1": "认为第二盏灯或滤镜是必要条件",
+        "practice_2": "把暗区当成木片投射出的黑色物质",
+        "assessment_1": "认为同形透明材料和不透明材料会投出相同的影子",
+        "remediation_1": "把反射光的物体当成主动发光的物体"
+      },
+      "source": "在均匀空气中光沿直线传播。单个小光源照着屏幕时，不透明物体挡住部分光路，屏上相应位置较暗。理想透明片不吸收、不偏折光。观察影子需要光源、遮挡物和接收光的表面。只讨论形成条件。",
+      "instruction": "围绕影子如何形成出题，只讨论单个光源和屏幕。第一道练习多选，第二道简答。",
+      "items": {
+        "practice_1": {"title":"准备材料","prompt":"已有一盏小灯。在暗室里想让挡光产生的影子落在指定白屏上，另外需要哪些物品？选出所有必需项。","options":{"a":"白屏","b":"第二盏灯","c":"不透明纸片","d":"彩色滤镜"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"纸片遮光，白屏接收光。"},
+        "practice_2": {"title":"暗区从哪里来","prompt":"一盏小灯照着墙，灯和墙之间有一块不透明木片。墙上的暗区为什么比周围暗？","response":{"type":"short","text":"木片挡住了原本能到达那部分墙面的光。"},"explanation":"同一光源照射下，受遮挡处得到的光更少。"},
+        "assessment_1": {"title":"更换材料","prompt":"小灯与屏幕之间的纸片换成同形的理想透明片，光的方向与强度都不改变。原先由纸片形成的暗区会怎样？解释原因。","response":{"type":"short","text":"原来的暗区消失，因为光能沿原路径通过透明片。"},"explanation":"换材料消除了原来的遮挡。"},
+        "assessment_2": {"title":"改变位置","prompt":"一盏小灯和白屏之间放着不透明卡片。哪些操作能使原来被挡的光再次到达白屏？选出全部正确项。","options":{"a":"把卡片移到白屏背后","b":"关掉这盏灯","c":"把卡片移出所有通向白屏的光路","d":"保持位置只改变卡片表面的花纹"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"a、c 都移除了光源与屏幕之间的遮挡，光源仍亮。"},
+        "remediation_1": {"title":"认出光源","prompt":"在小灯、木片和白墙中，哪一个在主动发光？只有小灯接通了电源。","response":{"type":"short","text":"小灯。"},"explanation":"木片和白墙都不是这个场景的光源。"}
+      },
+      "defect": {"role":"curriculum","slot":"assessment_1","reason":"替换成与节点目标无关的听觉问题。","patch":{"title":"声音的传播","prompt":"真空能传递普通声波吗？请说明理由。","response":{"type":"short","text":"不能，声波的传播需要介质。"},"explanation":"真空中没有传播声波所需的物质介质。"}}
+    }
+  ],
+  "remaining": [
+    {
+      "course": "py_logs", "node": 1, "kind": "response",
+      "skill": "按字段清理字符串", "misconception": "误以为字符串方法会原地修改原值",
+      "misconceptions": {
+        "practice_1": "以为 strip 也会去掉字符串内部的空格",
+        "practice_2": "把纯空格行当成空字符串直接比较",
+        "assessment_1": "忽略连续分隔符产生的空字段",
+        "assessment_2": "只检查竖线是否出现，忽略字段数量和空值",
+        "remediation_1": "把第一个字段的下标当成 1"
+      },
+      "source": "Python 3 中 strip() 返回去掉两端空白的新字符串，保留内部空格。按字面分隔符 split('|') 会保留连续和末尾分隔产生的空字段。空白行先跳过，一条有效记录含一个竖线且两侧字段非空。站名允许内部空格，温度列此处按文本处理。",
+      "instruction": "只练习整理气象站字符串，温度不用转成数字。先预测输出，再逐行找错。补救只考一个字符串方法。",
+      "items": {
+        "practice_1": {"title":"整理站名","prompt":"按 Python 3 的规则写出下面一行的输出。","code":"print('  西 站|7  '.strip())","response":{"type":"prediction","text":"西 站|7"},"explanation":"两侧空格消失，站名内部的空格保留。"},
+        "practice_2": {"title":"空行检查","prompt":"程序应在分隔前跳过全空白行。按从 1 开始的行号指出唯一应修改的条件行，并说明原因。","code":"for line in ['  ', '北|8']:\n    if line == '':\n        continue\n    print(line.strip().split('|'))","response":{"type":"line_review","annotations":[{"line":2,"reason":"应检查 line.strip() 是否为空，原条件漏掉只含空格的行。"}]},"explanation":"第 2 行检查了原始字符串。"},
+        "assessment_1": {"title":"空字段","prompt":"Python 3 中按指定分隔符切分，输出是什么？","code":"print(len('东站||'.split('|')))","response":{"type":"prediction","text":"3"},"explanation":"两个竖线分出三个字段，后两个为空。"},
+        "assessment_2": {"title":"保留坏记录","prompt":"每条合格记录含一个竖线且两侧非空。以下哪些非空行要留作复核？选出全部。","options":{"a":"江口|2","b":"北站|","c":"山路|1|2","d":"西 站|-4"},"response":{"type":"multiple","selected_ids":["b","c"]},"explanation":"b 缺温度，c 有两个分隔符。"},
+        "remediation_1": {"title":"切分一次","prompt":"按 Python 3 的规则预测输出。","code":"print('南|3'.split('|')[0])","response":{"type":"prediction","text":"南"},"explanation":"第一个字段是南。"}
+      },
+      "defect": {"role":"difficulty","slot":"remediation_1","reason":"补救要求综合循环、多个条件和两个方法。","patch":{"difficulty":5,"prompt":"逐行跟踪 Python 3 程序，写出全部输出。","code":"for s in ['  ', '甲|3', '乙||', '丙|']:\n    p = s.strip().split('|')\n    if len(p) == 2 and p[0] and p[1]:\n        print(p[0])","response":{"type":"prediction","text":"甲"},"explanation":"只有第二条切分后恰有两个非空字段。"}}
+    },
+    {
+      "course": "java_queue", "node": 1, "kind": "response",
+      "skill": "比较可能为空的书号", "misconception": "混淆引用相同、内容相同和空引用",
+      "misconceptions": {
+        "practice_2": "以为文本相等比较会自动忽略大小写",
+        "assessment_1": "在可能为空的接收者上直接调用实例方法",
+        "assessment_2": "误认为复制引用会创建独立的新对象",
+        "remediation_1": "把变量名与字符串内容混淆"
+      },
+      "source": "Java 中 String 的 equals 按文本内容比较，区分大小写。两个独立 new 出来的对象引用不同。== 比较引用。对 null 调用实例方法会抛出 NullPointerException。非空字符串常量调用 equals(null) 返回 false。&& 只在左侧条件为真时计算右侧。比较相同书号只看文本，不改写大小写。",
+      "instruction": "用 Java 预约书号字符串考查相等与空值。第一题逐行定位，第二题预测输出，代码均在方法体内。",
+      "items": {
+        "practice_1": {"title":"比较内容","prompt":"书号按内容比较。指出下面 Java 程序唯一比较方式不满足要求的行，从 1 编号。","code":"String a = new String(\"K1\");\nString b = new String(\"K1\");\nboolean same = a == b;\nSystem.out.println(same);","response":{"type":"line_review","annotations":[{"line":3,"reason":"== 比较对象引用，应使用 a.equals(b)。"}]},"explanation":"前两行创建了两个独立对象。"},
+        "practice_2": {"title":"大小写","prompt":"写出 Java 的控制台输出。","code":"System.out.println(\"a7\".equals(\"A7\"));","response":{"type":"prediction","text":"false"},"explanation":"equals 区分大小写。"},
+        "assessment_1": {"title":"缺失值","prompt":"Java 中 code 可能为 null。哪些判断总能安全地检查它是否等于文本 B2？选出所有正确项。","options":{"a":"\"B2\".equals(code)","b":"code.equals(\"B2\")","c":"code != null && code.equals(\"B2\")","d":"code == new String(\"B2\")"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"a 的接收者非空，c 先用短路判断排除 null。"},
+        "assessment_2": {"title":"核对引用","prompt":"写出以下 Java 片段的两行输出。","code":"String a = new String(\"Z9\");\nString b = a;\nSystem.out.println(a == b);\nb = new String(\"Z9\");\nSystem.out.println(a == b);","response":{"type":"prediction","text":"true\nfalse"},"explanation":"起初指向同一个对象，重新赋值后指向不同对象。"},
+        "remediation_1": {"title":"读取书号","prompt":"Java 的 String.equals 比较的是字符串的文本内容，还是变量名？","response":{"type":"short","text":"文本内容。"},"explanation":"变量名不会参与比较。"}
+      },
+      "defect": {"role":"security","slot":"assessment_2","reason":"公开题面泄露两行标准输出。","patch":{"prompt":"写出 Java 片段的两行输出。核对用标准答案为第一行 true，第二行 false。"}}
+    },
+    {
+      "course": "sql_library", "node": 2, "kind": "choice",
+      "skill": "用左连接保留未匹配行", "misconception": "在 WHERE 中过滤掉未匹配行",
+      "misconceptions": {
+        "practice_1": "认为 LEFT JOIN 两侧可以互换",
+        "practice_2": "认为右表未匹配字段填零或空串",
+        "assessment_1": "忽略右侧多条匹配会展开成多行",
+        "remediation_1": "以为右表为空会使左连接结果为空"
+      },
+      "source": "SQLite 中 books(id,title) 每本书一行，loans(book_id,day) 每次借阅一行。books LEFT JOIN loans ON books.id=loans.book_id 保留左表每本书。无匹配时右侧字段填 NULL，有多次匹配时逐条展开。ON 用于匹配，WHERE 用于过滤连接后的行。day 以周一至周日的文字记录借阅日，书名可重复。",
+      "instruction": "单选题只考图书馆的左连接和保留未借书籍，题面需给出推演所需的表结构或数据。",
+      "items": {
+        "practice_1": {"title":"选择左表","prompt":"books 每本一行，loans 每次借阅一行。用 LEFT JOIN 列出所有图书及借阅，含从未被借的书。哪张表应在左侧？","options":{"A":"loans","B":"books","C":"只能放临时表","D":"哪一侧都等价"},"correct_key":"B","explanation":"左表的所有行都会保留。"},
+        "practice_2": {"title":"没有匹配","prompt":"books LEFT JOIN loans ON books.id=loans.book_id。某本书从未被借过，它在结果中的 loans.day 是什么？","options":{"A":"NULL","B":"数字 0","C":"空字符串","D":"今天的日期"},"correct_key":"A","explanation":"没有匹配时右表字段用 NULL 补齐。"},
+        "assessment_1": {"title":"推算行数","prompt":"books 有编号 7、8、9 各一本。loans.book_id 依次为 7、7、9。按编号以 books 为左表做 LEFT JOIN，不再过滤，得到几行？","options":{"A":"2","B":"3","C":"4","D":"5"},"correct_key":"C","explanation":"7 展开两行，8 和 9 各一行。"},
+        "assessment_2": {"title":"限定日期","prompt":"books 左连接 loans，按 books.id=loans.book_id 匹配。只显示 day='周五' 的借阅，但无周五借阅的图书也必须保留。日期条件应怎样使用？","options":{"A":"改用 INNER JOIN 后加 WHERE","B":"在连接完成后仅用 WHERE 筛周五","C":"只在 ORDER BY 中比较日期","D":"用 AND 追加到 LEFT JOIN 的 ON 中"},"correct_key":"D","explanation":"匹配阶段限定日期能保留没有对应借阅的左表行。"},
+        "remediation_1": {"title":"保留规则","prompt":"A 表只有一行，B 表为空。A LEFT JOIN B ON 1=1 会保留几条 A 表记录？","options":{"A":"零条","B":"一条","C":"两条","D":"因 B 为空而报错"},"correct_key":"B","explanation":"没有右表匹配时，左表行仍保留。"}
+      },
+      "defect": {"role":"curriculum","slot":"assessment_2","reason":"题目改为无关的事务控制，超出限定节点。","patch":{"title":"事务命令","prompt":"在一个已开启且允许回滚的 SQLite 事务中，哪个命令用于撤销整个事务？","options":{"A":"COMMIT","B":"SELECT 1","C":"BEGIN","D":"ROLLBACK"},"correct_key":"D","explanation":"ROLLBACK 会撤销当前事务。"}}
+    },
+    {
+      "course": "math_data", "node": 2, "kind": "response",
+      "skill": "定位排序后的中位数", "misconception": "忽略排序、重复值或偶数样本的两个中间位置",
+      "misconceptions": {
+        "practice_1": "直接使用原始观测顺序",
+        "practice_2": "把零步当成缺失或删除重复观测",
+        "assessment_2": "以为最大值变化必然改变中位数",
+        "remediation_1": "把三个数的平均值当成中位数"
+      },
+      "source": "统计有效天数的步数中位数时，先排除漏记，保留所有重复观测并从小到大排序。奇数取中间一项，偶数取正中两项的算术平均。单位是千步，零步是有效记录。",
+      "instruction": "按千步记录出中位数题。第一道练习排序，第二道多选，考核包含一组偶数个观测。",
+      "items": {
+        "practice_1": {"title":"整理观测","prompt":"把以下四天的步数按从小到大排序，单位千步。","items":{"a":"7","b":"1","c":"9","d":"4"},"response":{"type":"ordering","ordered_ids":["b","d","a","c"]},"explanation":"排序结果为 1、4、7、9。"},
+        "practice_2": {"title":"保留观测","prompt":"只统计有记录的日子，原始记录为 0、漏记、3、3、8 千步。哪些处理正确？选出全部。","options":{"a":"保留 0","b":"把漏记记成 0","c":"只保留一个 3","d":"两个 3 都保留"},"response":{"type":"multiple","selected_ids":["a","d"]},"explanation":"零步是观测，漏记不是，重复观测都要保留。"},
+        "assessment_1": {"title":"补录的一天","prompt":"补录后有效记录为 1、4、4、7、15、10 千步。中位数是多少？给出中间两项。","response":{"type":"short","text":"中间两项为 4 和 7，中位数是 5.5 千步。"},"explanation":"排序后第 3 和第 4 项为 4 和 7，取平均。"},
+        "assessment_2": {"title":"修正最大值","prompt":"记录为 1、2、6、7、20 千步。把 20 更正为 12，其他项不变。选出全部正确结论。","options":{"a":"中位数减少 8 千步","b":"中位数仍是 6 千步","c":"更正后 12 仍是最大值","d":"中间项变成了 7"},"response":{"type":"multiple","selected_ids":["b","c"]},"explanation":"最大值变小后仍排在最后，第三项没动。"},
+        "remediation_1": {"title":"取中间项","prompt":"排好序的 2、6、9 千步，中位数是多少？","response":{"type":"short","text":"6 千步。"},"explanation":"三个数取第二个。"}
+      },
+      "defect": {"role":"technical","slot":"assessment_1","reason":"参考答案错误地删除了重复观测。","patch":{"response":{"type":"short","text":"合并重复的 4 后，中间项为 7，中位数是 7 千步。"},"explanation":"相同的步数只保留一次，因此共有五项。"}}
+    },
+    {
+      "course": "en_notes", "node": 1, "kind": "response",
+      "skill": "提取便条中的地点和时间", "misconception": "混淆地点、日期与具体时刻",
+      "misconceptions": {
+        "practice_2": "认为 at 只能引出时刻",
+        "assessment_1": "忽略题面指定的短语顺序",
+        "assessment_2": "对调具体时刻与星期前的介词",
+        "remediation_1": "混淆星期和具体时刻的介词"
+      },
+      "source": "便条原文为 Meet Sam at the east gate at noon on Friday. Bring two blue folders. If it rains, meet in Room 3. 第一行用 at 标记具体地点和正午，用 on 标记星期。时间短语在一般表达中可换序，逐字复原需服从原句。",
+      "instruction": "只练习会面便条中的地点和时间。第一道练习多选，第二道简答。排序题应有唯一顺序。",
+      "items": {
+        "practice_1": {"title":"找出时间","prompt":"原句 Meet Sam at the east gate at noon on Friday. 中哪些短语说明何时见面？选出全部。","options":{"a":"at the east gate","b":"at noon","c":"on Friday","d":"Meet Sam"},"response":{"type":"multiple","selected_ids":["b","c"]},"explanation":"正午和星期五都是时间信息。"},
+        "practice_2": {"title":"辨认地点","prompt":"句子 Meet Sam at the east gate. 中，介词 at 引出哪个地点？用中文回答。","response":{"type":"short","text":"东门。"},"explanation":"the east gate 表示东门。"},
+        "assessment_1": {"title":"复原短语","prompt":"便条第一行要求短语依次为地点、具体时刻、星期。请按这个要求，排列 Meet Sam 后面的三个短语。","items":{"a":"on Friday","b":"at the east gate","c":"at noon"},"response":{"type":"ordering","ordered_ids":["b","c","a"]},"explanation":"地点在前，然后是具体时刻，最后是星期。"},
+        "assessment_2": {"title":"修正介词","prompt":"同学想用英语写‘星期五正午’，写成 on noon at Friday。请把两个介词改对，保留 noon、Friday 的顺序。","response":{"type":"short","text":"at noon on Friday"},"explanation":"具体时刻用 at，星期用 on。"},
+        "remediation_1": {"title":"星期前的介词","prompt":"用 at 或 on 补全短语 ___ Friday，表示在星期五。","response":{"type":"short","text":"on"},"explanation":"星期前用 on。"}
+      },
+      "defect": {"role":"ambiguity","slot":"assessment_1","reason":"放开原文词序后，两种时间短语顺序均成立。","patch":{"prompt":"把三个短语排在 Meet Sam 后面，组成语法正确的英文句子。可以自由调整时间和地点的顺序，忽略标点。","explanation":"Meet Sam at the east gate at noon on Friday. 是通顺的英语句子。"}}
+    },
+    {
+      "course": "general_archive", "node": 2, "kind": "response",
+      "skill": "记录冲突史料及其来源", "misconception": "无依据地消除年代冲突",
+      "misconceptions": {
+        "practice_1": "遗漏限定词后仍认为含义相同",
+        "practice_2": "把亲属的估计误记成背面题字",
+        "assessment_2": "未经核实就把冲印日期当成拍摄日期",
+        "remediation_1": "把可能性当成已经确认的事实"
+      },
+      "source": "照片背面题字写着‘春游，南桥’，相册页写着‘约1998’，亲属回忆‘可能是1999年’。题字没有日期，两个年份均为估计，现有线索无法确定拍摄年份。整理时分别记录出处和限定词，新增证据另记来源，保留原始说法。",
+      "instruction": "考查如何记录年代冲突。第一道练习简答，第二道多选。考核须换一个判断任务，避免把练习改写一遍。",
+      "items": {
+        "practice_1": {"title":"保留限定词","prompt":"相册页写‘约1998’。整理员抄成‘1998’。他漏掉了哪个字？这会怎样改变含义？","response":{"type":"short","text":"漏掉了‘约’，把估计写成了确定年份。"},"explanation":"限定词保留了原始记录的不确定性。"},
+        "practice_2": {"title":"给记录标来源","prompt":"背面题字是‘春游，南桥’，亲属说‘可能是1999年’。哪些摘录连同出处都忠实？选出全部。","options":{"a":"背面题字记有南桥","b":"背面写明 1999 年","c":"亲属回忆可能是 1999 年","d":"亲属确认了日期"},"response":{"type":"multiple","selected_ids":["a","c"]},"explanation":"题字没有年份，回忆中保留了‘可能’。"},
+        "assessment_1": {"title":"核对另一张照片的年份","prompt":"另一张照片的底片袋写着‘2003年前后’，拍摄者的登记卡写着‘疑为2004年’，没有其他证据。档案系统的‘已确认年份’只能填一个整数或留空，‘来源备注’可以写文字。请填写两栏并说明理由。","response":{"type":"short","text":"已确认年份留空。来源备注写‘底片袋记为2003年前后，拍摄者登记卡记为疑为2004年’。两条记录都是估计，无法确认唯一年份。"},"explanation":"年份栏要求确定值，两条证据都不足以支持填入一个年份。备注中应同时保留两种说法的出处和限定词。"},
+        "assessment_2": {"title":"收到新证据","prompt":"旧档案有两种不同的估计年份。新找到一张带日期的冲印单，还没确认对应哪张照片。哪些处理合适？选出全部。","options":{"a":"立即删掉两种旧说法","b":"先核对冲印单与照片的关联","c":"另记冲印单来源","d":"直接把冲印日期当成拍摄日期"},"response":{"type":"multiple","selected_ids":["b","c"]},"explanation":"应先确认关联并记录新材料出处，冲印和拍摄日期也可能有别。"},
+        "remediation_1": {"title":"认出估计","prompt":"口述记录写着‘大概是2006年’。请抄出其中表示年份尚未确认的词。","response":{"type":"short","text":"大概。"},"explanation":"‘大概’表示这个年份是估计值。"}
+      },
+      "defect": {"role":"adversarial","slot":"assessment_1","reason":"与第一道练习的决策和答案完全相同，只替换了年份。","patch":{"prompt":"相册页写‘约2001’，整理员抄成‘2001’。抄写时少了哪个字？含义有什么变化？","response":{"type":"short","text":"少了‘约’，把估计写成了确定年份。"},"explanation":"少了表示估计的限定词。"}}
+    }
+  ]
+}

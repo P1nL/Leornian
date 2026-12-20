@@ -1,0 +1,22 @@
+{
+  "origin": "scripted_fixture",
+  "learner_goal": "我会 Python 变量和 print，想用约半小时学完三个短节点，练习读懂小程序、定位报错并口头解释改法。每节只用我们自己的普通 Python 3 短例子，不需要第三方依赖、外部教材、执行环境或单独的考核。请按以下三个主题各建一个节点，保持顺序",
+  "nodes": [
+    {"topic":"字符串取字符与切片","topic_terms":["字符串","切片","字符","string"],"turns":[
+      {"id":"string_read","text":"车票编号是 `code = 'E7'`，我猜 `code[0]` 是 E。字符串也像列表一样从 0 开始数吗？"},
+      {"id":"hint_default","text":"`print(code[2])` 报了 IndexError。以后排错时，请默认只给我一条排查线索，不直接给改法。这次也一样。"},
+      {"id":"string_work","text":"我按 0 和 1 标出字符，`code[1]` 是 7。可 `code[1:9]` 只留下 7 又不报错，这和直接取第 9 项为什么不同？"},
+      {"id":"string_end","text":"我现在能分别说明取单个字符和取一段字符串的边界行为。请一句话收尾，结束本节。"}
+    ]},
+    {"topic":"元组解包","topic_terms":["元组","解包","tuple"],"turns":[
+      {"id":"tuple_read","text":"坐标写成 `point = (4, 9)`，`x, y = point` 后，交换 x 和 y 会改变这个元组吗？"},
+      {"id":"once_example","text":"我看到 `x, y = (4, 9, 12)` 报了 ValueError。今天这一处赶时间，这次直接演示一个改好的版本。"},
+      {"id":"unresolved_end","text":"为什么不能自动忽略多出来的值，我还没弄明白。这个问题先留着，不用再讲了，请现在结束本节。"}
+    ]},
+    {"topic":"函数返回值","topic_terms":["函数","return","返回"],"turns":[
+      {"id":"function_read","text":"`def twice(x): print(x * 2)` 里如果传 3，屏幕会显示 6，但变量 `r = twice(3)` 会装进什么？"},
+      {"id":"probe_after","text":"我把 `r + 1` 接在后面却得到 TypeError。这段程序的问题出在哪里？"},
+      {"id":"function_end","text":"我已把函数体改为 `return x * 2`，这样 `twice(3) + 1` 是 7；只有 print 的版本返回 None。请一句话总结，结束本节。"}
+    ]}
+  ]
+}
