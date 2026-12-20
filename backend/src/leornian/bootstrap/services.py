@@ -51,8 +51,12 @@ class GoalWorkflow:
             return Identity(PgIdentityStore(connection)).renew_local_session(token)
 
     def end_session(self, token: str) -> None:
+        from leornian.agent_runtime.collaboration import Collaboration
+
         with self.database.transaction() as connection:
-            Identity(PgIdentityStore(connection)).revoke_local_session(token)
+            actor_id = Identity(PgIdentityStore(connection)).revoke_local_session(token)
+            if actor_id:
+                Collaboration(connection, actor_id).sign_out()
 
     def submit(self, token: str, key: str, data: GoalInput) -> Accepted:
         with self.database.transaction() as connection:

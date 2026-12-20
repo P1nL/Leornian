@@ -39,12 +39,13 @@ class PgIdentityStore:
             return None
         return Actor(id=row["id"], display_name=row["display_name"]), row["expires_at"]
 
-    def revoke_session(self, digest: str) -> None:
-        self.connection.execute(
+    def revoke_session(self, digest: str) -> UUID | None:
+        row = self.connection.execute(
             "UPDATE identity.sessions SET revoked_at = now() "
-            "WHERE token_digest = %s AND revoked_at IS NULL",
+            "WHERE token_digest = %s AND revoked_at IS NULL RETURNING actor_id",
             (digest,),
-        )
+        ).fetchone()
+        return row["actor_id"] if row else None
 
     def authenticate(self, digest: str) -> Actor | None:
         row = self.connection.execute(

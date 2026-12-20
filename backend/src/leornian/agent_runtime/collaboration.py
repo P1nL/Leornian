@@ -176,3 +176,13 @@ class Collaboration:
         ).fetchall()
         for row in rows:
             self.end(row["session_key"], row["generation"])
+
+    def sign_out(self):
+        self.connection.execute(
+            "DELETE FROM runtime.collaboration_sessions WHERE actor_id=%s", (self.actor_id,),
+        )
+        self.connection.execute(
+            "UPDATE runtime.user_waits SET status='cancelled',request=request-'continuation' "
+            "WHERE actor_id=%s AND status IN ('waiting','suspended','answered')",
+            (self.actor_id,),
+        )

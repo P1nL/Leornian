@@ -53,3 +53,18 @@ def test_work_context_never_moves_between_works(database, session):
         assert preferences.context("b") is None
         with pytest.raises(BusinessError, match="对应作品"):
             preferences.bind("a", WorkContext(work_id=uuid4()))
+
+
+def test_sign_out_expires_learner_sessions_and_waits_only(database, session, workflow):
+    from leornian.agent_runtime.user_waits import UserWait
+
+    other = workflow.create_session("Other learner")
+    first = UserWait(database, session.actor.id, "work", "turn", "choice")
+    second = UserWait(database, other.actor.id, "work", "other", "choice")
+    first.start("first", "approval", {"operation": str(uuid4())})
+    second.start("second", "approval", {"operation": str(uuid4())})
+    workflow.end_session(session.token)
+    workflow.end_session(session.token)
+    with pytest.raises(BusinessError, match="已结束"):
+        first.answer({"text": "仅此一次"})
+    assert second.pending()["status"] == "waiting"
