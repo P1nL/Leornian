@@ -84,7 +84,9 @@ class IndexStatus(Contract):
 def pgvector_available(connection):
     return connection.execute(
         "SELECT EXISTS(SELECT FROM pg_extension WHERE extname='vector') "
-        "AND to_regtype('vector') IS NOT NULL AS enabled"
+        "AND to_regtype('vector') IS NOT NULL "
+        "AND EXISTS (SELECT FROM pg_attribute WHERE attrelid='knowledge.material_chunks'::regclass "
+        "AND attname='exact_embedding' AND NOT attisdropped) AS enabled"
     ).fetchone()["enabled"]
 
 

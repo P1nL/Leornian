@@ -16,6 +16,10 @@ from leornian.shared_kernel.errors import BusinessError
 
 CHUNK_CHARS = 1200
 CONTEXT_CHARS = 16_000
+QUERY_FILLERS = frozenset(
+    "a an the and are as at be by can did do does for from how i in is it of on or should "
+    "that this to was were what when where which why with would".split()
+)
 
 
 def terms(text):
@@ -33,6 +37,18 @@ def index_terms(text):
     # Keep the full identifier and its words, including headings joined by PDF text extraction.
     separated = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|_+", " ", text)
     return " ".join(sorted(set(terms(text)) | set(terms(separated))))
+
+
+def lexical_query(query):
+    """De-emphasize question scaffolding while retaining exact API names and chapter titles."""
+    words = terms(query)
+    identifiers = re.findall(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+", query, flags=re.ASCII)
+    identifiers.extend(re.findall(r"(?<=\s)[A-Z][a-z]+\b(?= trait| class| type)", query))
+    identifiers.extend(re.findall(r"(?<!\w)--[a-z][a-z0-9-]+", query))
+    titles = re.findall(r"《([^《》\n]{1,120})》", query)
+    focus = terms(" ".join([*identifiers, *titles]))
+    meaningful = [word for word in words if word in focus or word not in QUERY_FILLERS]
+    return meaningful or words, focus
 
 
 def planning_evidence_rows(rows, query, *, engine="native"):
@@ -516,22 +532,23 @@ class Retrieval:
             (b.get("document_id", b["id"]), b.get("document_revision")): b["id"]
             for b in builds
         }.values())
-        query_terms = terms(query)
+        query_terms, focus = lexical_query(query)
         tsquery = " | ".join("'" + term + "'" for term in query_terms) or "'__empty__'"
-        source = (
+        projection = (
             "SELECT c.id,c.ordinal,c.block_id,c.span_start,c.span_end,c.text,c.content_digest,"
             "b.document_id,b.document_revision,v.title,v.source_url,"
             "db.source_page,db.section_path,db.ordinal AS document_ordinal "
-            "FROM knowledge.material_chunks c "
+        )
+        metadata = (
             "JOIN knowledge.material_index_builds b ON b.id=c.build_id "
             "JOIN knowledge.document_versions v ON v.document_id=b.document_id "
             "AND v.revision=b.document_revision "
             "JOIN knowledge.document_blocks db ON db.id=c.block_id "
-            "WHERE c.build_id=ANY(%s) AND c.text IS NOT NULL "
         )
+        scope = "WHERE c.build_id=ANY(%s) AND c.text IS NOT NULL "
         args = [ids]
         if binding:
-            source += (
+            scope += (
                 "AND EXISTS (SELECT FROM unnest(%s::uuid[],%s::int[],%s::int[]) "
                 "AS r(block_id,lo,hi) WHERE r.block_id=c.block_id AND r.lo<c.span_end "
                 "AND r.hi>c.span_start) "
@@ -540,12 +557,18 @@ class Retrieval:
                 [ref.block_id for ref in binding.refs], [ref.span.start for ref in binding.refs],
                 [ref.span.end for ref in binding.refs],
             ])
+        source = projection + "FROM knowledge.material_chunks c " + metadata + scope
         if not binding and engine in {"native", "llamaindex"}:
+            order = ""
+            params = [*args, tsquery]
+            if focus:
+                order = "(c.lexemes @@ plainto_tsquery('simple',%s)) DESC,"
+                params.append(" ".join(focus))
             rows = self.connection.execute(
                 source + "AND c.lexemes @@ to_tsquery('simple',%s) "
-                "ORDER BY (c.lexemes @@ plainto_tsquery('simple',%s)) DESC,"
+                f"ORDER BY {order}(c.lexemes @@ plainto_tsquery('simple',%s)) DESC,"
                 "ts_rank(c.lexemes,to_tsquery('simple',%s)) DESC,c.ordinal,c.id LIMIT %s",
-                [*args, tsquery, " ".join(query_terms), tsquery, limit],
+                [*params, " ".join(query_terms), tsquery, limit],
             ).fetchall()
         else:
             rows = self.connection.execute(source + "ORDER BY c.id", args).fetchall()
@@ -570,7 +593,8 @@ class Retrieval:
             lexical = [
                 row for row in rows
                 if wanted.intersection(index_terms(row["text"]).split())
-                or (not binding and wanted and wanted <= set(terms(" ".join(row["section_path"]))))
+                or (not binding and wanted
+                    and set(focus or wanted) <= set(terms(" ".join(row["section_path"]))))
             ]
         if engine != "native":
             from leornian.modules.knowledge.course_retrievers import rank
@@ -579,16 +603,24 @@ class Retrieval:
         semantic = []
         if vector is not None:
             # The parent vector ranks a bound slice. Only the permitted text leaves this method.
-            distance = (
-                "c.embedding::vector <=> %s::float8[]::vector"
-                if pgvector_available(self.connection)
-                else "(SELECT -sum(a*b)/nullif(sqrt(sum(a*a)*sum(b*b)),0) "
-                "FROM unnest(c.embedding,%s::float8[]) AS pairs(a,b))"
-            )
+            if len(vector) <= 16_000 and pgvector_available(self.connection):
+                eligible = "c.embedding_size=%s AND c.exact_embedding IS NOT NULL"
+                distance = "c.exact_embedding <=> %s::float8[]::vector"
+            else:
+                eligible = "cardinality(c.embedding)=%s"
+                distance = (
+                    "(SELECT -sum(a*b)/nullif(sqrt(sum(a*a)*sum(b*b)),0) "
+                    "FROM unnest(c.embedding,%s::float8[]) AS pairs(a,b))"
+                )
+            # Apply authorized scope before distance ranking. Resolve document metadata
+            # only for the small nearest set, preserving the same deterministic tie order.
             semantic = self.connection.execute(
-                source + "AND c.embedding IS NOT NULL AND cardinality(c.embedding)=%s "
-                "ORDER BY " + distance + " ASC,c.id DESC LIMIT %s",
-                [*args, len(vector), vector, limit],
+                "WITH nearest AS MATERIALIZED ("
+                f"SELECT c.id,{distance} AS distance FROM knowledge.material_chunks c "
+                + scope + f"AND {eligible} ORDER BY distance,c.id DESC LIMIT %s) "
+                + projection + "FROM nearest n JOIN knowledge.material_chunks c ON c.id=n.id "
+                + metadata + "ORDER BY n.distance,c.id DESC",
+                [vector, *args, len(vector), limit],
             ).fetchall()
             if binding:
                 semantic = self.bound_ranges(semantic, binding.refs)

@@ -29,6 +29,9 @@ def migrate(database_url: str, directory: Path | None = None) -> None:
             if connection.execute(
                 "SELECT 1 FROM platform.schema_migrations WHERE version = %s", (version,)
             ).fetchone():
+                if project_migrations and version == "0114":
+                    # The extension can be enabled after the original stock-PG migration.
+                    connection.execute(source.read_text(encoding="utf-8"))
                 continue
             connection.execute(source.read_text(encoding="utf-8"))
             connection.execute(

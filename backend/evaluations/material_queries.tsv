@@ -1,0 +1,161 @@
+source	line	query
+d2l-probability.md	54	为什么增加骰子投掷次数能估计真实概率？大数定律
+d2l-probability.md	256	概率论中 event 和样本空间有什么关系？
+d2l-probability.md	322	联合概率描述哪两个条件同时满足？
+d2l-probability.md	330	conditional probability 是哪个比率？
+d2l-probability.md	337	贝叶斯定理里怎么用 multiplication rule 展开 P(A,B)？
+d2l-probability.md	350	边际化的求和法则 sum rule
+d2l-probability.md	370	独立随机变量的联合分布与各自分布的乘积有什么联系？
+d2l-probability.md	476	用什么量衡量随机变量与期望值的偏差？
+d2l-linear-algebra.md	141	线性代数中向量长度与 dimension 的关系
+d2l-linear-algebra.md	164	如何用 shape 属性访问向量的长度？
+d2l-linear-algebra.md	248	矩阵转置的数学符号是什么？
+d2l-linear-algebra.md	409	两个矩阵的按元素乘法为什么叫 Hadamard product？
+d2l-linear-algebra.md	725	点积如何用相同位置的乘积求和表示？
+d2l-linear-algebra.md	828	PyTorch 计算矩阵向量积 torch.mv
+d2l-linear-algebra.md	909	矩阵乘法如何分解为多次矩阵向量积再拼接？
+d2l-linear-algebra.md	1029	Frobenius norm 与矩阵元素平方和
+d2l-calculus.md	4	古希腊人怎样用三角形面积求多边形面积？
+d2l-calculus.md	144	微积分例子 x=1 时，导数与切线斜率有什么联系？
+d2l-calculus.md	229	绘制函数与切线 y=2x-3 的例子
+d2l-calculus.md	245	关于第 i 个参数的 partial derivative 怎么定义？
+d2l-calculus.md	262	多变量函数梯度向量包含几个偏导数？
+d2l-calculus.md	283	哪个法则可以用来微分复合函数？
+d2l-calculus.md	299	函数相对变量的瞬时变化率有什么几何意义？
+d2l-calculus.md	305	微积分练习里要求绘制哪个三次函数的切线？
+d2l-autograd.md	12	反向传播如何跟踪计算图并填充偏导数？
+d2l-autograd.md	56	标量函数关于向量的梯度形状是什么？
+d2l-autograd.md	59	attach_grad 如何为张量梯度分配内存？
+d2l-autograd.md	85	用 autograd.record 建立计算图
+d2l-autograd.md	170	PyTorch 默认累积梯度，何时需要清除？
+d2l-autograd.md	214	对非标量求偏导数之和为什么传入全 1 梯度？
+d2l-autograd.md	247	分离计算时 z=u*x 如何把 u 作为常数处理？
+d2l-autograd.md	323	Python 控制流包含条件、循环或函数调用还能求梯度吗？
+git-recording-changes.txt	10	为什么暂存区和上次快照以外的文件称为未跟踪文件？
+git-recording-changes.txt	166	git add 后又修改过为什么要重新暂存？
+git-recording-changes.txt	185	git status --short 的紧凑输出命令
+git-recording-changes.txt	207	用什么文件列出要忽略的文件模式？
+git-recording-changes.txt	269	子目录中的 .gitignore 规则作用在哪些目录？
+git-recording-changes.txt	520	如何用 git rm 连带从工作目录中删除指定文件？
+git-recording-changes.txt	566	如何用 git rm --cached 把 README 从索引移除？
+git-recording-changes.txt	619	git mv 命令等价于哪三条命令？
+git-viewing-history.txt	40	默认的提交历史列出哪些作者及提交说明信息？
+git-viewing-history.txt	45	如何用 git log --patch 显示每次提交的差异？
+git-viewing-history.txt	95	查看每次提交的简略统计信息需要哪个选项？
+git-viewing-history.txt	130	git log --stat 如何统计文件和增删行数？
+git-viewing-history.txt	147	定制 git log 记录显示格式的 format 用法
+git-viewing-history.txt	173	作者修订日期的格式占位符 %ad
+git-viewing-history.txt	234	如何用 since 和 until 按时间限制提交历史？
+git-viewing-history.txt	245	git log 按作者或提交说明关键字筛选
+git-undoing.txt	10	追加漏掉的文件并重新提交时如何使用 amend？
+git-undoing.txt	19	修改提交说明但没有新暂存时快照是否改变？
+git-undoing.txt	24	提交后发现忘记暂存某些需要的修改怎么办？
+git-undoing.txt	50	误用 git add * 暂存两个文件后怎么只撤掉其中一个？
+git-undoing.txt	65	Changes to be committed 下方如何提示取消暂存？
+git-undoing.txt	92	为什么 git reset --hard 选项风险更高？
+git-undoing.txt	135	用 checkout 撤消本地修改时最近提交的版本会覆盖什么？
+git-undoing.txt	143	已删除分支中的提交和 amend 覆盖的提交还能恢复吗？
+rust-ch04-01-what-is-ownership.md	31	What are the stack and the heap in memory?
+rust-ch04-01-what-is-ownership.md	93	How many owners can a Rust value have at one time?
+rust-ch04-01-what-is-ownership.md	94	What happens when the owner goes out of scope?
+rust-ch04-01-what-is-ownership.md	228	How does Rust's drop function relate to RAII?
+rust-ch04-01-what-is-ownership.md	318	Why can freeing the same memory twice cause a double free error?
+rust-ch04-01-what-is-ownership.md	364	What happens to heap memory on assignment to a new value?
+rust-ch04-01-what-is-ownership.md	395	How can I deeply copy heap data in a String?
+rust-ch04-01-what-is-ownership.md	409	Does an explicit clone call run arbitrary code?
+rust-ch09-02-recoverable-errors-with-result.md	40	What generic return type does File::open use?
+rust-ch09-02-recoverable-errors-with-result.md	94	How should an application create the file if File::open fails because it doesn't exist?
+rust-ch09-02-recoverable-errors-with-result.md	116	What does ErrorKind::NotFound indicate?
+rust-ch09-02-recoverable-errors-with-result.md	136	How can closures and unwrap_or_else simplify Listing 9-5?
+rust-ch09-02-recoverable-errors-with-result.md	174	What happens when unwrap sees an Err variant?
+rust-ch09-02-recoverable-errors-with-result.md	200	Why use expect instead of unwrap for error messages?
+rust-ch09-02-recoverable-errors-with-result.md	237	What does propagating errors let calling code decide?
+rust-ch09-02-recoverable-errors-with-result.md	341	How does the question mark operator use the From trait?
+rust-ch10-02-traits.md	8	How do traits define shared behavior in an abstract way?
+rust-ch10-02-traits.md	113	What is coherence or the orphan rule in Rust?
+rust-ch10-02-traits.md	142	Using a default implementation to summarize NewsArticle instances
+rust-ch10-02-traits.md	194	Can I call a default implementation from an overriding implementation?
+rust-ch10-02-traits.md	252	Which syntax forces both parameters to have the same type?
+rust-ch10-02-traits.md	278	How do I use plus syntax for multiple trait bounds on generic types?
+rust-ch10-02-traits.md	293	What is the purpose of a where clause after a function signature?
+rust-ch10-02-traits.md	368	What are blanket implementations for types satisfying trait bounds?
+py-datastructures.txt	19	What is the signature of list.append?
+py-datastructures.txt	25	Which Python list method extends it with an iterable?
+py-datastructures.txt	47	Does list.pop accept an optional index i?
+py-datastructures.txt	62	Can list.index restrict a search with start and end?
+py-datastructures.txt	144	Python last-in first-out stack retrieval using a list
+py-datastructures.txt	178	Why use collections.deque to implement a queue?
+py-datastructures.txt	224	What goes inside the brackets in a list comprehension?
+py-datastructures.txt	300	How does a nested list comprehension transpose rows and columns?
+py-controlflow.txt	72	How do I avoid modifying a collection while iterating over it?
+py-controlflow.txt	108	Does range include the given end point of the generated sequence?
+py-controlflow.txt	119	Show the negative step range example with -10 and -100.
+py-controlflow.txt	374	Which standalone names are assigned to by a match statement?
+py-controlflow.txt	488	What is a function documentation string or docstring?
+py-controlflow.txt	623	Why are mutable default values evaluated only once?
+py-controlflow.txt	684	Must keyword arguments follow positional arguments?
+py-controlflow.txt	782	What happens without a slash for positional-only parameters?
+py-floatingpoint.txt	119	Is adding three 0.1 values equal to 0.3 in Python?
+py-floatingpoint.txt	132	Which math.isclose function compares inexact values?
+py-floatingpoint.txt	161	Can every floating point operation incur a new rounding error?
+py-floatingpoint.txt	183	How does float.as_integer_ratio represent a floating point value?
+py-floatingpoint.txt	205	Python 浮点数 x.hex() 示例
+py-floatingpoint.txt	233	Why does math.fsum track lost digits when summing?
+py-floatingpoint.txt	274	How many bits of precision are available in IEEE 754 binary64?
+py-floatingpoint.txt	363	How can (0.1).as_integer_ratio() expose the stored fraction?
+cn-caocao	3	曹操《度关山》开头怎样说天地间人的地位？
+cn-caocao	22	《短歌行》用什么比喻对酒当歌时感慨的短暂人生？
+cn-caocao	23	曹操写何以解忧，下一句是什么？
+cn-caocao	24	《短歌行》青青子衿之后如何写沉吟？
+cn-caocao	28	月明星稀时乌鹊绕树几匝？
+cn-caocao	29	周公吐哺与天下归心的诗句
+cn-caocao	73	观沧海开篇诗人东临哪里？
+cn-caocao	85	老骥伏枥写的志向有多远？
+cn-chuci	3	《离骚》开头皇考伯庸是谁的先人？
+cn-chuci	6	《离骚》正则和灵均哪一个是字？
+cn-chuci	8	屈原写纫秋兰作为何物？
+cn-chuci	11	《离骚》如何描写春秋交替、日月流逝？
+cn-chuci	42	长太息以掩涕，诗人为何哀叹？
+cn-chuci	45	《离骚》虽九死其犹未悔的上句
+cn-chuci	100	写道路漫长仍然上下求索的原句
+cn-chuci	239	湘夫人洞庭秋风和木叶的描写
+cn-shijing	3	《关雎》雎鸠鸣叫的地点在哪里？
+cn-shijing	17	卷耳未装满筐时诗中人想到什么？
+cn-shijing	19	《卷耳》陟彼高冈时饮酒用什么器皿？
+cn-shijing	36	《桃夭》灼灼其华后怎样祝愿新娘？
+cn-shijing	54	《汉广》如何由南有乔木写到汉有游女？
+cn-shijing	72	《鹊巢》中鹊筑巢后由哪种鸟居住？
+cn-shijing	78	《采蘩》在沼和沚采集用来做什么？
+cn-shijing	85	陟彼南山采蕨时未见君子的心情
+cn-lunyu	3	《论语》学而时习后怎样谈有朋自远方来？
+cn-lunyu	6	曾子每天三省吾身包括哪几项？
+cn-lunyu	32	温故而知新与为师的关系
+cn-lunyu	36	学而不思和思而不学各有什么结果？
+cn-lunyu	94	孔子在见贤思齐后如何建议见不贤者？
+cn-lunyu	157	知之者、好之者和乐之者的比较
+cn-lunyu	192	三人行中择其善者之后如何对待不善？
+cn-lunyu	459	子贡问可以终身行之的一言，孔子如何以恕回答？
+alice.txt	45	Why did Alice dislike her sister's book without pictures or conversations?
+alice.txt	52	Which creature with pink eyes ran by as Alice thought about picking daisies?
+alice.txt	62	What surprised Alice about a rabbit with a waistcoat-pocket and a watch?
+alice.txt	82	Which jar was labelled ORANGE MARMALADE?
+alice.txt	99	Why does Alice wonder about Latitude or Longitude while falling?
+alice.txt	145	What was on the glass table besides a tiny golden key?
+alice.txt	170	What words were printed on the DRINK ME label?
+alice.txt	229	How were the words EAT ME marked on the cake?
+austen.txt	41	What does the opening truth universally acknowledged say about a single man?
+austen.txt	50	What news does Mrs Bennet bring about Netherfield Park being let?
+austen.txt	117	Which daughter receives a good word from Mr Bennet?
+austen.txt	151	What provided Mrs Bennet solace besides getting her daughters married?
+austen.txt	158	How early was Mr Bennet among those to visit Mr Bingley?
+austen.txt	309	How does Austen describe Mr Bingley's appearance and manner?
+austen.txt	369	What did Darcy mean by tolerable but not handsome enough to tempt him?
+austen.txt	497	How much property did Mr Bingley inherit?
+physics-42033.xml	5	What buildings and canal serve as references for the cyclists in Vietnam?
+physics-42033.xml	9	Why use the airplane instead of Earth as a passenger's reference frame?
+physics-42033.xml	21	How is displacement calculated by subtracting the initial position from the final position?
+physics-42033.xml	23	Which SI unit is used for displacement?
+physics-42033.xml	31	How can a plus or minus sign specify direction in one-dimensional motion?
+physics-42033.xml	39	How is distance traveled different from distance between two positions?
+physics-42033.xml	43	How can the professor walk 150 m and still have a displacement of 2 m?
+physics-42033.xml	47	Find the cyclist problem with 3 km west followed by 2 km east.
