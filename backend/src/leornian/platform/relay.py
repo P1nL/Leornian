@@ -195,7 +195,7 @@ def main(stopped=None) -> None:
     )
 
     settings = Settings()
-    database = Database(settings.database_url)
+    storage = Database(settings.database_url)
     stopped = stopped if stopped is not None else threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
@@ -204,8 +204,8 @@ def main(stopped=None) -> None:
     def publish(event_id: UUID) -> None:
         create_goal.apply_async(args=[str(event_id)], retry=False, delivery_mode=2)
 
-    while not stopped.is_set():
-        try:
+    def cycle():
+        with storage.batch() as database:
             sent = relay_once(database, publish, settings.redispatch_seconds)
             if sent:
                 logger.info("Published %s deterministic goal wakeups", sent)
@@ -291,6 +291,10 @@ def main(stopped=None) -> None:
             TeachingContinuationWorkflow(database, settings).reconcile_once()
             if advanced:
                 logger.info("Advanced %s automatic item supply transitions", advanced)
+
+    while not stopped.is_set():
+        try:
+            cycle()
         except Exception:
             logger.exception("Outbox delivery failed; rows remain eligible for another scan")
         stopped.wait(1)

@@ -75,10 +75,10 @@ def create_goal(event_id: str) -> None:
 @app.task(name="leornian.tutor.teach")
 def teach(run_id: str) -> None:
     run_id = UUID(run_id)
-    with log_context(run_id=run_id):
+    with log_context(run_id=run_id), Database(settings.database_url).batch() as database:
         event("task.teach")
         AgentLoop(
-            TutorWorkflow(Database(settings.database_url), settings),
+            TutorWorkflow(database, settings),
             ChatCompletionsGateway(settings),
         ).run(run_id)
 

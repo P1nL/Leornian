@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,7 +11,7 @@ def test_relay_cycle_expires_environments_and_continues_reconciliation(monkeypat
     stopped.is_set.side_effect = [False, True]
     monkeypatch.setattr(relay, "threading", SimpleNamespace(Event=lambda: stopped))
     monkeypatch.setattr(relay, "signal", Mock())
-    monkeypatch.setattr(relay, "Database", lambda _: object())
+    monkeypatch.setattr(relay, "Database", lambda _: SimpleNamespace(batch=nullcontext))
 
     for name in (
         "relay_once",
@@ -31,9 +32,12 @@ def test_relay_cycle_expires_environments_and_continues_reconciliation(monkeypat
         )
 
     checks = []
+    publishers = []
     for module, workflow, method in (
         ("model_tests", "ModelTestWorkflow", "expire_unknowns"),
         ("material_intake", "MaterialIntakeWorkflow", "expire_retained_inputs"),
+        ("note_suggestions", "NoteSuggestions", "relay"),
+        ("handbook_jobs", "HandbookJobs", "relay"),
         ("journey", "JourneyWorkflow", "expire_executions"),
         ("execution_environments", "ExecutionEnvironmentWorkflow", "expire"),
         ("automatic_supply", "AutomaticSupply", "reconcile_once"),
@@ -45,10 +49,35 @@ def test_relay_cycle_expires_environments_and_continues_reconciliation(monkeypat
         check = Mock(return_value=0)
         service = getattr(import_module(f"leornian.bootstrap.{module}"), workflow)
         monkeypatch.setattr(service, method, check)
-        checks.append(check)
+        if method == "relay":
+            publishers.append(check)
+        else:
+            checks.append(check)
 
     relay.main()
 
     for check in checks:
         check.assert_called_once_with()
+    for publish in publishers:
+        publish.assert_called_once()
     assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
+def test_serial_batch_keeps_transactions_independent_after_rollback(database):
+    import psycopg
+    import pytest
+
+    with database.batch() as batch:
+        with batch.transaction(snapshot=True) as first:
+            mode = first.execute("SHOW transaction_read_only").fetchone()
+            assert mode["transaction_read_only"] == "on"
+            with batch.transaction() as separate:
+                assert first is not separate
+        with pytest.raises(psycopg.errors.DivisionByZero), batch.transaction() as failed:
+            assert first is failed
+            failed.execute("SELECT 1/0")
+        with batch.transaction() as last:
+            assert last is first
+            mode = last.execute("SHOW transaction_read_only").fetchone()
+            assert mode["transaction_read_only"] == "off"
+    assert first.closed
