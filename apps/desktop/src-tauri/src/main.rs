@@ -88,10 +88,24 @@ async fn local_services(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn choose_local_work(directory: bool) -> Result<Option<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picker = rfd::FileDialog::new();
+        if directory {
+            picker.pick_folder()
+        } else {
+            picker.pick_file()
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(false))
-        .invoke_handler(tauri::generate_handler![local_services])
+        .invoke_handler(tauri::generate_handler![local_services, choose_local_work])
         .build(tauri::generate_context!())
         .expect("Leornian desktop failed to start")
         .run(|app, event| {

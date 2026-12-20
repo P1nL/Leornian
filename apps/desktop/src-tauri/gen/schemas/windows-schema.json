@@ -177,10 +177,22 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the choose_local_work command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-choose-local-work",
+          "markdownDescription": "Enables the choose_local_work command without any pre-configured scope."
+        },
+        {
           "description": "Enables the local_services command without any pre-configured scope.",
           "type": "string",
           "const": "allow-local-services",
           "markdownDescription": "Enables the local_services command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the choose_local_work command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-choose-local-work",
+          "markdownDescription": "Denies the choose_local_work command without any pre-configured scope."
         },
         {
           "description": "Denies the local_services command without any pre-configured scope.",

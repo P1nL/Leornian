@@ -110,7 +110,8 @@ def package(output, postgres, frontend, archive, ports):
         }], "security": {"capabilities": [{
             "identifier": "local-workspace", "windows": ["main"],
             "remote": {"urls": [f"http://127.0.0.1:{ports['frontend']}/*"]},
-            "permissions": ["allow-local-services"],
+            "permissions": ["allow-local-services", "allow-choose-local-work",
+                            "core:event:allow-listen", "core:event:allow-unlisten"],
         }]}},
         "bundle": {"active": True, "targets": ["nsis"],
                    "resources": {resource_directory: "runtime/"}},
