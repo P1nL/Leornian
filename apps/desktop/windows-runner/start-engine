@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+socket=unix:///var/run/docker.sock
+if /usr/bin/docker --host "$socket" info >/dev/null 2>&1; then exit 0; fi
+if ! test -f /run/docker.pid || ! kill -0 "$(cat /run/docker.pid)" 2>/dev/null; then
+    nohup /usr/sbin/dockerd --host "$socket" </dev/null >/var/log/leornian-engine.log 2>&1 &
+fi
+for attempt in $(seq 1 50); do
+    if /usr/bin/docker --host "$socket" info >/dev/null 2>&1; then exit 0; fi
+    sleep 1
+done
+exit 1

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 use tauri::Manager;
 
 fn hidden(command: &mut Command) {
@@ -30,7 +31,7 @@ fn resource_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     if cfg!(debug_assertions) {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         if let Some(root) = source.ancestors().nth(3) {
-            candidates.push(root.join(".local/native-package/runtime"));
+            candidates.push(root.join(".local/windows-product/runtime"));
         }
     }
     candidates
@@ -40,46 +41,18 @@ fn resource_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn run_services(app: &tauri::AppHandle, action: &str) -> Result<serde_json::Value, String> {
-    if action == "engine_guide" {
-        #[cfg(windows)]
-        {
-            let mut command = Command::new("rundll32.exe");
-            command.args([
-                "url.dll,FileProtocolHandler",
-                "https://docs.docker.com/desktop/setup/install/windows-install/",
-            ]);
-            hidden(&mut command);
-            command.spawn().map_err(|e| e.to_string())?;
-            return Ok(serde_json::json!({"opened": true}));
-        }
-        #[cfg(not(windows))]
-        return Err("请打开 Docker 官方安装说明完成本机隔离引擎安装。".to_owned());
-    }
-    if action == "engine_start" {
-        let program_files =
-            std::env::var_os("ProgramFiles").ok_or("Program Files is unavailable.")?;
-        let executable = PathBuf::from(program_files).join("Docker/Docker/Docker Desktop.exe");
-        if !executable.is_file() {
-            return Err("本机隔离引擎尚未安装；请先查看官方安装说明。".to_owned());
-        }
-        let mut command = Command::new(executable);
-        hidden(&mut command);
-        command.spawn().map_err(|e| e.to_string())?;
-        return Ok(serde_json::json!({"starting": true}));
-    }
-    if !["status", "start", "stop", "frontend"].contains(&action) {
-        return Err("Unsupported local service action.".to_owned());
-    }
     let resources = resource_root(app)?;
     let mut command = Command::new(resources.join("python/python.exe"));
     command
         .args([
             "-m",
-            "leornian.bootstrap.local_services",
+            "leornian.bootstrap.product_desktop",
             action,
             "--resources",
         ])
         .arg(&resources)
+        .arg("--client-pid")
+        .arg(std::process::id().to_string())
         .current_dir(&resources)
         .env("PYTHONDONTWRITEBYTECODE", "1");
     hidden(&mut command);
@@ -100,44 +73,32 @@ async fn local_services(
     app: tauri::AppHandle,
     action: String,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_services(&app, &action))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || match action.as_str() {
+        "start" => {
+            let state = app.state::<Mutex<bool>>();
+            let mut attached = state.lock().map_err(|e| e.to_string())?;
+            let result = run_services(&app, "start")?;
+            *attached = true;
+            Ok(result)
+        }
+        "status" | "prepare_runner" | "enable_wsl" => run_services(&app, &action),
+        _ => Err("Unsupported local service action.".to_owned()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(Mutex::new(false))
         .invoke_handler(tauri::generate_handler![local_services])
-        .setup(|app| {
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                if let Ok(status) = run_services(&handle, "frontend") {
-                    if let Some(address) = status["frontend_url"].as_str() {
-                        if let (Some(window), Ok(url)) = (
-                            handle.get_webview_window("main"),
-                            address.replace("/c/new", "/local-setup.html").parse(),
-                        ) {
-                            let _ = window.navigate(url);
-                        }
-                    }
+        .build(tauri::generate_context!())
+        .expect("Leornian desktop failed to start")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if app.state::<Mutex<bool>>().lock().is_ok_and(|value| *value) {
+                    let _ = run_services(app, "release");
                 }
-                if let Ok(status) = run_services(&handle, "start") {
-                    if let Some(address) = status["frontend_url"].as_str() {
-                        let target = if status["application"] == "ready" {
-                            address.to_owned()
-                        } else {
-                            address.replace("/c/new", "/local-setup.html")
-                        };
-                        if let (Some(window), Ok(url)) =
-                            (handle.get_webview_window("main"), target.parse())
-                        {
-                            let _ = window.navigate(url);
-                        }
-                    }
-                }
-            });
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("Leornian desktop failed to start");
+            }
+        });
 }

@@ -1,5 +1,32 @@
 # Desktop
 
+## Windows 桌面工作区
+
+打开 Leornian，按「欢迎 → 语言模型 → 本机运行」设置。模型页打开真正的提供方和默认模型设置；保存配置不会发送测试消息。配置可稍后完成，模型回答需要可用的连接。只想聊天、阅读或写笔记时，在最后一页直接选「进入学习空间」，不用启用 WSL，也不用安装 Docker Desktop。
+
+在「本机运行」页，缺少 WSL 2 时点「安装」。桌面端优先从 [微软的 WSL 发布页](https://github.com/microsoft/WSL/releases/tag/3.0.5)取得对应架构的固定版本 MSI，网络失败或下载不完整时切换到香港 GitHub 加速线路；两个来源必须匹配同一个内置官方 SHA-256。已有 WSL 软件包时不重复下载。Windows 单独请求管理员权限，不安装 Ubuntu，也不自动重启。普通浏览器不能代替系统授权，按钮会显示管理员终端命令。
+
+「环境配置 → 配置」准备专用 Runner、申请本机 Python 标准库环境，并允许三个对话入口按需运行 Python；浏览器可使用已连接的 Runner，不能代替桌面端导入发行版。只有 Runner 在线、环境验证通过且对话许可有效时才显示已配置。课程额外依赖仍按路线授权。重启后引导回到原步骤，完成后可从「设置 → 工作区 → 首次设置」重开。
+
+### 在开发机组装 Windows 发行包
+
+使用 Windows x64、项目的 Python 3.12 / uv、Node / pnpm、Rust / MSVC 和已准备的前端源码依赖。提供可再分发的 x64 PostgreSQL 二进制目录（包括 `bin`、`lib`、`share`，不含用户数据）。从仓库根目录的 PowerShell 7 执行：
+
+```powershell
+pnpm desktop:product-web
+pnpm desktop:package --postgres-root 'D:\release-inputs\postgres'
+$config = (Resolve-Path '.local/windows-product/tauri.product.json').Path
+pnpm --dir apps/desktop exec tauri build --config $config --bundles nsis
+```
+
+打包脚本默认**只在构建机**用 Docker 构建并导出专用 WSL 根文件系统；已有该归档时传 `--runner-rootfs 'D:\release-inputs\runner-rootfs.tar'`。输出目录须为 `.local` 下的新目录，可用 `--output` 指定。Tauri 的 NSIS 安装包位于 `apps/desktop/src-tauri/target/release/bundle/nsis/`。旧 `package-native.py` 的 Compose/LibreChat 包不是当前产品入口。
+
+桌面工作区使用随包 Node、Python、PostgreSQL、API、教学/资料 Worker 和 relay，不依赖全局 Docker、Python、Node 或 Redis。默认前端/API/数据库仅监听本机 `5203/8123/5463`；已有进程占用端口时不接管。数据库、工作区和首次设置保存在 `%LOCALAPPDATA%\Leornian\workspace-desktop`。只有选择准备隔离引擎才导入本应用的 `Leornian-Runner` WSL 2 发行版，不接管同名的其他发行版。关闭最后一个桌面窗口后，停止本应用的后台并保留数据。
+
+开发验证覆盖：无 Docker 命令的运行环境启动工作区、通过本机消息队列完成任务、浏览器走完引导并重开，以及三个入口通过同一真实隔离 Runner 取得 Python 输出。未在干净 Windows 上执行启用 WSL、重启、导入专用发行版的整套流程；开发用 PostgreSQL 输入也不代表可公开发行的依赖清单。
+
+## 历史前端实现
+
 技术：React、TypeScript、Vite、Tauri 2；JavaScript 与 Rust 依赖已初始化和锁定。
 
 负责对话、课时、编辑器、练习和公开工件展示。通过 HTTP、快照和 SSE 读取服务端公开状态，不直接访问数据库，不自行认定评分、掌握度或任务完成。
@@ -112,11 +139,11 @@ pnpm librechat:connected
 
 2026-11-03 确认仅本机执行，不提供远程 Runner。应用、本地后台及学习记录均在用户电脑；此处“服务端”表示本机业务权威，模型 API 仍由用户自配并按用途调用外部服务，不代表完全离线。
 
-原生宿主的使用顺序为：启动 Leornian → 读取本机应用后台与隔离引擎状态 → 按路线提出课程环境需求 → 展示工具链、依赖锁、版本、专用位置、网络权限与资源 → 用户明确允许后准备、实际验证并发布本人环境 → 本机运行。拒绝/稍后保留路线和教材；相同范围复用，扩大范围再明确确认。系统 Docker 的安装权限与重启由用户在安装器中决定，应用只启动已有引擎。
+原生宿主先启动工作区，再读取隔离引擎状态。路线提出课程环境需求后，可查看工具链、依赖锁、版本、专用位置、网络权限与资源；获准后才准备并验证本人环境。拒绝或稍后保留路线和教材；相同范围复用，扩大范围再明确确认。当前 Windows 产品的安装流程见[桌面工作区](#windows-桌面工作区)。
 
 语言支持与可信配方内置，课程 SDK 进入应用专用隔离环境，不修改全局工具链。`NativeExecution` 已接引擎状态、本人需求、授权、准备进度、明确重建和撤销；实际执行只消费本人当前允许的精确 release。本机控制器限定本地命名管道/Unix 套接字，保留用户全局 Docker context 与代理。
 
-`apps/desktop/package-native.py` 将 portable EXE 与同级 `runtime/` 组织为分发目录，包含专用 Python 3.12、现有 Node、正式前端及宿主依赖、控制器/配方和应用 API/教学 Worker/资料 Worker/Relay/PostgreSQL/Redis 镜像。教学与资料分别消费原前台、资料队列，资料 Worker 缺失时不报告整套后台就绪。最终使用不要求仓库、uv 或全局 Python/Node；首次启动生成专用凭据，使用独立 Compose 项目与卷，端口占用时明确拒绝接管。停止先做控制器定向清理，再停止固定服务与前端进程，保留数据卷、缓存和回执。资源/状态路径在启动前处理 Tauri 的 Win32 verbatim 前缀，供 Node 正常解析。完整打包命令见 [本机 Runner 与原生分发](../../services/runner/README.md#开发控制器启动)；成品打包与原生窗口结果按实际验收记录更新。
+历史工具 `package-native.py` 曾以独立 Compose 项目分发 LibreChat、PostgreSQL 和 Redis 镜像。它不是当前桌面应用的启动或安装方法，也不迁移该版本的数据库和卷。
 
 ## 当前功能
 
@@ -156,7 +183,7 @@ pnpm librechat:connected
 
 `pnpm desktop:dev` 用于实际启动桌面开发窗口；需要 Rust/MSVC/WebView2 和未占用的 5178 端口。若网页开发服务已在运行，先结束它再启动 Tauri，以免 beforeDevCommand 发生端口冲突。
 
-此前切片验证过 Tauri `cargo check`，本轮未改 Rust、未重新构建原生窗口或安装包。应用图标由 `icons/source.svg` 经 Tauri CLI 生成 Windows ICO，不是最终品牌定稿。
+Windows 桌面图标 `src-tauri/icons/icon.ico` 由 Tauri CLI 使用与产品界面共用的[透明猫头鹰图标](../deeptutor/web/public/brand/leornian-owl-icon.png)生成。
 
 上述 Rust 和首次浏览器目标提交检查来自前一切片。2026-11-03 材料/用户模型切片的 32 项前端测试已通过；首个窗格适配后最终 **36 项测试**、类型检查与双入口构建通过，新增两种呈现的补充信息/UNKNOWN/合格交付/脚本转义和空会话视图回归，机械 UI 检测为空。独立测试身份、匹配当前源码的临时 API/Vite 网页自动化此前覆盖模型设置与 HTML 上传/解析/下载，本次核对新入口的排队/取消/刷新、旧入口同一数据与功能入口保留；1280/390 截图已检查，无横向溢出，控制台无 error/warning。临时服务/会话和假凭据已收束，没有真实模型请求。静态测试、网页自动化、内置浏览器手动检查和 Tauri 原生验收分开，本轮没有新增内置浏览器手动或原生窗口/安装包验收。详细分层结果见 [前端基础适配](../../README.md#第四阶段前端基础适配2026-11-03) 与 [材料/模型切片](../../README.md#第四阶段首批实施2026-11-03)。
 
