@@ -263,6 +263,21 @@ def test_dns_is_checked_and_socket_destination_is_pinned(monkeypatch):
         resolve_destination("https://models.example.org/v1", False)
 
 
+def test_interrupted_dns_resolution_rechecks_every_returned_address(monkeypatch):
+    import socket
+    from unittest.mock import Mock
+
+    again = socket.gaierror(socket.EAI_AGAIN, "temporary")
+    public = (2, 1, 6, "", ("1.1.1.1", 443))
+    private = (2, 1, 6, "", ("127.0.0.1", 443))
+    dns = Mock(side_effect=[again, [public], again, [public, private]])
+    monkeypatch.setattr(socket, "getaddrinfo", dns)
+    assert resolve_destination("https://models.example.org/v1", False) == "1.1.1.1"
+    with pytest.raises(BusinessError):
+        resolve_destination("https://models.example.org/v1", False)
+    assert dns.call_count == 4
+
+
 def test_byok_drives_author_and_independent_review_without_shared_key(
     database, session, model_setup, setup_tutor, monkeypatch
 ):

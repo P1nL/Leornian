@@ -52,11 +52,15 @@ def resolve_destination(base_url, local_endpoint):
     if local_endpoint:
         return "::1" if host == "::1" else "127.0.0.1"
     try:
-        addresses = list(
-            dict.fromkeys(
-                entry[4][0] for entry in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-            )
-        )
+        try:
+            rows = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as error:
+            # An interrupted lookup happens before dispatch. A new lookup must
+            # still pass the complete destination check before any connection.
+            if error.errno != socket.EAI_AGAIN:
+                raise
+            rows = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = list(dict.fromkeys(entry[4][0] for entry in rows))
         if not addresses or any(not public_address(ipaddress.ip_address(ip)) for ip in addresses):
             raise ValueError("private_destination")
     except (OSError, ValueError):
