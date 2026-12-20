@@ -15,6 +15,7 @@ from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.planning import Plans
 from leornian.modules.learning.portfolio import PortfolioService
+from leornian.modules.learning.portfolio_works import Works
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.modules.tutor.teaching_skills import METHODS
@@ -108,8 +109,9 @@ class PortfolioReviewWorkflow:
                     reviews.remember(actor, key, latest["id"])
                     return view
             plan = Plans(connection).get(actor, work.plan_id, lock=True)
+            versions = Works(connection).versions(actor, work.work_id)
             if (not plan.active or plan.active.revision != work.plan_revision
-                    or portfolio.history(actor, work.plan_id).versions[0].id != version_id):
+                    or not versions or versions[0].id != version_id):
                 raise BusinessError("stale_version", "请在最新作品版本上提交评阅。")
             Gates(connection).require_no_exam(actor)
             runs = Runs(connection)
@@ -123,6 +125,7 @@ class PortfolioReviewWorkflow:
                 model = models.course_model(actor, "evaluation.v1") or models.binding(
                     actor, "evaluation.v1",
                 )
+            self._model_access(connection, actor, work, model)
             rubric = portfolio_rubric(plan.active.document, work.node_key, level)
             tutor = Tutor(PgTutorStore(connection))
             conversation = tutor.conversation(actor, plan.goal_id)
@@ -147,19 +150,24 @@ class PortfolioReviewWorkflow:
             )
             return self._view(connection, actor, review)
 
-    @staticmethod
-    def current(connection, actor, review):
+    def _model_access(self, connection, actor, work, model):
+        if work.local_files:
+            from leornian.bootstrap.host import require_local_model_use
+
+            require_local_model_use(connection, actor, work.work_id, model, self.settings)
+
+    def current(self, connection, actor, review):
         Gates(connection).require_no_exam(actor)
         work = PortfolioService(connection).get_version(actor, review["version_id"])
         plan = Plans(connection).get(actor, work.plan_id)
         if not plan.active or plan.active.revision != work.plan_revision:
             raise BusinessError("stale_version", "作品所用路线已发生变化。")
+        self._model_access(connection, actor, work, review["course_model"])
         return work
 
-    @staticmethod
-    def role(connection, actor, review, messages):
+    def role(self, connection, actor, review, messages):
+        work = self.current(connection, actor, review)
         if not messages:
-            work = PortfolioReviewWorkflow.current(connection, actor, review)
             rubric = review["rubric"]
             methods = {
                 item["framework"]: METHODS[item["framework"]] for item in rubric
@@ -169,13 +177,14 @@ class PortfolioReviewWorkflow:
                 "level": review["level"], "methods": methods,
                 "requirements": [dict(item, index=i) for i, item in enumerate(rubric, 1)],
                 "current": work.model_dump(exclude={
-                    "id", "plan_id", "created_at", "parent_version_id", "reused_version_id",
+                    "id", "work_id", "plan_id", "created_at", "parent_version_id",
+                    "reused_version_id",
                 }),
             }
             if work.project:
                 data["execution_receipt"] = review.get("execution_receipt")
-            if work.parent_version_id:
-                previous = PortfolioService(connection).get_version(actor, work.parent_version_id)
+            previous = PortfolioService(connection).prior_version(actor, work)
+            if previous and not work.local_files:
                 data["previous"] = previous.model_dump(include={"version", "node_key", "content"})
                 if previous.project and work.project:
                     current = {file.path: file.content for file in work.project.files}
@@ -185,7 +194,7 @@ class PortfolioReviewWorkflow:
                     ]
             messages = [
                 {"role": "system", "content": REVIEW_POLICY + (
-                    PROJECT_REVIEW_POLICY if work.project else ""
+                    PROJECT_REVIEW_POLICY if work.project or work.local_files else ""
                 )},
                 {"role": "user", "content": json.dumps(
                     data, ensure_ascii=False, separators=(",", ":"),
@@ -200,12 +209,14 @@ class PortfolioReviewWorkflow:
             },
         )
 
-    @staticmethod
-    def apply(connection, actor, review, content):
-        work = PortfolioReviewWorkflow.current(connection, actor, review)
+    def apply(self, connection, actor, review, content):
+        work = self.current(connection, actor, review)
         try:
             opinion = PortfolioOpinion.model_validate_json(content, strict=True)
-            files = {f.path: f.content for f in work.project.files} if work.project else None
+            files = (
+                {f.path: f.content for f in work.project.files}
+                if work.project else work.local_files
+            )
             result = PortfolioReviews(connection).record(review, work.content, opinion, files=files)
         except (ValueError, TypeError):
             raise ModelProtocolError("invalid_evaluation_output") from None

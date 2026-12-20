@@ -105,17 +105,20 @@ class NoteSuggestions:
             if row["accepted"] is not None:
                 if row["accepted"] != accept:
                     raise BusinessError("idempotency_conflict", "该建议已处理。")
-                return portfolio.draft(actor, plan_id)
+                return portfolio.draft(actor, plan_id, row["portfolio_work_id"])
             if row["state"] != "ready":
                 raise BusinessError("precondition_failed", "建议还不能应用。")
             data = _selection(db, actor, row)
+            source = portfolio.current_draft(actor, plan_id, data.draft_id)
             draft = (
                 portfolio.apply_edit(actor, plan_id, data, row["replacement"])
-                if accept else portfolio.draft(actor, plan_id)
+                if accept else source
             )
             db.execute(
-                "UPDATE learning.note_suggestion_requests SET accepted=%s WHERE id=%s",
-                (accept, request_id),
+                "UPDATE learning.note_suggestion_requests SET accepted=%s,portfolio_work_id=%s,"
+                "portfolio_node_key=%s,portfolio_plan_revision=%s,decided_at=clock_timestamp() "
+                "WHERE id=%s",
+                (accept, source.work_id, source.node_key, source.plan_revision, request_id),
             )
             return draft
 

@@ -6,6 +6,7 @@ from fastapi import Depends, Response
 from leornian.bootstrap.note_suggestions import NoteSuggestions
 from leornian.bootstrap.portfolio import PortfolioWorkflow
 from leornian.bootstrap.portfolio_runs import PortfolioRuns
+from leornian.entrypoints.portfolio_works import install_work_library
 from leornian.modules.execution.portfolio_contracts import (
     PortfolioRun,
     PortfolioRunInput,
@@ -20,6 +21,7 @@ from leornian.modules.learning.portfolio_contracts import (
 
 
 def install_portfolio_runs(app, database, bearer, settings=None):
+    install_work_library(app, database, bearer, settings)
     portfolio = PortfolioWorkflow(database)
     runs = PortfolioRuns(database)
     edits = NoteSuggestions(database, settings)
@@ -60,8 +62,8 @@ def install_portfolio_runs(app, database, bearer, settings=None):
         return edits.decide_project_edit(token, plan_id, request_id, accept)
 
     @app.get("/v1/plans/{plan_id}/portfolio/snapshots", response_model=list[PortfolioSnapshot])
-    def portfolio_snapshots(plan_id: UUID, token: token_type):
-        return runs.snapshots(token, plan_id)
+    def portfolio_snapshots(plan_id: UUID, token: token_type, work_id: UUID | None = None):
+        return runs.snapshots(token, plan_id, work_id)
 
     @app.get("/v1/portfolio/versions/{version_id}/changes", response_model=str)
     def portfolio_changes(version_id: UUID, base_id: UUID, token: token_type):

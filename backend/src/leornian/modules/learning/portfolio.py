@@ -1,7 +1,6 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from psycopg import Connection
-from psycopg.types.json import Jsonb
 
 from leornian.modules.identity.contracts import Actor
 from leornian.modules.learning.portfolio_contracts import (
@@ -10,7 +9,12 @@ from leornian.modules.learning.portfolio_contracts import (
     PortfolioHistory,
     PortfolioSubmission,
     PortfolioVersion,
+    WorkLink,
+    WorkPublish,
+    WorkSave,
+    WorkText,
 )
+from leornian.modules.learning.portfolio_works import Works
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -21,48 +25,57 @@ def _version(row) -> PortfolioVersion:
 class PortfolioService:
     def __init__(self, connection: Connection):
         self.connection = connection
+        self.works = Works(connection)
 
-    def _course(self, actor: Actor, plan_id: UUID, *, editing: bool = False):
-        row = self.connection.execute(
-            "SELECT p.active_revision, r.document->'nodes' AS nodes "
-            "FROM learning.plans p JOIN learning.goals g "
-            "ON g.id=p.goal_id AND g.actor_id=p.actor_id "
-            "JOIN learning.plan_confirmations c ON c.plan_id=p.id AND c.revision=p.active_revision "
-            "JOIN learning.plan_revisions r ON r.plan_id=p.id AND r.revision=p.active_revision "
-            "WHERE p.id=%s AND p.actor_id=%s AND g.deleted_at IS NULL "
-            + ("FOR UPDATE OF p FOR SHARE OF g" if editing else ""),
-            (plan_id, actor.id),
-        ).fetchone()
-        if not row:
-            raise BusinessError("not_found", "Confirmed course not found.")
-        return row
-
-    def history(self, actor: Actor, plan_id: UUID) -> PortfolioHistory:
-        course = self._course(actor, plan_id)
+    def history(self, actor: Actor, plan_id: UUID, work_id: UUID | None = None) -> PortfolioHistory:
+        course = self.works.course(actor, plan_id)
+        work_id = work_id or plan_id
         rows = self.connection.execute(
-            "SELECT id,plan_id,plan_revision,node_key,version,parent_version_id,reused_version_id,"
+            "SELECT id,work_id,plan_id,plan_revision,node_key,version,parent_version_id,"
+            "reused_version_id,"
             "title,created_at FROM learning.portfolio_versions "
-            "WHERE plan_id=%s ORDER BY version DESC",
-            (plan_id,),
+            "WHERE plan_id=%s AND work_id=%s ORDER BY version DESC",
+            (plan_id, work_id),
         ).fetchall()
         return PortfolioHistory(
             plan_id=plan_id, plan_revision=course["active_revision"], versions=rows,
             has_draft=bool(self.connection.execute(
-                "SELECT 1 FROM learning.portfolio_drafts WHERE plan_id=%s", (plan_id,),
+                "SELECT 1 FROM learning.portfolio_drafts WHERE plan_id=%s AND work_id=%s",
+                (plan_id, work_id),
             ).fetchone()),
         )
 
     def contributions(self, actor, plan_id, revision, *, latest_only=False):
         """Public evidence metadata for a revision, excluding work text and learner notes."""
         return self.connection.execute(
-            "SELECT v.id,v.version,v.node_key,v.created_at,v.scope,v.assistance,"
+            "SELECT v.id,v.work_id,v.version,v.node_key,v.created_at,v.scope,v.assistance,"
+            "(w.detached_at IS NULL AND l.work_id IS NOT NULL "
+            "AND p.active_revision=v.plan_revision) AS active,"
             "v.decisions<>'' AS has_decisions,v.verification<>'' AS has_verification,"
             "v.project->>'language' AS project_language,"
-            "coalesce(jsonb_array_length(v.project->'files'),0) AS file_count "
+            "coalesce(jsonb_array_length(v.project->'files'),"
+            "(SELECT count(*) FROM jsonb_object_keys(v.local_files))) AS file_count "
             "FROM learning.portfolio_versions v JOIN learning.plans p ON p.id=v.plan_id "
             "JOIN learning.goals g ON g.id=p.goal_id AND g.deleted_at IS NULL "
-            "WHERE p.actor_id=%s AND p.id=%s AND v.plan_revision=%s ORDER BY v.version DESC "
+            "JOIN learning.works w ON w.id=v.work_id AND w.actor_id=p.actor_id "
+            "LEFT JOIN learning.work_links l ON l.work_id=v.work_id AND l.plan_id=v.plan_id "
+            "AND l.plan_revision=v.plan_revision AND l.node_key=v.node_key "
+            "WHERE p.actor_id=%s AND p.id=%s AND v.plan_revision=%s "
+            + ("AND w.detached_at IS NULL AND l.work_id IS NOT NULL " if latest_only else "")
+            + "ORDER BY v.created_at DESC,v.version DESC "
             + ("LIMIT 1" if latest_only else ""),
+            (actor.id, plan_id, revision),
+        ).fetchall()
+
+    def edit_decisions(self, actor, plan_id, revision):
+        return self.connection.execute(
+            "SELECT s.id,s.portfolio_work_id AS work_id,"
+            "(s.request->>'draft_id')::uuid AS draft_id,s.portfolio_node_key AS node_key,"
+            "s.accepted,s.decided_at FROM learning.note_suggestion_requests s "
+            "JOIN learning.plans p ON p.id=s.portfolio_plan_id AND p.actor_id=s.actor_id "
+            "JOIN learning.goals g ON g.id=p.goal_id AND g.deleted_at IS NULL "
+            "WHERE s.actor_id=%s AND s.portfolio_plan_id=%s AND s.portfolio_plan_revision=%s "
+            "AND s.accepted IS NOT NULL ORDER BY s.decided_at,s.id",
             (actor.id, plan_id, revision),
         ).fetchall()
 
@@ -82,21 +95,41 @@ class PortfolioService:
             raise BusinessError("stale_version", "请在当前路线下保存作品后再运行。")
         return _version(row)
 
-    def draft(self, actor: Actor, plan_id: UUID) -> PortfolioDraft | None:
-        self._course(actor, plan_id)
+    def prior_version(self, actor: Actor, work: PortfolioVersion) -> PortfolioVersion | None:
+        if not work.parent_version_id:
+            return None
         row = self.connection.execute(
-            "SELECT id,revision,document FROM learning.portfolio_drafts WHERE plan_id=%s",
-            (plan_id,),
+            "SELECT v.* FROM learning.portfolio_versions v JOIN learning.plans p "
+            "ON p.id=v.plan_id WHERE v.work_id=%s AND v.id=%s AND p.actor_id=%s AND p.id=%s",
+            (work.work_id, work.parent_version_id, actor.id, work.plan_id),
+        ).fetchone()
+        return _version(row) if row else None
+
+    def draft(
+        self, actor: Actor, plan_id: UUID, work_id: UUID | None = None,
+    ) -> PortfolioDraft | None:
+        self.works.course(actor, plan_id)
+        row = self.connection.execute(
+            "SELECT id,work_id,revision,document FROM learning.portfolio_drafts "
+            "WHERE plan_id=%s AND work_id=%s", (plan_id, work_id or plan_id),
         ).fetchone()
         return PortfolioDraft(
-            id=row["id"], plan_id=plan_id, revision=row["revision"], **row["document"],
+            id=row["id"], work_id=row["work_id"], plan_id=plan_id,
+            revision=row["revision"], **row["document"],
         ) if row else None
 
     def current_draft(self, actor, plan_id, draft_id):
-        draft = self.draft(actor, plan_id)
+        row = self.connection.execute(
+            "SELECT work_id FROM learning.portfolio_drafts WHERE plan_id=%s AND id=%s",
+            (plan_id, draft_id),
+        ).fetchone()
+        draft = self.draft(actor, plan_id, row["work_id"]) if row else None
         if not draft or draft.id != draft_id:
             raise BusinessError("stale_version", "草稿已更新，请重新读取。")
-        self._validate_source(plan_id, self._course(actor, plan_id), draft)
+        course = self.works.course(actor, plan_id)
+        if draft.plan_revision != course["active_revision"]:
+            raise BusinessError("stale_version", "课程已更新，请重新读取草稿。")
+        self.works.validate_source(draft.work_id, draft)
         return draft
 
     def selected_file(self, actor, plan_id, data):
@@ -112,7 +145,7 @@ class PortfolioService:
     def apply_edit(self, actor, plan_id, data, replacement):
         draft, item = self.selected_file(actor, plan_id, data)
         offset = data.start_offset
-        document = draft.model_dump(exclude={"id", "plan_id", "revision"})
+        document = draft.model_dump(exclude={"id", "work_id", "plan_id", "revision"})
         for file in document["project"]["files"]:
             if file["path"] == item.path:
                 file["content"] = (
@@ -124,77 +157,35 @@ class PortfolioService:
             update = PortfolioDraftInput(**document, expected_revision=draft.revision)
         except ValueError:
             raise BusinessError("precondition_failed", "替换后工程超过文件大小限制。") from None
-        return self.save_draft(actor, plan_id, update)
+        return self.save_draft(actor, plan_id, update, draft.work_id)
 
-    def save_draft(self, actor: Actor, plan_id: UUID, data: PortfolioDraftInput) -> PortfolioDraft:
-        course = self._course(actor, plan_id, editing=True)
-        self._validate_source(plan_id, course, data)
-        document = data.model_dump(mode="json", exclude={"expected_revision"})
-        current = self.draft(actor, plan_id)
-        if current and current.model_dump(
-            mode="json", exclude={"id", "plan_id", "revision"},
-        ) == document:
-            return current
-        if data.expected_revision != (current.revision if current else 0):
-            raise BusinessError("stale_version", "草稿已在其他页面修改，请先读取最新草稿。")
-        revision = data.expected_revision + 1
-        row = self.connection.execute(
-            "INSERT INTO learning.portfolio_drafts(plan_id,revision,document) VALUES(%s,%s,%s) "
-            "ON CONFLICT(plan_id) DO UPDATE SET revision=excluded.revision,"
-            "document=excluded.document,id=excluded.id RETURNING id",
-            (plan_id, revision, Jsonb(document)),
-        ).fetchone()
-        return PortfolioDraft(id=row["id"], plan_id=plan_id, revision=revision, **document)
-
-    def _validate_source(self, plan_id, course, data):
-        if data.plan_revision != course["active_revision"]:
-            raise BusinessError("stale_version", "The active course revision has changed.")
-        if not any(node["key"] == data.node_key for node in course["nodes"]):
-            raise BusinessError("not_found", "Course node not found.")
-        latest = self.connection.execute(
-            "SELECT id,version FROM learning.portfolio_versions WHERE plan_id=%s "
-            "ORDER BY version DESC LIMIT 1", (plan_id,),
-        ).fetchone()
-        if data.parent_version_id != (latest["id"] if latest else None):
-            raise BusinessError("stale_version", "Review the latest version before saving.")
-        if data.reused_version_id and not self.connection.execute(
-            "SELECT 1 FROM learning.portfolio_versions WHERE plan_id=%s AND id=%s",
-            (plan_id, data.reused_version_id),
-        ).fetchone():
-            raise BusinessError("not_found", "Source version not found in this course.")
-        return latest
+    def save_draft(
+        self, actor: Actor, plan_id: UUID, data: PortfolioDraftInput, work_id: UUID | None = None,
+    ) -> PortfolioDraft:
+        work_id = work_id or plan_id
+        result = self.works.save(actor, work_id, WorkSave(
+            link=WorkLink(
+                plan_id=plan_id, plan_revision=data.plan_revision, node_key=data.node_key,
+            ),
+            expected_revision=data.expected_revision,
+            **data.model_dump(include=set(WorkText.model_fields)),
+        ), legacy=work_id == plan_id)
+        return PortfolioDraft(
+            id=result.id, revision=result.revision, work_id=work_id, plan_id=plan_id,
+            **data.model_dump(exclude={"expected_revision"}),
+        )
 
     def submit(
         self, actor: Actor, plan_id: UUID, key: str, data: PortfolioSubmission,
     ) -> PortfolioVersion:
-        # Lock the same plan row as route confirmation, including for a first submission.
-        course = self._course(actor, plan_id, editing=True)
-        existing = self.connection.execute(
-            "SELECT * FROM learning.portfolio_versions WHERE plan_id=%s AND request_key=%s",
-            (plan_id, key),
-        ).fetchone()
-        if existing:
-            if any(existing[field] != value for field, value in data.model_dump().items()):
-                raise BusinessError("idempotency_conflict", "Request used for another draft.")
-            return _version(existing)
-        latest = self._validate_source(plan_id, course, data)
-        row = self.connection.execute(
-            "INSERT INTO learning.portfolio_versions "
-            "(id,plan_id,plan_revision,node_key,version,parent_version_id,reused_version_id,"
-            "request_key,title,content,decisions,verification,assistance,assistance_details,"
-            "scope,sources,project) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
-            (
-                uuid4(), plan_id, data.plan_revision, data.node_key,
-                latest["version"] + 1 if latest else 1, data.parent_version_id,
-                data.reused_version_id, key, data.title, data.content, data.decisions,
-                data.verification, data.assistance, data.assistance_details,
-                data.scope, data.sources,
-                Jsonb(data.project.model_dump()) if data.project else None,
+        self.works.course(actor, plan_id, editing=True)
+        request = WorkPublish(
+            link=WorkLink(
+                plan_id=plan_id, plan_revision=data.plan_revision, node_key=data.node_key,
             ),
-        ).fetchone()
-        self.connection.execute(
-            "DELETE FROM learning.portfolio_drafts WHERE plan_id=%s AND document=%s",
-            (plan_id, Jsonb(data.model_dump(mode="json"))),
+            expected_revision=0, **data.model_dump(include=set(WorkText.model_fields)),
         )
-        return _version(row)
+        version = self.works.replay(actor, plan_id, key, request)
+        if not version:
+            version = self.works.publish(actor, plan_id, key, request, legacy=True)
+        return self.get_version(actor, version.id)

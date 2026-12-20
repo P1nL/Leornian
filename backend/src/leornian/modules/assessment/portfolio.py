@@ -175,7 +175,7 @@ class PortfolioReviews:
         if not version_ids:
             return []
         return self.connection.execute(
-            "SELECT id,version_id,level,completed_at,result->>'status' AS status "
+            "SELECT id,version_id,level,completed_at,result->>'status' AS status,rubric,result "
             "FROM assessment.portfolio_reviews WHERE actor_id=%s AND version_id=ANY(%s) "
             "AND result IS NOT NULL ORDER BY completed_at,id", (actor.id, version_ids),
         ).fetchall()

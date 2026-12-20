@@ -25,12 +25,11 @@ class EvaluationWorkflow:
         self.database = database
         self.settings = settings
 
-    @staticmethod
-    def for_run(connection, actor, run_id):
+    def for_run(self, connection, actor, run_id):
         review = PortfolioReviews(connection).for_run(actor, run_id)
         if review:
-            return PortfolioReviewWorkflow, review
-        return EvaluationWorkflow, Evaluations(connection).for_run(actor, run_id)
+            return PortfolioReviewWorkflow(self.database, self.settings), review
+        return self, Evaluations(connection).for_run(actor, run_id)
 
     @staticmethod
     def current(connection, actor, evaluation):

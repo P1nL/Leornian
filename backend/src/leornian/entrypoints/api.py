@@ -379,11 +379,13 @@ def create_app(settings: Settings | None = None, *, lifespan=None) -> FastAPI:
         install_workspace(app, settings, database, bearer, tutor)
     from leornian.entrypoints.collaboration import install as install_collaboration
     from leornian.entrypoints.dialogue import install_dialogue_routes
+    from leornian.entrypoints.host import install as install_host
     from leornian.entrypoints.portfolio_runs import install_portfolio_runs
     from leornian.entrypoints.rag import install as install_rag
     from leornian.entrypoints.study_tools import install as install_study_tools
 
     install_collaboration(app, database, bearer)
+    install_host(app, database, bearer, settings)
     install_study_tools(app, database, bearer, material_files, settings)
     install_dialogue_routes(app, database, bearer, settings, tutor)
     install_rag(app, database, bearer, settings)

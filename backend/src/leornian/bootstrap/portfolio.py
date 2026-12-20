@@ -3,7 +3,23 @@ from difflib import unified_diff
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.portfolio import PortfolioService
+from leornian.modules.learning.portfolio_contracts import WorkDocument, WorkSummary
+from leornian.modules.learning.portfolio_works import Works
 from leornian.shared_kernel.errors import BusinessError
+
+
+def open_local_work(connection, actor, work_id, title) -> WorkSummary:
+    works = Works(connection)
+    works.register(actor, work_id, title, "local")
+    return works.open(actor, work_id)
+
+
+def unlink_local_work(connection, actor, work_id):
+    Works(connection).detach(actor, work_id)
+
+
+def read_work_document(connection, actor, work_id) -> WorkDocument:
+    return Works(connection).document(actor, work_id)
 
 
 class PortfolioWorkflow:
@@ -26,12 +42,16 @@ class PortfolioWorkflow:
             portfolio = PortfolioService(connection)
             before = portfolio.get_version(actor, base_id)
             after = portfolio.get_version(actor, version_id)
-            if before.plan_id != after.plan_id:
-                raise BusinessError("not_found", "请对比同一课程的作品。")
+            if before.work_id != after.work_id:
+                raise BusinessError("not_found", "请对比同一作品的版本。")
 
         def files(version):
             items = version.project.files if version.project else []
-            return {"work": version.content, **{"src/" + f.path: f.content for f in items}}
+            return {
+                "work": version.content,
+                **{"src/" + f.path: f.content for f in items},
+                **{"local/" + name: text for name, text in (version.local_files or {}).items()},
+            }
 
         old, new = files(before), files(after)
         changes = []

@@ -13,16 +13,65 @@ from leornian.shared_kernel.contracts import Contract
 PortfolioNote = Annotated[str, StringConstraints(max_length=4000)]
 
 
-class PortfolioContribution(Contract):
+class WorkNode(Contract):
     plan_revision: int = Field(ge=1, strict=True)
     node_key: NodeKey
+
+
+class WorkLink(WorkNode):
+    plan_id: UUID
+
+
+class WorkCreate(Contract):
+    title: ShortText
+    link: WorkLink | None = None
+
+    @field_validator("title")
+    @classmethod
+    def valid_title(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Enter a plain text title.")
+        return value
+
+
+class WorkSummary(Contract):
+    id: UUID
+    title: str
+    kind: Literal["internal", "local"]
+    opened_at: datetime
+    links: list[WorkLink]
+
+
+class WorkAnchor(Contract):
+    path: str = Field(default="", max_length=1024)
+    start_offset: int = Field(default=0, ge=0, le=2147483647)
+    selection_length: int = Field(default=0, ge=0, le=1000000)
+    revision: str = Field(default="", max_length=128)
+
+    @field_validator("path", "revision")
+    @classmethod
+    def valid_identifier(cls, value: str) -> str:
+        if "\x00" in value or len(value.encode("utf-8")) > 1536:
+            raise ValueError("Invalid work reference.")
+        return value
+
+
+class WorkThread(Contract):
+    session_id: str
+
+
+class VersionSource(Contract):
     parent_version_id: UUID | None
     reused_version_id: UUID | None = None
     title: ShortText
 
 
-class PortfolioSubmission(PortfolioContribution):
-    content: str = Field(min_length=1, max_length=100000)
+class PortfolioContribution(VersionSource, WorkNode):
+    pass
+
+
+class WorkText(VersionSource):
+    content: str = Field(max_length=100000)
     project: ProjectSource | None = None
     decisions: PortfolioNote = ""
     verification: PortfolioNote = ""
@@ -38,13 +87,6 @@ class PortfolioSubmission(PortfolioContribution):
             raise ValueError("Course work requires editable text files.")
         return value
 
-    @field_validator("content")
-    @classmethod
-    def require_content(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Include the work being submitted.")
-        return value
-
     @field_validator(
         "title", "content", "decisions", "verification", "assistance_details", "sources",
     )
@@ -55,6 +97,47 @@ class PortfolioSubmission(PortfolioContribution):
         return value
 
 
+class WorkSave(WorkText):
+    expected_revision: int = Field(ge=0, strict=True)
+    link: WorkLink | None = None
+
+
+class WorkPublish(WorkSave):
+    local_revisions: dict[str, str] | None = Field(default=None, min_length=1)
+
+
+class WorkDocument(WorkText):
+    work_id: UUID
+    id: UUID | None
+    revision: int
+    link: WorkLink | None
+
+
+class WorkVersion(WorkText):
+    work_id: UUID
+    id: UUID
+    version: int
+    created_at: datetime
+    link: WorkLink | None
+    local_files: dict[str, str] | None = None
+
+
+class WorkVersionSummary(VersionSource):
+    id: UUID
+    version: int
+    created_at: datetime
+    link: WorkLink | None
+
+
+class PortfolioSubmission(WorkText, WorkNode):
+    @field_validator("content")
+    @classmethod
+    def require_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Include the work being submitted.")
+        return value
+
+
 class PortfolioDraftInput(PortfolioSubmission):
     expected_revision: int = Field(default=0, ge=0, strict=True)
 
@@ -62,6 +145,7 @@ class PortfolioDraftInput(PortfolioSubmission):
 class PortfolioDraft(PortfolioSubmission):
     id: UUID
     plan_id: UUID
+    work_id: UUID
     revision: int
 
 
@@ -81,12 +165,13 @@ class PortfolioEdit(NoteSuggestion):
 class PortfolioSummary(PortfolioContribution):
     id: UUID
     plan_id: UUID
+    work_id: UUID
     version: int
     created_at: datetime
 
 
 class PortfolioVersion(PortfolioSubmission, PortfolioSummary):
-    pass
+    local_files: dict[str, str] | None = None
 
 
 class PortfolioHistory(Contract):

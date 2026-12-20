@@ -317,7 +317,9 @@ class TutorWorkflow:
                 return None
         if row["policy_version"] == "evaluation.v1":
             try:
-                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                workflow, evaluation = EvaluationWorkflow(self.database, self.settings).for_run(
+                    connection, actor, row["id"],
+                )
                 workflow.current(connection, actor, evaluation)
             except BusinessError as error:
                 self._finish(connection, row, "failed", error.code)
@@ -1782,7 +1784,9 @@ class TutorWorkflow:
                 )
             if row["policy_version"] == "evaluation.v1":
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
-                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                workflow, evaluation = EvaluationWorkflow(self.database, self.settings).for_run(
+                    connection, actor, row["id"],
+                )
                 role = workflow.role(connection, actor, evaluation, row["messages"])
                 if not row["messages"]:
                     Runs(connection).messages(row["id"], role.messages)
@@ -2341,7 +2345,9 @@ class TutorWorkflow:
                 return False
             if evaluation_run:
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
-                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                workflow, evaluation = EvaluationWorkflow(self.database, self.settings).for_run(
+                    connection, actor, row["id"],
+                )
                 text = workflow.apply(connection, actor, evaluation, decision.content)
                 Tutor(PgTutorStore(connection)).complete(row["input_ref"], text)
                 if "version_id" in evaluation:
