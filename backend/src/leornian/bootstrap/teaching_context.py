@@ -806,7 +806,9 @@ class TeachingContext:
                     elif facts["origin"]["kind"] == "node_window":
                         manifest["node_scope_route"] = "node_window"
                 if skill := manifest.get("teaching_skill"):
-                    manifest["teaching_skill"] = node_skill(skill, context, manifest)
+                    manifest["teaching_skill"] = node_skill(
+                        skill, context, manifest, "" if turn.teaching_intent_id else turn.user_text,
+                    )
             if row["tool_contracts"].get("list_learning_artifact_candidates") == 1:
                 manifest["learning_interaction_contract"] = 1
                 manifest["teaching_revision"] = connection.execute(

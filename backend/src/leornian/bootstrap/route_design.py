@@ -14,7 +14,11 @@ from leornian.modules.learning.contracts import (
     ShortText,
     competency_catalog,
 )
-from leornian.modules.tutor.teaching_guidance import SANDBOX_PLANNING_POLICY
+from leornian.modules.tutor.teaching_guidance import (
+    PRACTICE_LAYERS,
+    RESPONSIBILITY_RULES,
+    SANDBOX_PLANNING_POLICY,
+)
 from leornian.shared_kernel.contracts import Contract
 
 Number = Annotated[int, Field(strict=True, ge=1)]
@@ -54,22 +58,26 @@ class DesignReply(Contract):
 OUTCOME_DESIGN_RULES = (
     "Work backwards from the learner's intended use. In learning_design give an observable "
     "outcome, mode and primary framework. Add supporting_frameworks only for needed methods. "
-    "Put lesson duration in minutes and summary. Exclude study time and completion speed "
+    "Honor explicit lesson counts: for 一节课 use one node with internal steps unless the "
+    "learner specified a different breakdown. Put duration in minutes and summary. "
+    "Exclude study time and completion speed "
     "from work criteria and outcome. Keep explicit product limits such as recording length. "
     "Explain scope and tradeoffs in summary. Each node inherits the main framework unless "
     "it selects a declared alternative. List competencies for every node. Include a core "
     "competency somewhere in the route. Each names a behavior, depth (1 explain, 2 apply "
     "with support, 3 decide independently, 4 transfer and justify), priority, observable "
     "evidence and the learner's responsibility with AI. Describe observable work quality in "
-    "outcome and evidence. Use responsibility for independent authorship and plan a fresh "
-    "unassisted decision in the node objective for independent goals. Cover necessary support "
+    "outcome and evidence. "
+    + RESPONSIBILITY_RULES
+    + "Plan a fresh decision for independent goals. Cover necessary support "
     "in context, not unrelated courses. For core applied goals include task: scenario, "
     "criteria for success, learner decision, ai contribution if shared, and transfer "
     "to a fresh case when independent performance is expected. Change roles by task. "
     "For revisions identify changed criteria and prerequisites in summary; carry forward "
     "unaffected decisions. Never treat proposed support or exemptions as learner requests. "
     "For a usable software product consider requirements, data, testing, delivery, recovery "
-    "and change within the agreed scope. Distinguish simulation from actual use. Engineering "
+    "and change within the agreed scope. Suggest Git for continuing projects if appropriate. "
+    "Reuse any existing repository. Keep tiny practice and closed scopes focused. Engineering "
     "requires a project. Use concept for standalone code tracing. Declare technologies for "
     "execution without pinning versions for stable basics. For a simple exploration one "
     "observation and explanation can suffice. Omit irrelevant projects, stacks and setups. "
@@ -91,11 +99,11 @@ OUTCOME_DESIGN_RULES = (
 
 
 SHARED_DESIGN_RULES = (
-    "\nRoute feasibility contract. The draft is unconfirmed. The app provides local isolated "
-    "base toolchains, not host SDK/IDE setup, permanent editors or hosted services. "
-    "Only programming activities need a sandbox. Reading-only goals need no execution. "
-    "First programs use real in-app work. "
-    "For the whole route declare each necessary base, framework, SQL or web recipe once "
+    "\nRoute feasibility contract. The draft is unconfirmed. "
+    + PRACTICE_LAYERS
+    + "Reading-only goals need no execution. First programs use real in-app work. "
+    "Reserve recipes for Runner tasks. Keep professional host setup in project milestones. "
+    "For the whole route declare each necessary isolated recipe once "
     "by exact recipe_id. Standard-library stdio uses only the base recipe; omit "
     "environment_dependencies for it. No guessed SQL dialect or optional frameworks. "
     "Extra packages require explicit authorization at confirmation, never during planning. "
@@ -219,7 +227,7 @@ def design_instructions(schema, *, shared_contract=False, compact=False, shared_
         '"nodes":[{"title":"Observe","objective":"Describe the image.","minutes":5,'
         '"competencies":[{"name":"Read visual evidence","depth":1,"priority":"support",'
         '"definition_id":"humanities.source","definition_version":"1",'
-        '"evidence":"Name a visible detail.","responsibility":"collaborate"}]},'
+        '"evidence":"Name a visible detail.","responsibility":"independent"}]},'
         '{"title":"Date the evidence","objective":"Compare caption and image.","after":[1],'
         '"minutes":15,"competencies":[{"name":"Identify source limits","depth":1,'
         '"definition_id":"humanities.source","definition_version":"1",'

@@ -55,6 +55,14 @@
     "division": "Your role",
     "task": { "scenario": "Task", "learner": "Your decision", "ai": "AI support", "transfer": "New context", "local": "Course-specific standard" },
     "standards": {
+      "area": "Programming capability",
+      "areas": {
+        "computing": "Independent programming and computational thinking",
+        "reading": "Reading and modifying code",
+        "design": "Engineering design and technical decisions",
+        "verification": "Diagnosis, testing and verification",
+        "leadership": "AI collaboration and project leadership"
+      },
       "title": "Discipline skills and standards",
       "behavior": "Observable action",
       "criteria": "Criteria",
@@ -179,7 +187,10 @@
       "usePrior": "Let the tutor use related course records for this step",
       "dispute": "I question whether this applies. Exclude this record.",
       "saveError": "Could not confirm this change. Reload to check.",
-      "checks": { "concept": "Concept check", "execution": "Execution check" },
+      "checks": { "concept": "Concept check", "execution": "Execution check", "transfer": "Independent check in a new context", "outcome": "Course portfolio review" },
+      "verification": "Verification",
+      "acceptance": "Course objectives",
+      "statuses": { "complete": "Achieved", "pending": "Pending", "needs_review": "Review needed", "met": "Met" },
       "priorStatus": { "prior_gate_pass": "Previously passed", "needs_recheck": "Review needed" },
       "revision": "Route v{revision}",
       "receipt": "Record ID",

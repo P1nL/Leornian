@@ -183,6 +183,8 @@ class NodeMaterialPlan(Contract):
 
 
 LearningMode = Literal["exploration", "systematic", "capability", "exam"]
+Verification = Literal["concept", "execution", "transfer", "outcome"]
+Responsibility = Literal["independent", "supervise", "delegate", "collaborate"]
 
 
 class LocalTeachingFramework(Contract):
@@ -217,6 +219,7 @@ class EvidenceTask(Contract):
     learner: ShortText
     ai: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
     transfer: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
+    verification: Verification | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class NodeCompetency(Contract):
@@ -224,7 +227,7 @@ class NodeCompetency(Contract):
     depth: int = Field(strict=True, ge=1, le=4)
     priority: Literal["core", "support", "optional"]
     evidence: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
-    responsibility: Literal["independent", "supervise", "delegate", "collaborate"]
+    responsibility: Responsibility
     task: EvidenceTask | None = Field(default=None, exclude_if=lambda value: value is None)
     definition_id: str | None = Field(
         default=None, pattern=r"^[a-z]+\.[a-z][a-z0-9_-]{0,63}$", exclude_if=lambda v: v is None,
@@ -237,6 +240,11 @@ class NodeCompetency(Contract):
     def known_definition(self) -> Self:
         if self.task and self.responsibility != "independent" and not self.task.ai:
             raise ValueError("Specify the AI contribution for a shared task")
+        if self.task and self.task.verification:
+            if self.responsibility == "independent" and self.task.verification == "outcome":
+                raise ValueError("An outcome review cannot certify an independent decision")
+            if self.task.verification == "transfer" and not self.task.transfer:
+                raise ValueError("State the new situation for a transfer check")
         if self.definition_id is None and self.definition_version is None:
             return self
         if not self.definition_id or not self.definition_version:

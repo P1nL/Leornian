@@ -78,6 +78,7 @@ from leornian.modules.tutor.teaching_guidance import (
     TURN_FACT_POLICY,
 )
 from leornian.modules.tutor.teaching_skills import (
+    ACTIVITY_RESOURCES,
     HELP_REPORT_RULE,
     practice_allowed,
     teaching_method,
@@ -797,6 +798,8 @@ def author_role(role, task):
             )
     if skill := manifest.get("teaching_skill"):
         guidance = teaching_method(skill)
+        if resource := ACTIVITY_RESOURCES.get(skill.get("resource")):
+            guidance += " Where useful: " + resource
         if skill.get("unavailable"):
             guidance += (
                 " Practice is deferred. Continue without assigning a task."
@@ -804,7 +807,8 @@ def author_role(role, task):
                 " The chosen activity cannot be delivered here. Explain the limitation "
                 "and offer a suitable in-chat alternative without claiming a delivery."
             )
-        elif skill["activity"] in {"choose", "guide"}:
+        elif (skill["activity"] in {"choose", "guide"}
+              and skill.get("collaboration_mode") != "direct"):
             guidance += (
                 " Propose a suitable activity when it materially helps, even without an "
                 "explicit request. Respect pauses and refusals."

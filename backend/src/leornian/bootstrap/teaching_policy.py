@@ -216,9 +216,9 @@ TEXT_REVIEW_CHECKS = {
         "Verify operations against actual code and controls. Check text and handoff together."
     ),
     "execution_environment_checks": (
-        "Verify any execution or setup claim against current owner receipts. No host installs, "
-        "external consoles or invented controls, permissions, readiness or runs. Execution is "
-        "local, isolated and application-managed. Dependencies need consent. Supported recipes "
+        "Verify execution and setup against owner receipts. Host guidance fits professional "
+        "projects. Require isolated execution for untrusted code and formal checks. No invented "
+        "controls, permissions, readiness or runs. Dependencies need consent. Supported recipes "
         "are not readiness. Honor qualified fixed runtimes. Inert previews need no release. "
         "Do not block an explanation on unrelated setup."
     ),

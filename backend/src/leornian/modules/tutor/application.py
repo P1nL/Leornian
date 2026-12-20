@@ -9,6 +9,7 @@ from leornian.modules.tutor.contracts import Conversation, Turn
 from leornian.modules.tutor.learning_memory import LEARNING_MEMORY_POLICY
 from leornian.modules.tutor.teaching_guidance import (
     INTERACTIVE_TEACHING_POLICY,
+    RESPONSIBILITY_RULES,
     SANDBOX_LEARNING_POLICY,
     SANDBOX_PLANNING_POLICY,
     planning_context,
@@ -190,7 +191,7 @@ class Tutor:
                         "Do not claim lessons, exercises, review approvals "
                         "or mastery already exist. "
                         "No tools are available. Confirmation is a separate learner action. "
-                        + SANDBOX_PLANNING_POLICY
+                        + RESPONSIBILITY_RULES + SANDBOX_PLANNING_POLICY
                         + "JSON schema: "
                         + json.dumps(PlanDocument.model_json_schema(), ensure_ascii=False,
                                      separators=(",", ":"))

@@ -25,6 +25,7 @@ function Standards({ targets, labels }: { targets: Target[]; labels: Labels }) {
       const key = `${target.id}:${target.version}`;
       if (!skill) return <p key={key}>{[...target.nodes].join(" · ")} — {text.unavailable}</p>;
       const facts = [
+        [text.area, skill.engineering_dimension && text.areas[skill.engineering_dimension]],
         [text.behavior, skill.behavior], [text.criteria, skill.criteria], [labels.evidence, skill.evidence],
         [text.general, skill.general.join(" · ")], [text.requires, names(skill.prerequisites)],
         [text.related, names(skill.related)],

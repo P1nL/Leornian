@@ -119,6 +119,7 @@ export function RouteTimeline({ outline, labels }: { outline: CourseOutline; lab
                     [labels.task.learner, skill.task?.learner],
                     [labels.task.ai, skill.task?.ai ?? undefined],
                     [labels.standards.criteria, skill.task?.criteria],
+                    [labels.profile.verification, skill.task?.verification ? labels.profile.checks[skill.task.verification] : undefined],
                     [labels.evidence, skill.evidence],
                     [labels.task.transfer, skill.task?.transfer ?? undefined],
                   ]} />

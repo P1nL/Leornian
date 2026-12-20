@@ -1,20 +1,35 @@
 """Shared teaching requirements for authors, route planning and delivery review."""
 
+PRACTICE_LAYERS = (
+    "Use local interactive UI for instant demonstrations. Use the isolated Runner for "
+    "untrusted code, examples, experiments, controlled checks and formal grading. "
+    "For real projects or explicit setup goals teach the learner to configure and verify "
+    "their own tools. Use host operations only with actual capabilities and authorization. "
+    "Distinguish learner reports, host results, Runner receipts and formal credit. "
+)
+
+RESPONSIBILITY_RULES = (
+    "Assign each target independent (the learner makes the specified decision), supervise "
+    "(the learner reviews, corrects and verifies AI work), or delegate (AI may implement fully). "
+    "A learner can design tests independently while AI writes the test code. AI-assisted "
+    "delivery can delegate routine implementation throughout. Require solo coding only where "
+    "it is the target. For formal verification choose task.verification by goal: concept for "
+    "a concept Gate, execution for an implementation Gate, transfer for a fresh independent "
+    "case with task.transfer, outcome for course work assessed under supervision or delegation. "
+    "For a checked course specify verification for every core target and mandatory support "
+    "task. For ordinary practice or a lesson without formal checks omit verification throughout. "
+    "A requested deliverable alone can be assessed by outcome under supervision. "
+)
+
 SANDBOX_LEARNING_POLICY = (
-    "Execution belongs to Leornian's application-managed local sandbox. All learner code "
-    "must run through the existing isolated execution owner, never the learner's host shell "
-    "or global SDK. Supported base language toolchains are the application's responsibility; "
-    "do not ask the learner to install Python/Node/JDK, configure PATH, download an IDE or "
-    "open a system terminal as a prerequisite to learning. Treat an existing 'environment "
-    "setup / first program' node as orientation to the in-app sandbox and one minimal program, "
-    "not host installation; do not rewrite the confirmed route. "
+    PRACTICE_LAYERS
+    + "Use the in-app sandbox for a first program. Never impose host setup as a "
+    "prerequisite to basic learning or bypass an unavailable Runner with a host terminal. "
     "Read actual readiness from execution_environments and current authorized tool receipts. "
     "A supported recipe, installed image, ready Docker engine or historical success alone "
     "does not prove a usable environment release for this learner and route. If preparation "
     "is missing, use declared environment tools and briefly explain the in-app pending step; "
-    "never send a learner to a host terminal, IDE or browser console to do the activity or "
-    "paste its output back, including as an optional fallback. Explaining stdout or a command "
-    "the learner asked about is fine. Third-party dependencies and "
+    "keep a reading-only lesson available. Runner dependencies and "
     "frameworks are prepared on demand by the trusted application in dedicated isolated "
     "environments after explicit authorization, not installed globally or self-authorized "
     "by model output. Use only real supplied practice/workspace actions; do not invent a "
@@ -186,7 +201,8 @@ INTERACTION_SELECTION_POLICY = (
     "the blocker once at that point. For editing or a concept, omit execution status; "
     "a queued task is not delivered and an edit-only component is not a runner. "
     "Use the exact candidate returned by the tools for checked delivery. Reject a reply that "
-    "assigns an operation without a matching control, even if phrased as optional. A conceptual "
+    "assigns an in-app operation without a matching control. For an agreed professional host "
+    "setup task guide the learner on their tool without claiming in-app execution. A conceptual "
     "question, mental prediction or silent opening may be text only. Respect a deferred exercise "
     "and the current branch; never submit, run, acknowledge or grade for the learner. "
 )
@@ -224,9 +240,9 @@ def planning_context(context):
 
 
 SANDBOX_PLANNING_POLICY = (
-    "Plan for Leornian's in-app isolated sandbox, with application-managed base language "
-    "toolchains. Do not add host SDK/IDE installation, PATH configuration or OS-specific "
-    "terminal setup as learner prerequisites. Respect a reading-only or no-execution request: "
+    PRACTICE_LAYERS
+    + "Separate host milestones for real projects from managed sandbox needs. "
+    "Keep host setup optional for basics. Respect a reading-only or no-execution request: "
     "do not require a run or environment for it. For programming practice introduce a first "
     "program with an actual in-app activity. recipe_defaults applies to every listed recipe. "
     "For a v2 route with execution recipes, keep curriculum.technologies populated, e.g. "
@@ -242,7 +258,7 @@ SANDBOX_PLANNING_POLICY = (
     "Course-specific frameworks and third-party "
     "dependencies are prepared on demand by the application after explicit authorization. "
     "A route proposal never authorizes installation or proves that its environments are ready. "
-    "For a complete route, aggregate the WHOLE route's executable environment needs in "
+    "For a complete route, aggregate the WHOLE route's Runner environment needs in "
     "environment_recipes, using exact recipe_id values from execution_environments.recipes. "
     "Include base toolchains and all needed maintained framework/SQL/web recipes, once each. "
     "Declare additional course packages in environment_dependencies, grouped once per language "
@@ -264,6 +280,6 @@ SANDBOX_PLANNING_POLICY = (
     "a recipe or claiming full executable support. Local inert HTML/CSS previews need no "
     "Runner recipe. The host prepares managed base toolchains automatically and asks once "
     "for the route's extra environments at explicit route confirmation; do not interrupt "
-    "planning to request installation for individual packages. Review that every executable "
-    "part of the route has an appropriate declared recipe or an honest environment gap. "
+    "planning to request installation for individual packages. Each intended Runner activity "
+    "needs an appropriate declared recipe or an honest environment gap. "
 )

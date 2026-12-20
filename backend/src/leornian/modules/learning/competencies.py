@@ -1,5 +1,7 @@
 from typing import Literal
 
+from pydantic import Field
+
 from leornian.shared_kernel.contracts import Contract
 
 TeachingFramework = Literal[
@@ -8,6 +10,7 @@ TeachingFramework = Literal[
 GeneralAbility = Literal[
     "理解", "运用", "推理", "综合", "评价", "设计", "表达", "迁移", "自主学习",
 ]
+EngineeringDimension = Literal["computing", "reading", "design", "verification", "leadership"]
 
 
 class CompetencyDefinition(Contract):
@@ -19,6 +22,9 @@ class CompetencyDefinition(Contract):
     behavior: str
     criteria: str
     evidence: str
+    engineering_dimension: EngineeringDimension | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     prerequisites: tuple[str, ...] = ()
     related: tuple[str, ...] = ()
 
@@ -26,39 +32,99 @@ class CompetencyDefinition(Contract):
 _DEFINITIONS = (
     CompetencyDefinition(
         id="engineering.requirements", framework="engineering", title="约定需求与边界",
+        engineering_dimension="design",
         general=("理解", "设计", "表达"), behavior="把使用者的目标转成可检查的场景。",
         criteria="列出成功与失败的条件，说明取舍。", evidence="验收示例和边界说明",
     ),
     CompetencyDefinition(
         id="engineering.implementation", framework="engineering", title="实现与验证",
+        engineering_dimension="computing",
         general=("运用", "设计"), behavior="实现一项约定行为并核对实际结果。",
         criteria="能重现核心流程并指出结果偏差。", evidence="可运行版本和验证记录",
         related=("concept.application",),
     ),
     CompetencyDefinition(
         id="engineering.resilience", framework="engineering", title="故障处理与恢复",
+        engineering_dimension="verification",
         general=("推理", "设计", "迁移"), behavior="识别失败边界，选择恢复策略并验证状态。",
         criteria="能解释失败影响，演示恢复并核对数据完整性。", evidence="故障场景和恢复前后对照",
         related=("engineering.exceptions", "engineering.regression"),
     ),
     CompetencyDefinition(
         id="engineering.exceptions", framework="engineering", title="异常处理",
+        engineering_dimension="verification",
         general=("运用", "推理", "迁移"), behavior="区分可处理和应传播的异常并验证两条路径。",
         criteria="在所用语言中保留错误原因，正确释放资源。", evidence="异常分支、输入和运行结果",
         related=("engineering.resilience",),
     ),
     CompetencyDefinition(
         id="engineering.regression", framework="engineering", title="变更与回归验证",
+        engineering_dimension="verification",
         general=("评价", "设计"), behavior="分析变更影响，用旧数据和新场景验证行为。",
         criteria="检查能识别错误变更并覆盖原有约定。", evidence="变更前后的回归记录",
         prerequisites=("engineering.implementation",), related=("engineering.resilience",),
     ),
     CompetencyDefinition(
         id="engineering.delivery", framework="engineering", title="交付与复现",
+        engineering_dimension="leadership",
         general=("综合", "表达"), behavior="在约定的环境复现可用成果并说明操作限制。",
         criteria="能按交付说明复现主要流程，标明真实使用与演练的范围。",
         evidence="交付版本和试用记录",
         prerequisites=("engineering.implementation",),
+    ),
+    CompetencyDefinition(
+        id="engineering.algorithm", framework="engineering", title="设计并实现算法",
+        engineering_dimension="computing", general=("推理", "设计", "运用"),
+        behavior="选择数据结构，推演关键步骤并写出可运行的算法。",
+        criteria="在新输入和边界条件下验证结果，解释开销与取舍。",
+        evidence="独立实现、状态推演和边界结果",
+    ),
+    CompetencyDefinition(
+        id="engineering.reading", framework="engineering", title="阅读并局部修改已有代码",
+        engineering_dimension="reading", general=("理解", "推理", "运用"),
+        behavior="沿真实调用路径解释状态变化，定位一处需要修改的行为。",
+        criteria="修改前预测影响，修改后核对预期和原有行为。", evidence="预测、局部差异和核对结果",
+    ),
+    CompetencyDefinition(
+        id="engineering.architecture", framework="engineering", title="系统设计与技术选型",
+        engineering_dimension="design", general=("综合", "设计", "评价"),
+        behavior="从需求和约束划分职责并比较可行方案。",
+        criteria="解释关键取舍及条件变化后需要调整的部分。", evidence="备选方案与决策依据",
+    ),
+    CompetencyDefinition(
+        id="engineering.data", framework="engineering", title="数据与接口建模",
+        engineering_dimension="design", general=("设计", "推理"),
+        behavior="定义实体关系、接口输入输出和一致性约束。",
+        criteria="以正常和冲突场景核对边界、错误反馈与数据完整性。",
+        evidence="模型、接口约定及反例",
+    ),
+    CompetencyDefinition(
+        id="engineering.diagnosis", framework="engineering", title="诊断程序故障",
+        engineering_dimension="verification", general=("理解", "推理", "评价"),
+        behavior="复现偏差，提出可区分的原因并用观察缩小范围。",
+        criteria="定位根因，说明证据如何排除其他解释并验证修正。",
+        evidence="复现条件、判别步骤及修复验证", related=("engineering.regression",),
+    ),
+    CompetencyDefinition(
+        id="engineering.tests", framework="engineering", title="设计可判别的测试",
+        engineering_dimension="verification", general=("设计", "评价"),
+        behavior="从需求推导边界、反例和可观察的预期结果。",
+        criteria="说明测试如何识别具体错误并核对实际结果。", evidence="用例、预期和检验依据",
+        related=("engineering.regression",),
+    ),
+    CompetencyDefinition(
+        id="engineering.ai_leadership", framework="engineering", title="主导 AI 工程协作",
+        engineering_dimension="leadership", general=("设计", "评价", "表达"),
+        behavior="拆分任务，约定委托边界，审查并纠正 AI 提议。",
+        criteria="指出方案和要求的偏差，依据验证结果作出验收决定。",
+        evidence="任务约束、审查判断、纠错与验收记录",
+    ),
+    CompetencyDefinition(
+        id="engineering.git", framework="engineering", title="审查、提交与恢复版本",
+        engineering_dimension="leadership", general=("运用", "评价", "自主学习"),
+        behavior="审查差异，按变更意图选择提交边界并保留恢复点。",
+        criteria="说明提交包含的变化，验证恢复结果并保留无关修改。",
+        evidence="选定的差异、提交说明和恢复核对记录",
     ),
     CompetencyDefinition(
         id="concept.boundary", framework="concept", title="辨析概念边界",

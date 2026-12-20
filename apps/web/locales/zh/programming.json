@@ -55,6 +55,14 @@
     "division": "学习分工",
     "task": { "scenario": "任务情境", "learner": "你来判断", "ai": "AI 可协助", "transfer": "新情境检验", "local": "本课自定标准" },
     "standards": {
+      "area": "编程能力",
+      "areas": {
+        "computing": "独立编程与计算思维",
+        "reading": "代码阅读、理解与局部修改",
+        "design": "工程设计与技术决策",
+        "verification": "诊断、测试与结果验证",
+        "leadership": "AI 协作与项目主导"
+      },
       "title": "专业能力与标准",
       "behavior": "可观察行为",
       "criteria": "评价标准",
@@ -179,7 +187,10 @@
       "usePrior": "允许导师在本节点参考相关课程记录",
       "dispute": "我对这条记录的适用性有异议，暂停引用",
       "saveError": "未能确认更改，请重新读取后核对。",
-      "checks": { "concept": "概念考核", "execution": "执行考核" },
+      "checks": { "concept": "概念考核", "execution": "执行考核", "transfer": "新情境独立检验", "outcome": "整课作品评阅" },
+      "verification": "验收方式",
+      "acceptance": "课程目标验收",
+      "statuses": { "complete": "已达成", "pending": "待验证", "needs_review": "待复核", "met": "已通过" },
       "priorStatus": { "prior_gate_pass": "曾通过", "needs_recheck": "待复核" },
       "revision": "路线 v{revision}",
       "receipt": "记录编号",

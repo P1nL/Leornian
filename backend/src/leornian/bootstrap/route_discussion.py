@@ -93,7 +93,7 @@ SHARED_PLANNING_RULES = (
     "Mandatory sources and consequential external facts need evidence. An upload or planned "
     "reading alone proves no content. Retrieve missing evidence internally, never ask to resupply "
     "a parsed upload. Ordinary stable knowledge needs no book. A draft with gaps is provisional. "
-    "Judge readiness only from local sandbox observations. Reading alone needs no Runner. "
+    "Judge readiness from the relevant owner's observations. Reading alone needs no Runner. "
     "goal.motivation_prefix_chars refers to that many initial characters of the current "
     "learner message. Its remaining words still apply in full.\n"
 )
@@ -1037,6 +1037,9 @@ class RouteDiscussion:
             node_schema = schema["$defs"]["DesignNode"]
             node_schema["required"].append("competencies")
             node_schema["properties"]["competencies"]["minItems"] = 1
+            # Retain the old collaborate value only for historical plans and revisions.
+            responsibility = schema["$defs"]["NodeCompetency"]["properties"]["responsibility"]
+            responsibility["enum"] = ["independent", "supervise", "delegate"]
         else:
             schema = (DiscussionFields if discussing else RouteDiscussionReply).model_json_schema()
         if model_first and not designing:

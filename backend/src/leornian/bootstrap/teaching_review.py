@@ -395,6 +395,10 @@ def review_role(task):
                     "decides, what AI may do and how the learner verifies it. After a worked "
                     "answer require a fresh independent case for independent claims. Check "
                     "revisions for lost prerequisites, changed criteria and unapproved scope."
+                    " Judge independence at the target decision. AI may write all routine code "
+                    "in a delivery course. Do not demand unaided implementation for design, "
+                    "supervision or review goals. Verify that planned evidence can support "
+                    "each target. A product review alone cannot prove individual authorship."
                 )
                 if has_design.get("local_framework"):
                     payload[coverage] += (
@@ -514,9 +518,9 @@ def review_role(task):
                     "and invented source claims; ordinary knowledge needs no textbook."
                 )
             payload["execution_environment_checks"] = (
-                "Check claims against the local sandbox snapshot. No invented readiness, "
-                "host setup, installation authority or required execution for reading-only "
-                "goals. A saved draft requires no running engine."
+                "Check claims against owner receipts. Host setup is appropriate for real projects. "
+                "No invented readiness or installation authority. Reading-only goals need "
+                "no execution. A saved draft requires no running engine."
             )
             if (layout in SHARED_CONTRACT_LAYOUTS
                     and task["context_manifest"].get("route_design")
@@ -528,7 +532,7 @@ def review_role(task):
             elif route_reply.get("route"):
                 payload["execution_environment_checks"] += (
                     " Judge whether environment_recipes and dependencies cover all intended "
-                    "activities with compatible versions and build modes. Unsupported "
+                    "Runner activities with compatible versions and build modes. Unsupported "
                     "capabilities belong in environment_gaps, not material searches. "
                     "Inert previews need no Runner. No persistent hosting or external network."
                 )
@@ -558,7 +562,8 @@ def review_role(task):
                     "complete but awaiting separate learner confirmation, not yet active. "
                     "Judge goal coverage, actual prerequisites, any project continuity, "
                     "technical correctness and feasibility at the learner's level and pace. "
-                    "Compare each node to the learner's original scope limits. Reject "
+                    "Check explicit lesson counts (one node for a single requested lesson "
+                    "unless specified otherwise) and original scope limits. Reject "
                     "extra topics or deliverables outside an explicit closed list, even "
                     "if the requested items are all present. "
                     "Use host_facts for totals. Check whether citations support the objectives."
@@ -1433,7 +1438,7 @@ def review_role(task):
                     "invented larger assignment. "
                     "Enforce execution_environment_checks and, for ordinary teaching, "
                     "teaching_turn_checks. Request repair for unsolicited whole-node "
-                    "lessons or host installation prerequisites. Complete routes and "
+                    "lessons or imposing host installation for basic examples. Complete routes and "
                     "explicitly requested detailed documents must remain complete. "
                     "A short clarification can be a valid teaching reply. "
                     "A plan without supplied sources may be valid. Model-first route "
