@@ -1,6 +1,7 @@
 import json
 
 from leornian.agent_runtime.contracts import RoleSpec
+from leornian.agent_runtime.course_prompt import teaching_state
 from leornian.agent_runtime.repository import Runs
 from leornian.agent_runtime.tools import allowed
 from leornian.bootstrap.execution_environment_tools import ExecutionEnvironmentTools
@@ -11,8 +12,15 @@ from leornian.bootstrap.material_consumers import (
     exhausted_teaching_material_in,
     read_citations_in,
 )
-from leornian.bootstrap.node_turn_context import CONTEXT_PREFIX, differences, turn_facts
-from leornian.bootstrap.teaching_memory import TeachingMemory
+from leornian.bootstrap.node_turn_context import (
+    CONTEXT_PREFIX,
+    differences,
+    preceding_debug_reply,
+    turn_facts,
+)
+from leornian.bootstrap.prompt_schema import trim_schema_titles
+from leornian.bootstrap.route_discussion import PROTOCOL_LAYOUTS
+from leornian.bootstrap.teaching_memory import UNAVAILABLE, TeachingMemory, excerpt
 from leornian.modules.assessment.application import Assessment
 from leornian.modules.execution.example_contracts import example_surface
 from leornian.modules.identity.application import Identity
@@ -32,11 +40,20 @@ from leornian.modules.learning.materials import MaterialBindings
 from leornian.modules.learning.planning import Plans
 from leornian.modules.tutor.artifacts import Artifacts
 from leornian.modules.tutor.contracts import TeachingFocus
+from leornian.modules.tutor.debug_help import (
+    current_failures,
+    learner_debugging_default,
+    learner_debugging_preferences,
+)
 from leornian.modules.tutor.evaluations import Evaluations
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.modules.tutor.interaction_contracts import LearningReply, PacedLearningReply
-from leornian.modules.tutor.learning_memory import LEARNING_MEMORY_POLICY
+from leornian.modules.tutor.learning_artifacts import LearningArtifacts
+from leornian.modules.tutor.learning_memory import LEARNING_MEMORY_POLICY, QUOTE_POLICY_REVISION
+from leornian.modules.tutor.node_reply import NodeTeachingDraft, SkillTeachingDraft
+from leornian.modules.tutor.node_routing import choose_node_scope
 from leornian.modules.tutor.teaching_guidance import (
+    DEBUG_HELP_POLICY,
     INTERACTION_SELECTION_POLICY,
     INTERACTIVE_TEACHING_POLICY,
     NODE_PACING_POLICY,
@@ -45,7 +62,40 @@ from leornian.modules.tutor.teaching_guidance import (
     SILENT_OPENING_POLICY,
     TURN_FACT_POLICY,
 )
+from leornian.modules.tutor.teaching_skills import node_skill
 from leornian.shared_kernel.errors import BusinessError
+
+
+def compaction_context(cut, facts, pending_work):
+    focus = facts["node"]["focus"]
+    visible = {
+        item["turn_id"]: item for item in facts["history"]["conversation_history"]
+        if item["focus"] == focus
+    }
+    if cut["turn_id"] not in visible or cut["checkpoint"] is None:
+        return None
+    saved = cut["checkpoint"]
+    prior = {}
+    for key in ("handoff", "practice"):
+        if key in saved and saved[key]["turn_id"] in visible:
+            prior[key] = saved[key]
+    requests = []
+    for source in dict.fromkeys((saved.get("folded_request"), saved.get("last_request"),
+                                 cut["turn_id"])):
+        exchange = visible.get(source)
+        if exchange and exchange["learner_text"] is not None:
+            requests.append({"turn_id": source, "excerpt": excerpt(exchange["learner_text"], 600)})
+    if not prior and not requests:
+        return None
+    return {
+        "before_compression": prior,
+        "prior_learner_requests": requests,
+        "pending_work_now": pending_work,
+        "unresolved_now": [
+            item for item in facts["observations"].get("unresolved", [])
+            if item["node_key"] == focus["node_key"]
+        ],
+    }
 
 
 class TeachingContext:
@@ -145,6 +195,16 @@ class TeachingContext:
                     "purpose": binding.purpose,
                     "blocks": [b.model_dump(mode="json") for b in blocks],
                 })
+            if material_purpose == "planning" and retained_planning_refs:
+                order = dict.fromkeys(material_content_key(ref) for ref in retained_planning_refs)
+                ranks = {key: index for index, key in enumerate(order)}
+                citations.sort(
+                    key=lambda item: ranks.get(material_content_key(item.ref), len(ranks))
+                )
+                binding_order = {}
+                for citation in citations:
+                    binding_order.setdefault(str(citation.binding_id), len(binding_order))
+                selected.sort(key=lambda item: binding_order.get(item["binding_id"], len(bindings)))
             context["bound_materials"] = selected
             context["material_citations"] = [
                 c.model_dump(mode="json") for c in citations
@@ -287,7 +347,7 @@ class TeachingContext:
         connection, actor, conversation, focus, material_purpose="teaching", *,
         material_demand=None, session_digest=None, allow_pending_materials=False,
         retained_planning_refs=(), teaching_branch_id=None, memory_before_turn_id=None,
-        node_dialogue=False,
+        node_dialogue=False, course_history=False, continuous_history=False,
     ):
         context, manifest, plan = TeachingContext.bound_context(
             connection, actor, conversation, focus, material_purpose,
@@ -313,6 +373,7 @@ class TeachingContext:
         context["learning_memory"], manifest["learning_memory"] = TeachingMemory.build_in(
             connection, actor, conversation, focus, plan=plan, branch_id=teaching_branch_id,
             before_turn_id=memory_before_turn_id, node_dialogue=node_dialogue,
+            course_history=course_history, continuous_history=continuous_history,
         )
         return context, manifest
 
@@ -355,16 +416,59 @@ class TeachingContext:
             retained_planning_refs=[MaterialRef(**ref) for ref in retained],
             teaching_branch_id=turn.teaching_branch_id, memory_before_turn_id=turn.id,
             node_dialogue=node_turn,
+            course_history=bool(task["context_manifest"].get("course_context_v1")),
+            continuous_history=(
+                task["kind"] == "teaching" and node_turn and focus.kind == "node"
+                and task["context_manifest"].get("node_conversation_history_v1") == 1
+            ),
         )
+        if language := task["context_manifest"].get("response_language"):
+            manifest["response_language"] = language
+            context["response_language"] = language
         if node_turn:
             manifest["node_turn_contract"] = 1
+            if skill := task["context_manifest"].get("teaching_skill"):
+                manifest["teaching_skill"] = skill
+                if skill.get("prior_evidence"):
+                    context["prior_evidence"] = skill["prior_evidence"]
+                if skill.get("portfolio_review"):
+                    context["portfolio_review"] = skill["portfolio_review"]
+                if skill.get("handbook"):
+                    # Version and entry IDs belong to the permission check, not the prompt.
+                    context["route_handbook"] = [
+                        {k: v for k, v in item.items() if k != "id"}
+                        for item in skill["handbook"]["entries"]
+                    ]
+            if task["context_manifest"].get("course_context_v1"):
+                manifest["course_context_v1"] = True
+                manifest["course_quote_policy_revision"] = QUOTE_POLICY_REVISION
+            memory = manifest["learning_memory"]
+            if memory.get("last_course_delivery"):
+                manifest["last_course_delivery"] = memory["last_course_delivery"]
+            if memory.get("quote_offsets"):
+                manifest["course_quote_offsets"] = memory["quote_offsets"]
             if task["context_manifest"].get("operation_wording_repair"):
                 manifest["operation_wording_repair"] = 1
+            for key in ("node_conversation_history_v1", "node_routing_v1", "scope_with_author_v1",
+                        "text_delivery_v2", "node_delivery_v3", "turn_scope_v1", "turn_scope_v2",
+                        "debug_memory_v1", "node_wrap_up_v1", "course_stable_facts",
+                        "course_focused_review", "course_split_excerpts", "course_fact_review",
+                        "course_verified_turn", "course_compact_selection", "course_draft_facts",
+                        "course_claim_scope", "course_literal_guard", "course_shared_sources",
+                        "course_inline_handoff", "course_reply_envelope", "course_baseline",
+                        "course_review_context", "course_session_prefix", "course_compact_session",
+                        "course_session_references", "course_node_references",
+                        "course_adaptive_tools", "course_stable_review", "course_activity_focus",
+                        "course_activity_prefix",
+                        "debug_observation_v1", "debug_context_v1", "debug_admission_v1"):
+                if task["context_manifest"].get(key):
+                    manifest[key] = True
         if "legacy_attempt_sources" in task["context_manifest"]:
             manifest["legacy_attempt_sources"] = task["context_manifest"]["legacy_attempt_sources"]
         if retained:
             manifest["retained_planning_refs"] = retained
-        for key in ("planning_policy", "planning_route_draft"):
+        for key in ("course_model", "course_tool_mode", "planning_policy", "planning_route_draft",
+                    "planning_facts_first", "planning_prompt_layout", "requirement_checkpoint"):
             if key in task["context_manifest"]:
                 manifest[key] = task["context_manifest"][key]
         if "planning_route_draft" in manifest:
@@ -378,6 +482,14 @@ class TeachingContext:
             from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
             from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
 
+            if turn.selected_passage:
+                block = Materials(connection).read_refs(
+                    actor, conversation.goal_id, "teaching", [turn.selected_passage]
+                )[0]
+                context["learner_selected_passage"] = {
+                    "ref": turn.selected_passage.model_dump(mode="json"),
+                    "untrusted_source_text": block.text,
+                }
             candidate = LearningArtifactWorkflow.context_in(
                 connection, actor, conversation.id, turn.id
             )
@@ -389,6 +501,32 @@ class TeachingContext:
                 connection, actor, turn.id, task["context_manifest"].get("teaching_session"),
                 node_turn=node_turn,
             )
+            from leornian.modules.tutor.teaching_style import TeachingStyle
+
+            curriculum = context["learning_memory"].get("curriculum") or {}
+            design = curriculum.get("learning_design") or {}
+            framework = (context.get("confirmed_node") or {}).get("framework") or design.get(
+                "framework"
+            )
+            edits = TeachingStyle(connection).applicable(
+                actor, turn.created_at, framework, focus.plan_id,
+            )
+            style = [edit["choice"] for edit in edits if edit["choice"]]
+            if style:
+                context["explicit_teaching_style"] = {
+                    "learner_confirmed": style,
+                    "scope": "Teaching defaults only; current learner requests take precedence.",
+                }
+                if manifest.get("node_delivery_v3") or manifest.get("course_tool_mode"):
+                    manifest["style_revisions"] = {
+                        (edit["dimension"] if edit["scope"] == "global"
+                         else f"{edit['scope']}:{edit['dimension']}"): edit["revision"]
+                        for edit in edits
+                    }
+            for event in context["learning_memory"].get("teaching_events", {}).values():
+                versions = event.pop("style_revisions", None)
+                if versions and versions == manifest.get("style_revisions"):
+                    event["explicit_teaching_style.learner_confirmed"] = style
             if session_context:
                 context["teaching_session"] = session_context
                 manifest["teaching_session"] = {
@@ -398,9 +536,47 @@ class TeachingContext:
                     from leornian.modules.tutor.teaching_sessions import TeachingSessions
 
                     manifest["node_pacing"] = True
+                    if task["context_manifest"].get("debug_help_v1"):
+                        manifest["debug_help_v1"] = True
+                        anchor = session_context.get("public_anchor", {})
+                        failures = current_failures(anchor.get("reported_example_outcomes", []))
+                        if failures:
+                            manifest["debugging_failures"] = failures
+                        if not turn.teaching_intent_id:
+                            if manifest.get("debug_context_v1"):
+                                preferences = learner_debugging_preferences(
+                                    connection, actor, turn.created_at,
+                                    verified_requests=bool(manifest.get("debug_admission_v1")),
+                                )
+                                manifest["debugging_preferences"] = preferences
+                                default = preferences["default"]
+                            else:
+                                default = learner_debugging_default(
+                                    connection, actor, turn.created_at,
+                                )
+                            if default:
+                                manifest["debugging_default"] = default
+                                context["debugging_default"] = {
+                                    key: default[key] for key in ("mode", "basis")
+                                }
                     context["node_continuity"] = TeachingSessions(connection).continuity(
                         conversation.id, turn.context_focus,
+                        include_handoff=bool(manifest.get("node_routing_v1")),
                     )
+                    last_handoff = context["node_continuity"].pop("last_handoff", None)
+                    if manifest.get("node_routing_v1"):
+                        manifest["node_pending_work"] = (
+                            last_handoff in {"wait_for_action", "wait_for_reply"}
+                            or bool(session_context.get("branch_id") or candidate)
+                            or LearningArtifacts(connection).has_open_node_work(
+                                actor, conversation.id, manifest["focus"],
+                            )
+                        )
+                        if manifest.get("course_tool_mode"):
+                            context["learning_state"] = {
+                                "last_handoff": last_handoff,
+                                "pending_work": manifest["node_pending_work"],
+                            }
                     manifest["checked_topics"] = context["node_continuity"]["checked_topics"]
                     manifest["practice_deferred"] = (
                         context["node_continuity"].get("practice_choice", {}).get("choice")
@@ -414,6 +590,24 @@ class TeachingContext:
                 manifest["teaching_intent"] = {
                     key: value for key, value in intent_context.items() if key != "public_result"
                 }
+            elif (manifest.get("course_activity_focus") and not turn.teaching_branch_id
+                  and not candidate and focus.kind == "node"):
+                from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
+
+                try:
+                    previous = TeachingContinuationWorkflow.previous_practice_in(
+                        connection, actor, conversation.id, focus,
+                        context["learning_memory"].get("conversation_history", []),
+                    )
+                except BusinessError as error:
+                    if error.code not in UNAVAILABLE:
+                        raise
+                else:
+                    if previous:
+                        context["previous_practice"] = previous
+                        manifest["learning_memory"]["previous_practice"] = {
+                            key: previous[key] for key in ("artifact_id", "revision")
+                        }
             environments = context["execution_environments"]
             if task["context_manifest"].get("example_runs"):
                 from leornian.bootstrap.example_runs import ExampleRuns
@@ -496,6 +690,12 @@ class TeachingContext:
             role = tutor.lesson_role(context, turn)
         else:
             node_turn = manifest.get("node_turn_contract") == 1
+            facts = turn_facts(context, turn) if node_turn else context
+            if manifest.get("node_delivery_v3") or manifest.get("course_tool_mode"):
+                manifest["teaching_state"] = teaching_state(facts)
+                selected = facts["node"].get("curriculum", {}).get("nodes")
+                if selected is not None:
+                    manifest["curriculum_selection"] = [node["node_key"] for node in selected]
             role = RoleSpec(
                 allowed_tools=allowed(row["tool_contracts"]),
                 recover_tool_errors=len(row["tool_contracts"]) > 1,
@@ -504,7 +704,9 @@ class TeachingContext:
                     {
                         "role": "system",
                         "content": (
-                            "You are Leornian's programming Tutor. Answer the "
+                            ("You are Leornian's Tutor. " if manifest.get("course_activity_focus")
+                             else "You are Leornian's programming Tutor. ")
+                            + "Answer the "
                             "exact learner request "
                             "in their language with the necessary depth. A hint "
                             "request is not permission "
@@ -543,7 +745,7 @@ class TeachingContext:
                     {
                         "role": "user" if node_turn else "system",
                         "content": CONTEXT_PREFIX
-                        + json.dumps(turn_facts(context, turn) if node_turn else context,
+                        + json.dumps(facts,
                                      ensure_ascii=False, separators=(",", ":")),
                     },
                     *([] if node_turn and turn.teaching_intent_id else [
@@ -570,12 +772,54 @@ class TeachingContext:
                 )
                 for note in task["context_manifest"].get("learner_clarifications", []):
                     role.messages.append({"role": "user", "content": note})
+                if manifest.get("node_routing_v1") and manifest.get("node_pacing"):
+                    if manifest.get("turn_scope_v2"):
+                        route, scope = choose_node_scope(
+                            [msg["content"] for msg in role.messages[2:] if msg["role"] == "user"],
+                            preceding_debug_reply(facts),
+                            pending_work=manifest["node_pending_work"],
+                            preferences=manifest.get("debugging_preferences") or {},
+                        )
+                        if manifest.get("scope_with_author_v1") and not scope:
+                            recent = []
+                            for exchange in reversed(facts["history"]["conversation_history"]):
+                                recent.append(exchange["turn_id"])
+                                if exchange["learner_text"] is not None:
+                                    break
+                            cut = Runs(connection).new_history_cut(
+                                actor.id, conversation.id, manifest["learning_memory"]["binding"],
+                                recent,
+                            )
+                            if cut:
+                                manifest["scope_after_compaction"] = True
+                                continuity = compaction_context(
+                                    cut, facts, manifest["node_pending_work"],
+                                )
+                                if continuity:
+                                    facts["history"]["compaction_context"] = continuity
+                                    role.messages[1]["content"] = CONTEXT_PREFIX + json.dumps(
+                                        facts, ensure_ascii=False, separators=(",", ":"),
+                                    )
+                        manifest["node_scope_route"] = route
+                        if scope:
+                            manifest["turn_scope"] = scope
+                    elif facts["origin"]["kind"] == "node_window":
+                        manifest["node_scope_route"] = "node_window"
+                if skill := manifest.get("teaching_skill"):
+                    manifest["teaching_skill"] = node_skill(skill, context, manifest)
             if row["tool_contracts"].get("list_learning_artifact_candidates") == 1:
                 manifest["learning_interaction_contract"] = 1
                 manifest["teaching_revision"] = connection.execute(
                     "SELECT teaching_revision FROM tutor.conversations WHERE id=%s",
                     (conversation.id,),
                 ).fetchone()["teaching_revision"]
+                reply_schema = (
+                    SkillTeachingDraft if manifest.get("teaching_skill") else
+                    NodeTeachingDraft if manifest.get("node_routing_v1") else
+                    PacedLearningReply if manifest.get("node_pacing") else LearningReply
+                ).model_json_schema()
+                if manifest.get("course_adaptive_tools"):
+                    trim_schema_titles(reply_schema)
                 role.messages[0]["content"] += (
                     " " + INTERACTION_SELECTION_POLICY
                     + "For ordinary graded practice list candidates for the appropriate owner. "
@@ -592,13 +836,22 @@ class TeachingContext:
                     + (NODE_PACING_POLICY if manifest.get("node_pacing") else
                        "Plain text remains valid only when no candidate was prepared and "
                        "no new interaction is needed. ")
-                    + "Schema: " + json.dumps((
-                        PacedLearningReply if manifest.get("node_pacing") else LearningReply
-                    ).model_json_schema(), ensure_ascii=False)
+                    + "Schema: "
+                    + json.dumps(reply_schema, ensure_ascii=False, separators=(",", ":"))
                 )
+
+            def tool_guidance(name, text):
+                # Record boundaries in the frozen system message, never in learner content.
+                start = len(role.messages[0]["content"])
+                role.messages[0]["content"] += text
+                if manifest.get("course_adaptive_tools"):
+                    manifest.setdefault("tool_guidance", []).append(
+                        [name, start, start + len(text)]
+                    )
+
             if row["tool_contracts"].get("prepare_learning_composition") == 1:
                 manifest["learning_composition_contract"] = 2
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_composition",
                     " This frozen Run may prepare learning_composition.v2 for this supporting "
                     "client. Read exact component contracts on demand, then use "
                     "prepare_learning_composition. Only a returned candidate.id may be selected "
@@ -608,7 +861,7 @@ class TeachingContext:
                     "source panel. No model permissions, results or executable frames."
                 )
             if row["tool_contracts"].get("prepare_learning_template") == 1:
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_template",
                     " Prefer prepare_learning_template for a matching ungraded teaching activity. "
                     "Choose code_workspace, web_preview, walkthrough, choice, ordering, reflection "
                     "or code_annotation; supply content, not a UI. Use a custom composition only "
@@ -620,7 +873,7 @@ class TeachingContext:
                 )
             if row["tool_contracts"].get("prepare_learning_practice_composition") == 1:
                 manifest["learning_practice_composition_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_practice_composition",
                     " This client also supports original-owner practice actions. To compose "
                     "ordinary single-choice or Python IO practice, first list candidates and "
                     "use prepare_learning_practice_composition with exact returned candidate "
@@ -644,7 +897,7 @@ class TeachingContext:
             if review_tool:
                 review_version = 2 if review_tool.endswith("_v2") else 1
                 manifest["learning_code_review_contract"] = review_version
-                role.messages[0]["content"] += (
+                tool_guidance(review_tool,
                     f" This client separately supports learning_code_review.v{review_version}. "
                     "When reviewing "
                     "submitted code, use only the exact already-public assessment_feedback "
@@ -658,7 +911,7 @@ class TeachingContext:
                     "to the selected submission and is recorded as delivered assistance."
                 )
                 if review_version == 2:
-                    role.messages[0]["content"] += (
+                    tool_guidance(review_tool,
                         " The host adds a separate 'I have read this review' confirmation "
                         "for that exact CodeBlock. Preparing, reviewing and publishing do not "
                         "record it; the learner explicitly uses complete_review. The report "
@@ -668,7 +921,7 @@ class TeachingContext:
                     )
             if row["tool_contracts"].get("prepare_learning_response_composition") == 1:
                 manifest["learning_response_composition_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_response_composition",
                     " This client separately supports learning_responses.v1. List published "
                     "response sources with list_learning_response_candidates, then use "
                     "prepare_learning_response_composition, not the old practice tool, for "
@@ -685,7 +938,7 @@ class TeachingContext:
                 )
             if row["tool_contracts"].get("prepare_learning_program_composition") == 1:
                 manifest["learning_program_composition_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_program_composition",
                     " This client supports program workspaces. First use "
                     "list_learning_program_candidates for published ordinary SQL/project "
                     "sources, then prepare_learning_program_composition. SQL code starts "
@@ -703,7 +956,7 @@ class TeachingContext:
                 )
             if row["tool_contracts"].get("prepare_learning_assisted_composition") == 1:
                 manifest["learning_direct_answer_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_assisted_composition",
                     " This client separately supports learning_direct_answers.v1. Use "
                     "prepare_learning_assisted_composition with actually listed ordinary "
                     "practice when a learner-controlled direct-reference action is suitable. "
@@ -716,7 +969,7 @@ class TeachingContext:
                 )
             if row["tool_contracts"].get("prepare_learning_hint_composition") == 1:
                 manifest["learning_hint_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_hint_composition",
                     " This client separately supports learning_hints.v1. Use "
                     "prepare_learning_hint_composition for genuinely graduated ordinary-practice "
                     "help: H1 recalls a relevant concept, H2 offers a task-specific strategy, "
@@ -734,7 +987,7 @@ class TeachingContext:
                 )
             if row["tool_contracts"].get("prepare_learning_demo_composition") == 1:
                 manifest["learning_demo_contract"] = 1
-                role.messages[0]["content"] += (
+                tool_guidance("prepare_learning_demo_composition",
                     " This client separately supports learning_demo_events.v1. Use "
                     "prepare_learning_demo_composition to name specific AlgorithmPlayer, "
                     "StepPlayer, SequenceDiagram or IsolatedPreview targets in the definition. "
@@ -749,8 +1002,11 @@ class TeachingContext:
                     "exact handle for independent checked delivery."
                 )
             if row["tool_contracts"].get("request_learning_practice_supply") == 1:
-                role.messages[0]["content"] += (
-                    " If no suitable published practice exists, request_learning_practice_supply "
+                tool_guidance("request_learning_practice_supply",
+                    " For a named exercise list without target and match its title. "
+                    "Use target for known skill tags. Check the unfiltered list before treating "
+                    "a guessed label as a gap. available means list and select "
+                    "it in this Run. If none fits, request_learning_practice_supply "
                     "can register one original supply task for the exact confirmed node. "
                     "Response requests must specify both ordinary-slot formats. The tool cannot "
                     "supply new sources, gold, tests, grades or execution permissions. accepted "
@@ -813,6 +1069,8 @@ class TeachingContext:
                     "No unrequested hint or direct-answer content may be released. "
                     "If learner input is needed, ask once and wait."
                 )
+            if manifest.get("debug_help_v1") and not manifest.get("turn_scope_v2"):
+                role.messages[0]["content"] += DEBUG_HELP_POLICY
             history = [] if node_turn or turn.teaching_intent_id else (
                 PgTutorStore(connection).teaching_history(
                     conversation.id, focus, turn.teaching_branch_id,
@@ -844,6 +1102,17 @@ class TeachingContext:
                 for t in history
                 if t.id != turn.id
             ]
+        if (manifest.get("planning_prompt_layout") not in PROTOCOL_LAYOUTS
+                and (language := manifest.get("response_language"))):
+            first, *rest = role.messages
+            instruction = (
+                f"\nThe learner's selected reply language is {language}. Use it for learner-facing "
+                "prose unless the current request asks for another language. Preserve code, "
+                "quoted sources and protocol values."
+            )
+            role = role.model_copy(update={"messages": [
+                {**first, "content": first["content"] + instruction}, *rest,
+            ]})
         return role.model_copy(
             update={
                 "completion_driven": True,

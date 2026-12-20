@@ -207,6 +207,8 @@ class PythonWorkflow:
             ):
                 passed = all(row["status"] == "passed" for row in rows)
                 gate = gates.complete_python(actor, gate, passed)
+                if applicable and all(row["status"] != "error" for row in rows):
+                    ConceptGate.observe_result(connection, actor, digest, gate)
                 for row in rows:
                     PythonWorkflow.feedback(connection, actor, pack, row)
                 if passed and Progress(connection).apply_python(

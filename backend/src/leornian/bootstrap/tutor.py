@@ -1,6 +1,13 @@
 import json
 from uuid import UUID
 
+from leornian.agent_runtime.context_compaction import (
+    CHECKPOINT,
+    COMPACT,
+    RECALL,
+    overflow_rejection,
+    verified_selections,
+)
 from leornian.agent_runtime.contracts import (
     Decision,
     Lease,
@@ -13,6 +20,7 @@ from leornian.agent_runtime.contracts import (
 from leornian.agent_runtime.gateway import (
     ChatCompletionsGateway,
     ModelProtocolError,
+    parse_decision,
     validate_tools,
 )
 from leornian.agent_runtime.repository import Runs
@@ -36,6 +44,7 @@ from leornian.agent_runtime.tools import (
 from leornian.bootstrap.artifacts import ArtifactWorkflow
 from leornian.bootstrap.concept_gate import ConceptGate
 from leornian.bootstrap.evaluation import EvaluationWorkflow
+from leornian.bootstrap.handbook import CourseMemory, observe_in
 from leornian.bootstrap.item_supply import ItemSupply
 from leornian.bootstrap.material_consumers import (
     manifest_citations,
@@ -43,15 +52,33 @@ from leornian.bootstrap.material_consumers import (
     read_citations_in,
 )
 from leornian.bootstrap.model_configuration import configuration_scope, require_model_admission
+from leornian.bootstrap.node_turn_context import scope_tools, uses_scope
 from leornian.bootstrap.node_web_lookup import (
     available_tools,
     begin_lookup,
     finish_lookup,
-    public_scope,
+    scope_current,
 )
 from leornian.bootstrap.python_execution import PythonWorkflow
+from leornian.bootstrap.route_discussion import (
+    ALIGNED_REVIEW_LAYOUT,
+    ASSIGNMENT_LAYOUT,
+    EVIDENCE_WINDOW_LAYOUT,
+    FOCUSED_REVIEW_LAYOUT,
+    ORDERED_WINDOW_LAYOUT,
+    RETRIEVAL_LAYOUTS,
+    REVIEW_ENVELOPE_LAYOUT,
+    REVIEW_FRAME_LAYOUT,
+    REVIEW_ROWS_LAYOUT,
+    SESSION_PREFIX_LAYOUT,
+    SHARED_REVIEW_LAYOUT,
+    STAGED_LAYOUT,
+    WINDOW_LAYOUTS,
+    InitialPlanRequest,
+    read_planning_reply,
+)
 from leornian.bootstrap.teaching_context import TeachingContext
-from leornian.bootstrap.teaching_delivery import TeachingDelivery
+from leornian.bootstrap.teaching_delivery import InvalidTurnScope, TeachingDelivery
 from leornian.bootstrap.tools import ToolRouter
 from leornian.bootstrap.transfer import TransferWorkflow
 from leornian.bootstrap.tutor_activity import TutorActivity
@@ -86,12 +113,13 @@ from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.artifacts import Artifacts
 from leornian.modules.tutor.contracts import Conversation, PlanningInput, TeachingFocus, TurnInput
 from leornian.modules.tutor.deliveries import Deliveries
-from leornian.modules.tutor.evaluations import Evaluations
 from leornian.modules.tutor.infrastructure import PgTutorStore
+from leornian.modules.tutor.learning_memory import QUOTE_POLICY_REVISION
 from leornian.platform.config import Settings
 from leornian.platform.database import Database
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
+from leornian.vendor.deeptutor.model_wire import chat_endpoint, course_channel
 
 
 class TutorWorkflow:
@@ -120,20 +148,23 @@ class TutorWorkflow:
         )
 
     @classmethod
-    def _finish(cls, connection, row: dict, status: str, code: str | None = None) -> None:
+    def _finish(
+        cls, connection, row: dict, status: str, code: str | None = None, *, diagnostics=None,
+    ) -> None:
         delivery = Deliveries(connection).for_run(row["id"])
         if delivery:
             if status == "cancelled":
                 Deliveries(connection).state(delivery["id"], "cancelled")
             elif status == "blocked_unknown":
                 Deliveries(connection).state(delivery["id"], "blocked_unknown")
-            elif status == "failed" and TeachingDelivery.failure(connection, row, code):
+            elif status == "failed" and TeachingDelivery.failure(
+                connection, row, code, diagnostics=diagnostics,
+            ):
                 TutorActivity.finish(connection, row, "failed")
                 cls._event(connection, row, "queued", code)
                 return
         if status == "failed" and delivery:
-            if Deliveries(connection).for_run(row["id"])["status"] == "blocked_protocol":
-                code = "delivery_protocol_stalled"
+            code = Deliveries.blocked_reason(Deliveries(connection).for_run(row["id"])) or code
         if status == "cancelled":
             Runs(connection).mark_unknown(row["id"])
         Runs(connection).finish(row["id"], status, code)
@@ -285,9 +316,8 @@ class TutorWorkflow:
                 return None
         if row["policy_version"] == "evaluation.v1":
             try:
-                EvaluationWorkflow.current(
-                    connection, actor, Evaluations(connection).for_run(actor, row["id"])
-                )
+                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                workflow.current(connection, actor, evaluation)
             except BusinessError as error:
                 self._finish(connection, row, "failed", error.code)
                 return None
@@ -303,6 +333,14 @@ class TutorWorkflow:
                 from leornian.bootstrap.teaching_continuations import TeachingContinuationWorkflow
                 from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
 
+                bound = delivery["context_manifest"]
+                if bound.get("node_web_evidence") and not scope_current(
+                    connection, actor, bound["node_web_evidence"],
+                ):
+                    raise BusinessError("source_not_current", "Public lookup scope changed.")
+                if (delivery["author_messages"] and bound.get("course_context_v1")
+                        and bound.get("course_quote_policy_revision", 1) != QUOTE_POLICY_REVISION):
+                    raise BusinessError("stale_version", "Course quotation policy changed.")
                 TeachingSessionWorkflow.context_in(
                     connection, actor, row["input_ref"],
                     delivery["context_manifest"].get("teaching_session"),
@@ -335,6 +373,13 @@ class TutorWorkflow:
                     row["scope_id"], row["input_ref"],
                 )
                 memory_conversation = Tutor(PgTutorStore(connection)).get(actor, row["scope_id"])
+                if memory_turn.selected_passage:
+                    from leornian.modules.knowledge.materials import Materials
+
+                    Materials(connection).read_refs(
+                        actor, memory_conversation.goal_id, "teaching",
+                        [memory_turn.selected_passage],
+                    )
                 _, current_manifest = TeachingContext.build(
                     connection,
                     actor,
@@ -377,6 +422,10 @@ class TutorWorkflow:
                     TeachingMemory.require_current_in(
                         connection, actor, memory_conversation.goal_id, frozen_memory,
                     )
+                    if recalled := delivery["context_manifest"].get("course_recall"):
+                        TeachingMemory.require_current_in(
+                            connection, actor, memory_conversation.goal_id, recalled,
+                        )
             except BusinessError as error:
                 self._finish(connection, row, "failed", error.code)
                 return None
@@ -505,16 +554,48 @@ class TutorWorkflow:
             Learning(PgGoalStore(connection)).get_goal(actor, goal_id)
             return Tutor(PgTutorStore(connection)).conversation(actor, goal_id)
 
-    def hide_conversation(self, token: str, conversation_id: UUID) -> Conversation:
+    def course_directory(self, token):
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            rows = PgTutorStore(connection).directory(actor)
+            titles = PgGoalStore(connection).visible_titles(actor, [r["goal_id"] for r in rows])
+            return [{**r, "title": titles[r["goal_id"]]} for r in rows if r["goal_id"] in titles]
+
+    def course_record(self, token, conversation_id, *, transcript=False):
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            store = PgTutorStore(connection)
+            conversation = Tutor(store).get(actor, conversation_id)
+            titles = PgGoalStore(connection).visible_titles(actor, [conversation.goal_id])
+            if conversation.goal_id not in titles:
+                raise BusinessError("not_found", "找不到该课程。")
+            if not transcript:
+                return {
+                    "id": conversation.id, "goal_id": conversation.goal_id,
+                    "title": titles[conversation.goal_id],
+                    "archived": conversation.hidden_from_recents,
+                }
+            return {
+                "format": "leornian.course-transcript.v1", "conversation_id": conversation_id,
+                "goal_id": conversation.goal_id, "title": titles[conversation.goal_id],
+                "turns": store.published_transcript(actor, conversation_id),
+            }
+
+    def hide_conversation(self, token: str, conversation_id: UUID, *, hidden=True) -> Conversation:
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate(token)
             tutor = Tutor(PgTutorStore(connection))
             conversation = tutor.get(actor, conversation_id, lock=True)
-            if conversation.hidden_from_recents:
+            if not hidden and not PgGoalStore(connection).visible_titles(
+                actor, [conversation.goal_id]
+            ):
+                raise BusinessError("not_found", "找不到该课程。")
+            if conversation.hidden_from_recents == hidden:
                 return conversation
-            conversation = tutor.hide_from_recents(actor, conversation_id)
+            conversation = tutor.set_hidden(actor, conversation_id, hidden)
             Events(connection).append(
-                actor.id, "tutor.conversation_hidden", conversation.id,
+                actor.id, "tutor.conversation_hidden" if hidden else "tutor.conversation_restored",
+                conversation.id,
                 EventPayload(conversation_id=conversation.id, goal_id=conversation.goal_id),
             )
             return conversation
@@ -657,8 +738,15 @@ class TutorWorkflow:
         )
         runs = Runs(connection)
         from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
+        from leornian.modules.tutor.course_capabilities import CourseCapabilities
         from leornian.modules.tutor.teaching_sessions import TeachingSessions
 
+        disabled_features = ()
+        if purpose == "teaching" and (data.presentation_capabilities.actions or data.node_pacing):
+            data, disabled_features = CourseCapabilities(connection).for_turn(
+                actor, turn.id, data, created=created,
+                source=source_run["input_ref"] if source_run else None,
+            )
         sessions = TeachingSessions(connection)
         session_binding = None
         if data.node_pacing and (
@@ -670,7 +758,31 @@ class TutorWorkflow:
 
             TeachingContinuationWorkflow.preempt_in(connection, actor, conversation_id)
         conversation = tutor.get(actor, conversation_id, lock=True)
+        if not created and turn.selected_passage != data.selected_passage:
+            raise BusinessError("idempotency_conflict", "教材选区已改变。")
+        if created and data.selected_passage:
+            from leornian.modules.knowledge.materials import Materials
+
+            ref = data.selected_passage
+            if (purpose != "teaching" or data.focus.kind != "node" or
+                    not self.settings.delivery_enabled or ref.span.end - ref.span.start > 4000):
+                raise BusinessError(
+                    "precondition_failed", "请在节点教学中选择不超过 4000 字的教材原文。"
+                )
+            Materials(connection).read_refs(actor, conversation.goal_id, "teaching", [ref])
+            PgTutorStore(connection).bind_passage(turn.id, ref)
         if not created:
+            prior_run = runs.for_turn(actor.id, turn.id)
+            prior_delivery = Deliveries(connection).for_run(prior_run.id)
+            prior_selection = (prior_delivery or {}).get("context_manifest", {}).get(
+                "llm_selection",
+            )
+            if prior_selection != (data.llm_selection.model_dump() if data.llm_selection else None):
+                raise BusinessError("idempotency_conflict", "该次请求的模型或思考强度已改变。")
+            prior_language = (prior_delivery or {}).get("context_manifest", {}).get(
+                "response_language"
+            )
+            data = data.model_copy(update={"response_language": prior_language})
             session_binding = sessions.replay(turn.id, data)
             if session_binding:
                 run = runs.for_turn(actor.id, turn.id)
@@ -802,6 +914,10 @@ class TutorWorkflow:
                 "run_active", "Finish or cancel the current teaching turn first."
             )
         require_model_admission(self.settings)
+        if data.llm_selection and (
+            not self.settings.delivery_enabled or configuration_scope(self.settings) != "user"
+        ):
+            raise BusinessError("model_unavailable", "当前工作区不支持为学习对话单独选择模型。")
         if purpose == "planning":
             Plans(connection).require_base(actor, conversation.goal_id, base_revision)
             if getattr(data, "discussion", False) and (
@@ -828,7 +944,9 @@ class TutorWorkflow:
                 PlanningMaterials.begin_in(connection, actor, conversation, turn, digest)
         task = None
         if self.settings.delivery_enabled:
-            demand = prepare_consumer_in(
+            # A learner selected an exact passage for this question. Its independent read and
+            # live permission are checked again on dispatch; it needs no new discovery job.
+            demand = None if data.selected_passage else prepare_consumer_in(
                 connection, actor, conversation, turn, purpose, data.focus, session_digest=digest,
                 discussion=getattr(data, "discussion", False),
             )
@@ -846,6 +964,10 @@ class TutorWorkflow:
             purpose == "teaching" and data.focus.kind == "node" and self.settings.delivery_enabled
             and configuration_scope(self.settings) == "user" and not source_run
         ) else ()
+        course_context = (purpose == "teaching" and self.settings.delivery_enabled
+                          and data.focus.kind == "node" and (
+                              RECALL in source_run["tool_contracts"] if source_run
+                              else self.settings.course_context_enabled))
         run = runs.create(
             actor.id,
             conversation_id,
@@ -890,7 +1012,7 @@ class TutorWorkflow:
                     c in data.presentation_capabilities.actions
                     for c in ("learning_practice.v2", "learning_responses.v1")
                 ) else ()
-            )) + lookup_tools
+            )) + lookup_tools + ((RECALL, COMPACT) if course_context else ())
             if purpose == "teaching" and self.settings.delivery_enabled
             else None,
             configuration_scope=source_run["model_configuration_scope"] if source_run else (
@@ -902,11 +1024,116 @@ class TutorWorkflow:
             task = Deliveries(connection).create(
                 actor, run.id, purpose, data.focus.model_dump(mode="json")
             )
+            language = data.response_language
+            selection = data.llm_selection.model_dump() if data.llm_selection else None
+            if source_run:
+                original = Deliveries(connection).for_run(source_run["id"])
+                if original:
+                    language = language or original["context_manifest"].get("response_language")
+                    selection = selection or original["context_manifest"].get("llm_selection")
+            manifest = {"response_language": language} if language else {}
+            if (purpose in {"planning", "teaching"}
+                    and configuration_scope(self.settings) == "user"):
+                stage = "planner.v1" if purpose == "planning" else "tutor.v1"
+                chosen = UserModels(connection, self.settings).course_model(
+                    actor, stage, selection=selection,
+                )
+                if selection:
+                    if not chosen:
+                        raise BusinessError("model_unavailable", "所选模型不可用，请重新选择。")
+                    manifest["llm_selection"] = selection
+                if chosen:
+                    manifest["course_model"] = chosen
             if purpose == "teaching":
-                manifest = {}
+                if course_context:
+                    manifest["course_context_v1"] = True
                 if data.focus.kind in {"node", "attempt"}:
                     manifest["node_turn_contract"] = 1
                     manifest["operation_wording_repair"] = 1
+                if (data.focus.kind == "node" and not self.settings.course_snapshot_prefix
+                        and not self.settings.course_dialogue_prefix):
+                    manifest["node_conversation_history_v1"] = True
+                    legacy_history = any((
+                        self.settings.course_stable_facts, self.settings.course_focused_review,
+                        self.settings.course_split_excerpts, self.settings.course_fact_review,
+                        self.settings.course_verified_turn, self.settings.course_compact_selection,
+                        self.settings.course_draft_facts, self.settings.course_claim_scope,
+                    ))
+                    literal_guard = (self.settings.course_inline_scope
+                                     and self.settings.course_adaptive_routing
+                                     and not legacy_history)
+                    claim_scope = self.settings.course_claim_scope or literal_guard
+                    draft_facts = self.settings.course_draft_facts or claim_scope
+                    compact = self.settings.course_compact_selection or draft_facts
+                    verify = self.settings.course_verified_turn or compact
+                    fact_review = self.settings.course_fact_review or verify
+                    split = self.settings.course_split_excerpts or fact_review
+                    focused = self.settings.course_focused_review or split
+                    if self.settings.course_stable_facts or focused:
+                        manifest["course_stable_facts"] = True
+                    if focused:
+                        manifest["course_focused_review"] = True
+                    if split:
+                        manifest["course_split_excerpts"] = True
+                    if fact_review:
+                        manifest["course_fact_review"] = True
+                    if verify:
+                        manifest["course_verified_turn"] = True
+                    if compact:
+                        manifest["course_compact_selection"] = True
+                    if draft_facts:
+                        manifest["course_draft_facts"] = True
+                    if claim_scope:
+                        manifest["course_claim_scope"] = True
+                    if literal_guard:
+                        manifest["course_literal_guard"] = True
+                        manifest["course_shared_sources"] = True
+                        manifest["course_inline_handoff"] = True
+                        manifest["course_reply_envelope"] = True
+                        manifest["course_baseline"] = True
+                        manifest["course_review_context"] = True
+                        manifest["course_session_prefix"] = True
+                        manifest["course_compact_session"] = True
+                        manifest["course_session_references"] = True
+                        manifest["course_node_references"] = True
+                        manifest["course_adaptive_tools"] = True
+                        manifest["course_stable_review"] = True
+                        manifest["course_activity_focus"] = True
+                        if self.settings.course_activity_prefix:
+                            manifest["course_activity_prefix"] = True
+                        channel = manifest.get("course_model") or {}
+                        protocol = channel.get("protocol", self.settings.model_protocol)
+                        base = channel.get("base_url", self.settings.model_base_url)
+                        manifest["course_tool_mode"] = course_channel(
+                            protocol, channel.get("endpoint_url") or chat_endpoint(protocol, base),
+                            channel.get("model", self.settings.model_name),
+                        )["tool_mode"]
+                if data.node_pacing:
+                    manifest["debug_help_v1"] = True
+                    if manifest.get("course_activity_focus"):
+                        memory = CourseMemory.for_focus(connection, actor, data.focus)
+                        manifest["teaching_skill"] = {
+                            "version": 2,
+                            "help_policy": "adaptive",
+                            **({"practice_disabled": True}
+                               if "practice" in disabled_features else {}),
+                            **memory.node_preferences(data.focus),
+                        }
+                    if data.focus.kind == "node" and self.settings.course_adaptive_routing:
+                        manifest["node_routing_v1"] = True
+                    if not intent and not data.learning_candidate_id:
+                        manifest["turn_scope_v2"] = True
+                        if (self.settings.course_inline_scope and manifest.get("node_routing_v1")
+                                and manifest.get("node_conversation_history_v1")):
+                            manifest["scope_with_author_v1"] = True
+                            manifest["text_delivery_v2"] = True
+                            manifest["node_delivery_v3"] = True
+                        manifest["debug_memory_v1"] = True
+                        manifest["debug_observation_v1"] = True
+                        manifest["debug_context_v1"] = True
+                        manifest["debug_admission_v1"] = True
+                        if data.focus.kind == "node" and not branch:
+                            manifest["node_wrap_up_v1"] = True
                 if data.focus.kind == "node" and demand:
                     manifest["material_demand"] = {
                         "id": str(demand.id), "revision": demand.revision,
@@ -923,13 +1150,26 @@ class TutorWorkflow:
                         manifest["teaching_session"] = {
                             key: value for key, value in anchor.items() if key != "public_anchor"
                         }
-                if manifest:
-                    Deliveries(connection).context(task.id, [], manifest)
             if purpose == "planning" and getattr(data, "discussion", False):
-                Deliveries(connection).context(task.id, [], {
+                manifest.update({
                     "route_discussion": 1, "planning_requested": turn.planning_requested,
                     "planning_policy": "model-first.v1",
+                    "planning_prompt_layout": (
+                        STAGED_LAYOUT if self.settings.planning_facts_first
+                        else REVIEW_ENVELOPE_LAYOUT if self.settings.planning_review_envelope
+                        else REVIEW_FRAME_LAYOUT if self.settings.planning_review_frame
+                        else REVIEW_ROWS_LAYOUT if self.settings.planning_review_rows
+                        else ASSIGNMENT_LAYOUT if self.settings.planning_review_assignment
+                        else ALIGNED_REVIEW_LAYOUT if self.settings.planning_aligned_review
+                        else SHARED_REVIEW_LAYOUT if self.settings.planning_shared_review
+                        else FOCUSED_REVIEW_LAYOUT if self.settings.planning_focused_review
+                        else ORDERED_WINDOW_LAYOUT if self.settings.planning_ordered_window
+                        else EVIDENCE_WINDOW_LAYOUT if self.settings.planning_evidence_window
+                        else SESSION_PREFIX_LAYOUT
+                    ),
                 })
+            if manifest:
+                Deliveries(connection).context(task.id, [], manifest)
         row = runs.lock(run.id)
         if branch:
             from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
@@ -1138,6 +1378,8 @@ class TutorWorkflow:
                     from leornian.bootstrap.tutor_activity import TutorActivity
 
                     TutorActivity.material_wait(connection, row, demand.id, completed=True)
+            if task["context_manifest"].pop("payment_required", None):
+                store.context(task_id, task["author_messages"], task["context_manifest"])
             if additional_instruction:
                 if task["status"] == "blocked_unknown":
                     raise BusinessError(
@@ -1145,6 +1387,15 @@ class TutorWorkflow:
                     )
                 manifest = task["context_manifest"]
                 messages = task["author_messages"]
+                if uses_scope(manifest):
+                    manifest = dict(manifest)
+                    manifest.pop("turn_scope", None)
+                    manifest.pop("node_scope_route", None)
+                    if skill := manifest.get("teaching_skill"):
+                        manifest.pop("activity_kind", None)
+                        manifest["teaching_skill"] = {**skill, "activity": "choose"}
+                        manifest["teaching_skill"].pop("unavailable", None)
+                    runs.messages(row["id"], [])
                 if manifest.get("node_turn_contract") == 1 and not messages:
                     manifest = {**manifest, "learner_clarifications": [
                         *manifest.get("learner_clarifications", []), additional_instruction,
@@ -1180,8 +1431,9 @@ class TutorWorkflow:
             result = store.summary(store.row(actor, task_id))
         return result
 
-    def reconcile_deliveries(self):
-        ArtifactWorkflow(self.database, self.settings).reconcile_once()
+    def reconcile_deliveries(self, *, planning_run_id=None):
+        if planning_run_id is None:
+            ArtifactWorkflow(self.database, self.settings).reconcile_once()
         with self.database.transaction() as connection:
             candidates = connection.execute(
                 "SELECT t.id,r.session_digest FROM tutor.delivery_tasks t "
@@ -1197,7 +1449,8 @@ class TutorWorkflow:
                 "AND t.context_manifest->>'route_discussion'='1' "
                 "AND (finished.planning_state->>'material_blocked' IS DISTINCT FROM 'true' "
                 "OR t.context_manifest->>'awaiting_route_materials' IS DISTINCT FROM 'true')) "
-                "ORDER BY t.updated_at LIMIT 20"
+                "AND (%s::uuid IS NULL OR (t.run_id=%s AND t.kind='planning')) "
+                "ORDER BY t.updated_at LIMIT 20", (planning_run_id, planning_run_id),
             ).fetchall()
         for task in candidates:
             try:
@@ -1374,6 +1627,10 @@ class TutorWorkflow:
                     actor, demand.id, demand.revision,
                 )
                 gaps = discovery.missing_facets if discovery else [demand.goal_text]
+                if task["context_manifest"].get("planning_prompt_layout") in RETRIEVAL_LAYOUTS:
+                    objective = (demand.goal_text or "").casefold().strip()
+                    targets = {objective, *objective.splitlines()}
+                    gaps = [gap for gap in gaps if gap and gap.casefold().strip() not in targets]
                 searched = connection.execute(
                     "SELECT 1 FROM knowledge.material_web_requests w "
                     "JOIN runtime.external_calls c ON c.operation_ref=w.id "
@@ -1388,13 +1645,12 @@ class TutorWorkflow:
                         "已检查本轮候选资料，当前仍缺少足够的可用正文；"
                         "本轮没有已完成的联网补搜回执。"
                     )
-                    + "\n\n资料缺口：" + "；".join(gaps)
+                    + ("\n\n资料缺口：" + "；".join(gaps) if gaps else "")
                 )
             elif blocked.reason_code == "material_quality_pending":
-                description = (
-                    "资料检查未取得可用结果。\n\n"
-                    "尚未完成的检查范围：" + demand.goal_text
-                )
+                description = "资料检查未取得可用结果。"
+                if task["context_manifest"].get("planning_prompt_layout") not in RETRIEVAL_LAYOUTS:
+                    description += "\n\n尚未完成的检查范围：" + demand.goal_text
             else:
                 description = descriptions.get(
                     blocked.status, "本次计划所需的资料尚未准备完成。",
@@ -1494,6 +1750,8 @@ class TutorWorkflow:
                 if not task["author_messages"]:
                     Deliveries(connection).context(task["id"], role.messages, role.context_manifest)
                     Runs(connection).bind_sources(row["id"], role.context_manifest["sources"])
+                    task = {**task, "author_messages": role.messages,
+                            "context_manifest": role.context_manifest}
                 else:
                     role = role.model_copy(
                         update={
@@ -1520,15 +1778,11 @@ class TutorWorkflow:
                 )
             if row["policy_version"] == "evaluation.v1":
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
+                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                role = workflow.role(connection, actor, evaluation, row["messages"])
                 if not row["messages"]:
-                    role = EvaluationWorkflow.role(
-                        connection, actor, Evaluations(connection).for_run(actor, row["id"])
-                    )
                     Runs(connection).messages(row["id"], role.messages)
-                    return role
-                return RoleSpec(
-                    messages=row["messages"], policy_version="evaluation.v1", allowed_tools=()
-                )
+                return role
             if row["policy_version"] == "transfer_relation.v1":
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
                 if not row["messages"]:
@@ -1553,15 +1807,18 @@ class TutorWorkflow:
                 )
             if row["policy_version"].startswith("item_"):
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
-                stage = Packs(connection).stage(row["id"])
-                pack = Packs(connection).row(actor, stage["pack_id"])
+                packs = Packs(connection)
+                stage = packs.stage(row["id"])
+                pack = packs.row(actor, stage["pack_id"])
                 if not row["messages"]:
                     role = ItemSupply.role(connection, actor, pack, stage)
                     Runs(connection).messages(row["id"], role.messages)
-                    return role
-                return RoleSpec(
-                    messages=row["messages"], policy_version=row["policy_version"], allowed_tools=()
-                )
+                else:
+                    role = RoleSpec(messages=row["messages"], policy_version=row["policy_version"])
+                if pack["course_model"]:
+                    role.context_manifest["course_model"] = pack["course_model"]
+                role.context_manifest.update(pack_id=str(pack["id"]), role=stage["role"])
+                return role
             if not row["messages"]:
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
                 tutor = Tutor(PgTutorStore(connection))
@@ -1648,12 +1905,28 @@ class TutorWorkflow:
             row = self._current(connection, lease)
             return Runs(connection).latest(lease.run_id) if row else None
 
+    def previous_course_journal(self, lease, endpoint, manifest, turn_id, phase):
+        with self.database.transaction() as connection:
+            row = self._current(connection, lease)
+            if row:
+                return Runs(connection).previous_course_journal(
+                    row, turn_id, phase, endpoint, manifest,
+                )
+            return None
+
+    def course_history_boundary(self, lease, binding, channel):
+        with self.database.transaction() as connection:
+            run = self._current(connection, lease)
+            return Runs(connection).course_history_boundary(run, binding, channel) if run else None
+
     def gateway_for(self, lease, role, call, fallback):
         with self.database.transaction() as connection:
             row = self._current(connection, lease)
             if row is None:
                 return None
             if row["model_configuration_scope"] == "legacy_development":
+                if role.policy_version == "item_author.v1":
+                    ItemSupply.fit_choice_budget(role, fallback.settings)
                 return fallback
             if call and not call.applied and call.status != "prepared":
                 # Receipt consumption never needs credentials and never authorizes another send.
@@ -1666,14 +1939,26 @@ class TutorWorkflow:
             continuation = (
                 call and call.applied and role.messages and role.messages[-1]["role"] == "tool"
             )
-            frozen = (
-                call.context_manifest.get("model_binding")
-                if call and (call.status == "prepared" or continuation)
-                else models.binding(actor, role.policy_version)
-            )
+            prior = call.context_manifest.get("model_binding") if call else None
+            if call and (call.status == "prepared" or continuation or overflow_rejection(call)):
+                frozen = prior
+            elif course_model := role.context_manifest.get("course_model"):
+                frozen = models.for_stage(course_model, role.policy_version)
+            elif prior and "course_efforts" in prior:
+                frozen = models.for_stage(prior, role.policy_version)
+            else:
+                frozen = models.course_model(actor, role.policy_version) or models.binding(
+                    actor, role.policy_version,
+                )
+                if role.policy_version.startswith("item_") and "course_efforts" in frozen:
+                    chosen = Packs(connection).bind_course_model(
+                        actor, role.context_manifest["pack_id"], frozen,
+                    )
+                    frozen = models.for_stage(chosen, role.policy_version)
             if not frozen:
                 raise BusinessError("model_unavailable", "Prepared user call has no model binding.")
             resolved = models.resolve_chat(actor, frozen)
+            ItemSupply.fit_choice_budget(role, resolved)
             gateway = ChatCompletionsGateway(resolved, transport=fallback.transport)
             gateway.model_binding = frozen
             return gateway
@@ -1682,8 +1967,18 @@ class TutorWorkflow:
         self, lease: Lease, endpoint: str, request: dict, policy=None, manifest=None
     ) -> StoredCall | None:
         with self.database.transaction() as connection:
-            if self._current(connection, lease) is None:
+            row = self._current(connection, lease)
+            if row is None:
                 return None
+            boundary = (manifest or {}).get("conversation_history_compaction", {})
+            if boundary.get("reason") in {"pressure", "overflow"}:
+                from leornian.modules.tutor.learning_memory import LearningMemory
+
+                checkpoint = LearningMemory(connection).compaction_checkpoint(
+                    row["actor_id"], row["scope_id"], manifest["focus"],
+                    manifest["learning_memory"], boundary,
+                )
+                manifest = {**manifest, "teaching_checkpoint": checkpoint}
             return Runs(connection).prepare(lease.run_id, endpoint, request, policy, manifest)
 
     def dispatch(self, lease: Lease, call_id: UUID) -> bool:
@@ -1694,6 +1989,21 @@ class TutorWorkflow:
             call = Runs(connection).latest(lease.run_id)
             if not call or call.id != call_id or call.status != "prepared":
                 return False
+            skill = call.context_manifest.get("teaching_skill") or {}
+            if skill.get("handbook") or skill.get("prior_evidence"):
+                actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
+                delivery = Deliveries(connection).for_run(row["id"])
+                focus = TeachingFocus(**delivery["focus"])
+                try:
+                    memory = CourseMemory.for_focus(connection, actor, focus)
+                    if skill.get("handbook"):
+                        memory.require_frozen(skill["handbook"])
+                    if skill.get("prior_evidence"):
+                        memory.require_prior(focus, skill["prior_evidence"])
+                except BusinessError as exc:
+                    Runs(connection).skip_prepared(call.id)
+                    self._finish(connection, row, "failed", exc.code)
+                    return False
             if row["model_configuration_scope"] == "user":
                 actor = Identity(
                     PgIdentityStore(connection, lock_session=True)
@@ -1703,7 +2013,7 @@ class TutorWorkflow:
                     raise BusinessError("model_unavailable", "User call has no model binding.")
                 UserModels(connection, self.settings).validate_binding(actor, frozen)
                 lookup = call.context_manifest.get("node_web_lookup")
-                if lookup and not public_scope(connection, actor, UUID(lookup["goal_id"])):
+                if lookup and not scope_current(connection, actor, lookup):
                     runs = Runs(connection)
                     runs.skip_prepared(call.id)
                     finish_lookup(connection, row, call, not_authorized=True)
@@ -1715,6 +2025,10 @@ class TutorWorkflow:
             if dispatched:
                 TutorActivity.model(connection, row, call)
             return dispatched
+
+    def observe_completion(self, lease, call_id, operation):
+        with self.database.transaction() as connection:
+            Runs(connection).observe_completion(lease.run_id, call_id, operation)
 
     def model_thinking(self, lease, stage, text):
         if stage not in {"planner.v1", "tutor.v1"} or not text.strip():
@@ -1773,8 +2087,58 @@ class TutorWorkflow:
                 "result_recorded", "failed_known",
             }:
                 return False
-            finish_lookup(connection, row, current)
+            actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
+            finish_lookup(connection, row, current, not_authorized=not scope_current(
+                connection, actor, current.context_manifest["node_web_lookup"],
+            ))
             self._event(connection, row, "tool_completed")
+            return True
+
+    def accept_overflow(self, lease, call):
+        with self.database.transaction() as connection:
+            row = self._current(connection, lease)
+            if not row:
+                return False
+            runs = Runs(connection)
+            current = runs.latest(row["id"])
+            if (not current or current.id != call.id or current.applied
+                    or not overflow_rejection(current)):
+                return False
+            runs.applied(call.id)
+            return True
+
+    def apply_checkpoint(self, lease, call):
+        from leornian.modules.tutor.learning_memory import LearningMemory
+
+        with self.database.transaction() as connection:
+            row = self._current(connection, lease)
+            if not row:
+                return False
+            runs = Runs(connection)
+            current = runs.latest(row["id"])
+            if (not current or current.id != call.id or current.applied
+                    or current.policy_snapshot.get("stage") != CHECKPOINT
+                    or current.status not in {"result_recorded", "failed_known"}):
+                return False
+            deliveries = Deliveries(connection)
+            task = deliveries.for_run(row["id"])
+            manifest = {**task["context_manifest"], "course_checkpoint_attempted": True}
+            if current.context_manifest.get("course_prewarm"):
+                manifest["course_checkpoint_warmed"] = True
+            if current.status == "result_recorded":
+                try:
+                    decision = parse_decision(current.response_body)
+                    sources = json.loads(current.request["messages"][-1]["content"])
+                    offsets = verified_selections(decision.content, sources)
+                except ModelProtocolError:
+                    offsets = {}
+                if offsets and not decision.tools:
+                    LearningMemory(connection).save_quotes(offsets)
+                    manifest["course_quote_offsets"] = {
+                        **manifest.get("course_quote_offsets", {}), **offsets,
+                    }
+            deliveries.context(task["id"], task["author_messages"], manifest)
+            runs.applied(call.id)
             return True
 
     def apply(self, lease: Lease, call: StoredCall, decision: Decision) -> bool:
@@ -1812,11 +2176,21 @@ class TutorWorkflow:
                 or material_run
                 or task
                 and task["phase"] == "review"
+                else scope_tools(allowed(row["tool_contracts"]), task["context_manifest"])
+                if task
                 else allowed(row["tool_contracts"]),
                 request=call.request,
                 recover_arguments=bool(task and len(row["tool_contracts"]) > 1),
             )
             if decision.tools:
+                if (task and task["context_manifest"].get("teaching_skill")
+                        and any(tool.name.startswith("prepare_learning_")
+                                for tool in decision.tools)
+                        and sum(REGISTRY[tool.name].effect == "enqueue"
+                                for tool in decision.tools) > 1):
+                    # A single activity can publish only one selection. Reject a second
+                    # preparation or a simultaneous background job before either is started.
+                    raise ModelProtocolError("tool_not_allowed")
                 if not task and runs.tool_count(row["id"]) + len(decision.tools) > 2:
                     raise ModelProtocolError("tool_limit")
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
@@ -1879,6 +2253,7 @@ class TutorWorkflow:
                     row,
                     task["focus"] if task else TeachingFocus().model_dump(mode="json"),
                     context_result,
+                    model_binding=call.context_manifest.get("model_binding"),
                 )
                 outcomes = ([(lookup_result, 0)] if lookup_result is not None
                             else router.batch(connection, decision.tools))
@@ -1925,7 +2300,11 @@ class TutorWorkflow:
                 runs.applied(call.id)
                 self._finish(connection, row, "succeeded")
                 return False
-            delivery = TeachingDelivery.apply(connection, row, call, decision)
+            try:
+                delivery = TeachingDelivery.apply(connection, row, call, decision)
+            except InvalidTurnScope as error:
+                self._finish(connection, row, "failed", error.code, diagnostics=error.diagnostics)
+                return False
             if delivery is not None:
                 continuing, accepted = delivery
                 if accepted is None:
@@ -1958,13 +2337,18 @@ class TutorWorkflow:
                 return False
             if evaluation_run:
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
-                text = EvaluationWorkflow.apply(
-                    connection,
-                    actor,
-                    Evaluations(connection).for_run(actor, row["id"]),
-                    decision.content,
-                )
+                workflow, evaluation = EvaluationWorkflow.for_run(connection, actor, row["id"])
+                text = workflow.apply(connection, actor, evaluation, decision.content)
                 Tutor(PgTutorStore(connection)).complete(row["input_ref"], text)
+                if "version_id" in evaluation:
+                    from leornian.modules.learning.portfolio import PortfolioService
+
+                    work = PortfolioService(connection).get_version(actor, evaluation["version_id"])
+                    observe_in(
+                        connection, actor, row["session_digest"], plan_id=work.plan_id,
+                        revision=work.plan_revision, node_key=work.node_key,
+                        kind="portfolio", ref=evaluation["id"],
+                    )
                 runs.applied(call.id)
                 self._finish(connection, row, "succeeded")
                 return False
@@ -2013,6 +2397,9 @@ class TutorWorkflow:
                 stage = packs.stage(row["id"])
                 pack = packs.row(actor, stage["pack_id"], lock=True)
                 next_role = ItemSupply.apply(connection, actor, pack, stage, decision.content)
+                if next_role == "continue_author":
+                    runs.applied(call.id)
+                    return True
                 Tutor(PgTutorStore(connection)).complete(
                     row["input_ref"],
                     "题包阶段 " + stage["role"] + " 的回执已保存。发布、评分和学习完成是独立动作。",
@@ -2080,14 +2467,10 @@ class TutorWorkflow:
                 if discussion:
                     from leornian.bootstrap.material_consumers import consumer_material_required_in
                     from leornian.bootstrap.planning_materials import PlanningMaterials
-                    from leornian.bootstrap.route_discussion import (
-                        RouteDiscussion,
-                        RouteDiscussionReply,
-                    )
                     from leornian.modules.tutor.contracts import PlanningState
                     from leornian.modules.tutor.route_requirements import RouteRequirements
 
-                    reply = RouteDiscussionReply.model_validate_json(decision.content, strict=True)
+                    reply = read_planning_reply(decision.content, task["context_manifest"])
                     if "route_requirements" in task["context_manifest"]:
                         RouteRequirements(connection).accept(
                             row["scope_id"], row["input_ref"],
@@ -2099,6 +2482,20 @@ class TutorWorkflow:
                     conversation = tutor.get(actor, row["scope_id"])
                     turn = tutor.get_turn(conversation.id, row["input_ref"])
                     saved = RouteRequirements(connection).get(conversation.id)
+                    checkpoint = None
+                    layout = task["context_manifest"].get("planning_prompt_layout")
+                    checks = call.context_manifest.get("review_contract_checks", [])
+                    if (layout in WINDOW_LAYOUTS
+                            and not turn.planning_requested and reply.request_plan and saved
+                            and {"requirement_fidelity", "request_authorization",
+                                 "route_requirement_checks"} <= set(checks)):
+                        checkpoint = {
+                            "turn_id": str(turn.id), "revision": saved["revision"],
+                            "review_call_id": str(call.id),
+                        }
+                        if (isinstance(reply, InitialPlanRequest) and reply.no_execution_quote
+                                and "execution_environment_checks" in checks):
+                            checkpoint["no_execution_quote"] = reply.no_execution_quote
                     previous_state = turn.planning_state or next((
                         item.planning_state
                         for item in reversed(PgTutorStore(connection).turns(conversation.id))
@@ -2173,6 +2570,7 @@ class TutorWorkflow:
                                 raise
                             Deliveries(connection).await_route_materials(
                                 task["id"], demand, route_draft=reply.route,
+                                requirement_checkpoint=checkpoint,
                             )
                             runs.applied(call.id)
                             if error.message == "route_context_refresh_required":
@@ -2193,6 +2591,11 @@ class TutorWorkflow:
                                 runs.applied(call.id)
                                 self._planning_blocked(
                                     connection, row, task, "planning_evidence_gap",
+                                    "补充检索后，已有资料仍不足以核实路线所需的依据。"
+                                    "本次不会重复检索相同内容。"
+                                    if task["context_manifest"].get(
+                                        "planning_prompt_layout"
+                                    ) in RETRIEVAL_LAYOUTS else
                                     "补充检索后仍缺少以下主题的有效依据："
                                     + "、".join(reply.material_gaps)
                                     + "。请补充资料或检查已授权的来源，修复前不会重复调用。",
@@ -2200,6 +2603,7 @@ class TutorWorkflow:
                                 return False
                             Deliveries(connection).await_route_materials(
                                 task["id"], demand, route_draft=reply.route,
+                                requirement_checkpoint=checkpoint,
                             )
                             runs.messages(row["id"], [])
                             runs.applied(call.id)
@@ -2207,7 +2611,7 @@ class TutorWorkflow:
                             Deliveries(connection).continue_route_discussion(task["id"])
                             return False
                         Tutor(PgTutorStore(connection)).complete(
-                            row["input_ref"], RouteDiscussion.present(reply)
+                            row["input_ref"], reply.text.strip()
                         )
                         runs.applied(call.id)
                         self._finish(connection, row, "succeeded")
@@ -2240,6 +2644,9 @@ class TutorWorkflow:
                 ) if task else []
                 read_citations_in(connection, actor, conversation.goal_id, citations)
                 if not materials and not citations and not document.assumptions and not discussion:
+                    raise ModelProtocolError("invalid_plan_output")
+                design = document.curriculum.learning_design if document.curriculum else None
+                if design and design.local_framework and not task:
                     raise ModelProtocolError("invalid_plan_output")
                 model_first = bool(
                     task and task["context_manifest"].get("planning_policy") == "model-first.v1"
@@ -2279,7 +2686,7 @@ class TutorWorkflow:
                 )
                 tutor.complete(
                     turn.id,
-                    RouteDiscussion.present(reply) if discussion else (
+                    reply.text.strip() if discussion else (
                         f"{document.title}\n{document.summary}\n"
                         f"计划草案 v{plan.latest.revision} 已保存，等待你确认；"
                         "未生成配套课时或题包。"
@@ -2300,6 +2707,16 @@ class TutorWorkflow:
 
             TeachingSessionWorkflow.publish_in(connection, actor, row["input_ref"], text)
             Tutor(PgTutorStore(connection)).complete(row["input_ref"], text)
+            if (task and task["kind"] == "teaching"
+                    and (task["focus"] or {}).get("kind") == "node"):
+                turn = Tutor(PgTutorStore(connection)).get_turn(row["scope_id"], row["input_ref"])
+                if not turn.teaching_intent_id and not turn.selected_passage:
+                    focus = TeachingFocus(**task["focus"])
+                    observe_in(
+                        connection, actor, row["session_digest"], plan_id=focus.plan_id,
+                        revision=focus.expected_plan_revision, node_key=focus.node_key,
+                        kind="teaching", ref=turn.id,
+                    )
             runs.applied(call.id)
             self._finish(connection, row, "succeeded")
             return False

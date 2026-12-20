@@ -62,6 +62,8 @@ class TeachingContinuationWorkflow:
                 ),
                 focus=session.focus, teaching_session_revision=session.revision, node_pacing=True,
                 presentation_capabilities=command.presentation_capabilities,
+                response_language=command.response_language,
+                llm_selection=command.llm_selection,
             )
             accepted = TutorWorkflow(self.database, self.settings)._submit_in(
                 connection, actor, identity.digest(token), conversation_id, key, data,
@@ -190,8 +192,6 @@ class TeachingContinuationWorkflow:
 
     @staticmethod
     def source_in(connection, actor, intent):
-        from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
-
         conversation_id = intent["conversation_id"]
         session = TeachingSessions(connection).get(conversation_id)
         if not session or (
@@ -200,12 +200,22 @@ class TeachingContinuationWorkflow:
             or session.mode != "guided" or session.continuation_policy != "after_result.v1"
         ):
             raise BusinessError("stale_version", "Continuation session changed.")
+        artifact, view = TeachingContinuationWorkflow.result_in(
+            connection, actor, intent, session.focus,
+        )
+        return session, artifact, view
+
+    @staticmethod
+    def result_in(connection, actor, intent, focus):
+        from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
+
+        conversation_id = intent["conversation_id"]
         artifacts = LearningArtifacts(connection)
         artifact = artifacts.row(actor, conversation_id, intent["artifact_id"])
         if artifact["public_identity"] != intent["content_identity"] or (
             artifact["state"] in {"cancelled", "superseded"}
         ) or TeachingIntents(connection).latest_mainline(
-            actor, conversation_id, session.focus,
+            actor, conversation_id, focus,
         ) != artifact["id"]:
             raise BusinessError("stale_version", "Continuation source was replaced or cancelled.")
         LearningArtifactWorkflow.current(
@@ -236,7 +246,39 @@ class TeachingContinuationWorkflow:
             result_refs = [str(view.result.id)]
         if result_id not in result_refs:
             raise BusinessError("stale_version", "The triggering result is no longer current.")
-        return session, artifact, view
+        return artifact, view
+
+    @staticmethod
+    def previous_practice_in(connection, actor, conversation_id, focus, history):
+        """Recover the exact public exercise behind the preceding mainline feedback."""
+        if not history or history[-1]["learner_text"] is not None:
+            return None
+        last = history[-1]
+        intent = TeachingIntents(connection).for_turn(last["turn_id"])
+        if (not intent or intent["conversation_id"] != conversation_id
+                or intent["actor_id"] != actor.id or intent["state"] != "dispatched"
+                or intent["trigger_kind"] != "artifact_action"
+                or not intent["trigger_ref"].startswith(("choice:", "response:"))
+                or intent["focus"] != focus.model_dump(mode="json")):
+            return None
+        artifact, view = TeachingContinuationWorkflow.result_in(connection, actor, intent, focus)
+        source_turn = str(artifact["source_turn_id"])
+        if not any(item["turn_id"] == source_turn for item in history):
+            return None
+        if artifact["kind"] == "learning_composition":
+            result_id = intent["trigger_ref"].partition(":")[2]
+            source = next(item.source for item in view.component_bindings
+                          if item.result and str(item.result.id) == result_id)
+        else:
+            source = view
+        question = source.presentation.question.model_dump(
+            mode="json", exclude={"material_citations", "source_refs"},
+        )
+        return {
+            "artifact_id": str(artifact["id"]), "revision": artifact["revision"],
+            "source_turn_id": source_turn, "feedback_turn_id": last["turn_id"],
+            "trigger_ref": intent["trigger_ref"], "question": question,
+        }
 
     @staticmethod
     def context_in(connection, actor, turn_id, manifest=None):
@@ -270,11 +312,11 @@ class TeachingContinuationWorkflow:
             raise BusinessError("stale_version", "Continuation result changed during generation.")
         return {**current, "public_result": view.model_dump(mode="json")}
 
-    def reconcile_once(self, limit=20):
+    def reconcile_once(self, limit=20, *, intent_id=None):
         from leornian.bootstrap.tutor import TutorWorkflow
 
         with self.database.transaction(snapshot=True) as connection:
-            candidates = TeachingIntents(connection).pending(limit)
+            candidates = TeachingIntents(connection).pending(limit, intent_id=intent_id)
         dispatched = 0
         for candidate in candidates:
             with self.database.transaction() as connection:

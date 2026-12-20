@@ -1,8 +1,9 @@
-"""Compose a bounded learning memory from existing owners' committed facts."""
+"""Compose learning state and the committed public teaching dialogue from existing owners."""
 
 import json
 from collections import Counter
 
+from leornian.agent_runtime.context_compaction import MEMORY_EXCERPT_FLOOR
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_consumers import manifest_citations, read_citations_in
 from leornian.modules.assessment.evidence import AssessmentEvidence
@@ -13,6 +14,7 @@ from leornian.modules.item_bank.evidence_context import EvidenceContext
 from leornian.modules.item_bank.supply import Packs
 from leornian.modules.knowledge.application import Knowledge
 from leornian.modules.knowledge.contracts import SourceRef
+from leornian.modules.knowledge.intake import MaterialIntake
 from leornian.modules.learning.evidence import project_evidence
 from leornian.modules.learning.lessons import Lessons
 from leornian.modules.learning.material_contracts import MaterialCitation
@@ -40,6 +42,14 @@ def encoded_size(value):
 
 class TeachingMemory:
     @staticmethod
+    def _web_sources(connection, actor, goal_id, bindings):
+        from leornian.bootstrap.node_web_lookup import scope_current
+
+        if any(binding["goal_id"] != str(goal_id) or not scope_current(connection, actor, binding)
+               for binding in bindings):
+            raise BusinessError("source_not_current", "Remembered public lookup scope changed.")
+
+    @staticmethod
     def _sources(connection, actor, goal_id, sources, citations):
         Knowledge(connection).current(actor, goal_id, [
             ref if isinstance(ref, SourceRef) else SourceRef(**{
@@ -50,7 +60,7 @@ class TeachingMemory:
 
     @staticmethod
     def _turn(connection, actor, goal_id, row, delivery, node, run_id):
-        if delivery and delivery["status"] != "accepted":
+        if delivery and (delivery["status"] != "accepted" or not delivery["context_manifest"]):
             return None
         manifest = delivery["context_manifest"] if delivery else {
             "sources": [ref.model_dump(mode="json") for ref in node.source_refs],
@@ -62,6 +72,18 @@ class TeachingMemory:
             connection, actor, goal_id, manifest.get("sources", []),
             manifest_citations(manifest),
         )
+        inherited = [manifest.get("course_recall")]
+        if (manifest.get("learning_memory", {}).get("prior_turn_ids")
+                or manifest.get("learning_memory", {}).get("web_sources")):
+            inherited.append(manifest["learning_memory"])
+        inherited = [scope for scope in inherited if scope]
+        web_sources = [manifest["node_web_evidence"]] if manifest.get("node_web_evidence") else []
+        for scope in inherited:
+            TeachingMemory._sources(connection, actor, goal_id, scope.get("sources", []),
+                                    [MaterialCitation(**c) for c in scope["material_citations"]])
+            web_sources.extend(binding for binding in scope.get("web_sources", [])
+                               if binding not in web_sources)
+        TeachingMemory._web_sources(connection, actor, goal_id, web_sources)
         text = row["assistant_text"]
         lesson = None
         if row["purpose"] == "lesson":
@@ -88,11 +110,23 @@ class TeachingMemory:
             "turn_id": str(row["id"]), "kind": row["purpose"],
             "completed_at": row["completed_at"].isoformat(),
             "focus": row["context_focus"], "excerpt": excerpt(text, 1000),
+            **({"web_sources": web_sources} if web_sources else {}),
             "sources": manifest.get("sources", []),
             "material_citations": [
                 citation.model_dump(mode="json") for citation in manifest_citations(manifest)
             ],
         }
+        for scope in inherited:
+            TeachingMemory.add_history_binding(item, scope)
+        if row["purpose"] == "teaching" and (scope := manifest.get("turn_scope")):
+            help_ = scope.get("debug_help")
+            relation = (scope.get("debug_context") or {}).get("relation")
+            item["debug_help"] = (
+                {"mode": help_["mode"]}
+                if help_ and relation not in {"none", "resolved", "topic_change"} else None
+            )
+            if item["debug_help"] and manifest.get("debugging_problem"):
+                item["debug_problem"] = manifest["debugging_problem"]
         if row["learning_interaction"] and row["learning_interaction"].get("type") == "artifact":
             item["delivered_artifact"] = row["learning_interaction"]
         if lesson:
@@ -226,7 +260,8 @@ class TeachingMemory:
     @staticmethod
     def build_in(
         connection, actor, conversation, focus, *, plan=None, branch_id=None,
-        before_turn_id=None, max_chars=18000, node_dialogue=False,
+        before_turn_id=None, max_chars=18000, node_dialogue=False, course_history=False,
+        continuous_history=False,
     ):
         store = LearningMemory(connection)
         owned = store.conversation(actor, conversation.id)
@@ -268,6 +303,7 @@ class TeachingMemory:
         ):
             raise BusinessError("stale_version", "Learning memory needs the exact active plan.")
         nodes = plan.active.document.nodes
+        route_nodes = {node.key: node for node in nodes}
         current = next((node for node in nodes if node.key == focus.node_key), None)
         if not current:
             raise BusinessError("not_found", "Learning memory node not found.")
@@ -298,12 +334,30 @@ class TeachingMemory:
                 snapshot["project_state"]["example_work"] = work
                 snapshot["project_state"]["basis"] = "attributed_snapshots"
         by_node = {}
+        web_sources_by_turn = {}
         counted = set()
+        dialogue = []
+        teaching_events = {}
+        previous_context = {}
+        demands = {}
+        node_contexts = {}
+        dialogue_scope = {"sources": [], "material_citations": []}
+        dialogue_nodes = set()
+        unavailable_dialogue_nodes = {node.key for node in nodes if node.key not in accessible}
+        continuous_history = bool(continuous_history and node_dialogue and before
+                                  and focus.kind == "node")
         turns = store.delivered(
             actor, conversation.id, focus, branch_id=branch_id, before_turn_id=before_turn_id,
-            node_dialogue=node_dialogue,
+            node_dialogue=node_dialogue, all_history=continuous_history,
         )
         for row in turns:
+            recent = row["position"] <= 2
+            in_dialogue = (
+                continuous_history and row["purpose"] == "teaching"
+                and row["teaching_branch_id"] == branch_id and row["selected_passage"] is None
+            )
+            if not recent and not in_dialogue:
+                continue
             if row["purpose"] == "lesson" and row["lesson_request_id"]:
                 request = Lessons(connection).get_request(actor, row["lesson_request_id"])
                 if (
@@ -315,12 +369,30 @@ class TeachingMemory:
                     "expected_plan_revision": request.plan_revision, "node_key": request.node_key,
                 }}
             key = row["context_focus"].get("node_key")
-            if key not in accessible:
+            in_snapshot = recent and key in accessible
+            node = route_nodes.get(key) if in_dialogue else accessible.get(key)
+            if not node or not (in_dialogue or in_snapshot):
                 continue
+            if in_dialogue and key not in dialogue_nodes:
+                if key in unavailable_dialogue_nodes:
+                    continue
+                if key not in accessible:
+                    try:
+                        TeachingMemory._sources(
+                            connection, actor, conversation.goal_id, node.source_refs,
+                            node.material_citations,
+                        )
+                    except BusinessError as error:
+                        if error.code not in UNAVAILABLE:
+                            raise
+                        unavailable_dialogue_nodes.add(key)
+                        omissions["unavailable_nodes"] += 1
+                        continue
+                dialogue_nodes.add(key)
             try:
                 item = TeachingMemory._turn(
                     connection, actor, conversation.goal_id, row,
-                    deliveries.get(run_ids.get(row["id"])), accessible[key], run_ids.get(row["id"]),
+                    deliveries.get(run_ids.get(row["id"])), node, run_ids.get(row["id"]),
                 )
             except BusinessError as error:
                 if error.code not in UNAVAILABLE:
@@ -329,9 +401,67 @@ class TeachingMemory:
                 continue
             if not item:
                 continue
+            if in_dialogue:
+                delivery = deliveries.get(run_ids.get(row["id"]))
+                published = delivery["context_manifest"] if delivery else {}
+                if key not in node_contexts:
+                    node_contexts[key] = {
+                        "confirmed_node": node.model_dump(mode="json", exclude={"material_plan"}),
+                    }
+                    if not node.curriculum_chapters or all(
+                        chapter.source_url for chapter in node.curriculum_chapters
+                    ):
+                        node_contexts[key]["node_material_plan"] = Plans.node_material_plan(
+                            plan.active.document, node,
+                        )
+                context = {"focus": item["focus"], **node_contexts[key]}
+                if published.get("node_delivery_v3") or published.get("course_tool_mode"):
+                    context.update(published.get("teaching_state", {}))
+                    if published.get("style_revisions"):
+                        context["style_revisions"] = published["style_revisions"]
+                    if "curriculum_selection" in published:
+                        context["node.curriculum.nodes"] = published["curriculum_selection"]
+                if session := published.get("teaching_session"):
+                    context["session"] = {
+                        name: session[name] for name in (
+                            "generation", "mode", "paused", "branch_id", "node_pacing",
+                        ) if name in session
+                    }
+                if ref := published.get("material_demand"):
+                    if ref["id"] not in demands:
+                        try:
+                            demand = MaterialIntake(connection).demand(actor, ref["id"])
+                        except BusinessError as error:
+                            if error.code not in UNAVAILABLE:
+                                raise
+                            demand = None
+                        demands[ref["id"]] = demand
+                    demand = demands[ref["id"]]
+                    if (demand and demand.status != "cancelled" and demand.purpose == "teaching"
+                            and demand.goal_id == conversation.goal_id and demand.plan_id == plan.id
+                            and demand.plan_revision == plan.active.revision
+                            and demand.node_key == key and demand.revision == ref["revision"]):
+                        context["material_demand"] = demand.model_dump(mode="json")
+                        dialogue_scope.setdefault("event_demands", {})[ref["id"]] = demand.revision
+                if context != previous_context:
+                    teaching_events[item["turn_id"]] = context
+                    previous_context = context
+                dialogue.append({
+                    "turn_id": item["turn_id"], "completed_at": item["completed_at"],
+                    "focus": item["focus"],
+                    "learner_text": row["user_text"] if not row["teaching_intent_id"] else None,
+                    "tutor_text": row["assistant_text"],
+                })
+                TeachingMemory.add_history_binding(
+                    dialogue_scope, TeachingMemory.node_binding(node),
+                )
+                TeachingMemory.add_history_binding(dialogue_scope, item)
+            if not in_snapshot:
+                continue
+            if bindings := item.pop("web_sources", None):
+                web_sources_by_turn[item["turn_id"]] = bindings
             if node_dialogue and row["teaching_branch_id"]:
                 item["branch_id"] = str(row["teaching_branch_id"])
-            node = accessible[key]
             group = by_node.setdefault(key, {
                 "node_key": key, "title": node.title,
                 "delivered_count": 0, "extracts": [],
@@ -444,13 +574,132 @@ class TeachingMemory:
         omissions["older_receipt_details"] = max(0, len(selected) - 12)
         snapshot["omissions"] = dict(omissions)
         TeachingMemory._fit(snapshot, current.prerequisite_keys, max_chars)
-        return snapshot, TeachingMemory._manifest(snapshot, submission_scopes, curriculum,
-                                                 example_scope)
+        manifest = TeachingMemory._manifest(snapshot, submission_scopes, curriculum, example_scope)
+        if web_sources_by_turn:
+            retained = set(manifest["turn_ids"]) | {
+                item["turn_id"] for item in snapshot["learner_messages"]
+            }
+            for key, sources in web_sources_by_turn.items():
+                if key in retained:
+                    bindings = manifest.setdefault("web_sources", [])
+                    bindings.extend(source for source in sources if source not in bindings)
+        if course_history and node_dialogue and before and current.key in accessible:
+            TeachingMemory.add_course_history(
+                connection, actor, conversation, focus, before, current, run_ids, deliveries,
+                snapshot, manifest, max_chars,
+            )
+        if continuous_history:
+            curriculum_visible = "nodes" in snapshot.get("curriculum", {})
+            for event in teaching_events.values():
+                keys = event.pop("node.curriculum.nodes", None)
+                if (curriculum_visible and keys is not None
+                        and all(key in accessible for key in keys)):
+                    event["node.curriculum.nodes"] = [
+                        TeachingMemory.curriculum_node(accessible[key]) for key in keys
+                    ]
+            snapshot["conversation_history"] = dialogue
+            snapshot["teaching_events"] = teaching_events
+            if "event_demands" in dialogue_scope:
+                manifest["event_demands"] = dialogue_scope["event_demands"]
+            manifest["conversation_history_version"] = 1
+            TeachingMemory.add_history_binding(manifest, dialogue_scope)
+            manifest["prior_turn_ids"] = list(dict.fromkeys([
+                *manifest.get("prior_turn_ids", []), *(item["turn_id"] for item in dialogue),
+            ]))
+            if dialogue:
+                manifest["last_course_delivery"] = dialogue[-1]["completed_at"]
+        return snapshot, manifest
+
+    @staticmethod
+    def add_course_history(connection, actor, conversation, focus, before, node, run_ids,
+                           deliveries, snapshot, manifest, max_chars):
+        group = next((group for group in snapshot["delivered_teaching"]
+                      if group["node_key"] == node.key), None)
+        if not group:
+            return
+        manifest["last_course_delivery"] = max(item["completed_at"] for item in group["extracts"])
+        if group["delivered_count"] <= 2:
+            return
+        remaining = min(8000, max_chars - encoded_size(snapshot) - 60)
+        store = LearningMemory(connection)
+        scope = (actor, conversation.id, focus, before.id)
+        recent = store.history_rows(*scope, older=True)
+        near = {str(row["id"]) for row in recent} | {e["turn_id"] for e in group["extracts"]}
+        early = [row for row in store.history_rows(*scope, oldest_quotes=True, limit=4)
+                 if str(row["id"]) not in near] if group["delivered_count"] > 14 else []
+        for rows, field in ((early, "retained_quotes"), (recent, "prior_replies")):
+            entries = []
+            for row in rows:
+                binding = TeachingMemory.history_binding(
+                    connection, actor, conversation.goal_id, row, node, run_ids, deliveries,
+                )
+                if binding is None:
+                    continue
+                key, text = str(row["id"]), row["assistant_text"]
+                start, end = row["start_offset"], row["end_offset"]
+                entry = {"turn_id": key, "tutor_excerpt": text[:1400]}
+                if field == "retained_quotes":
+                    entry.update(tutor_excerpt=text[start:end], offset=start)
+                if not row["teaching_intent_id"]:
+                    entry["learner_excerpt"] = row["user_text"][:500]
+                length = encoded_size(entry) + 1
+                if length > remaining:
+                    break
+                remaining -= length
+                entries.append(entry)
+                TeachingMemory.add_history_binding(manifest, binding)
+                manifest.setdefault("prior_turn_ids", []).append(key)
+                if start is not None and field == "prior_replies":
+                    manifest.setdefault("quote_offsets", {})[key] = [start, end]
+            if entries:
+                snapshot[field] = entries if field == "retained_quotes" else entries[::-1]
+
+    @staticmethod
+    def history_binding(connection, actor, goal_id, row, node, run_ids, deliveries):
+        run_id = run_ids.get(row["id"])
+        delivery = deliveries.get(run_id)
+        try:
+            item = TeachingMemory._turn(connection, actor, goal_id, row, delivery, node, run_id)
+        except BusinessError as error:
+            if error.code not in UNAVAILABLE:
+                raise
+            return None
+        if item:
+            return {key: item[key] for key in ("sources", "material_citations", "web_sources")
+                    if key in item}
+
+    @staticmethod
+    def add_history_binding(manifest, binding):
+        for field in ("sources", "material_citations"):
+            previous = manifest.setdefault(field, [])
+            previous.extend(value for value in binding[field] if value not in previous)
+        if binding.get("web_sources"):
+            previous = manifest.setdefault("web_sources", [])
+            previous.extend(value for value in binding["web_sources"] if value not in previous)
+
+    @staticmethod
+    def node_binding(node):
+        return {
+            "sources": [ref.model_dump(mode="json") for ref in node.source_refs],
+            "material_citations": [
+                citation.model_dump(mode="json") for citation in node.material_citations
+            ],
+        }
+
+    @staticmethod
+    def curriculum_node(node):
+        return {
+            "node_key": node.key,
+            "chapters": [chapter.model_dump(mode="json")
+                         for chapter in node.curriculum_chapters[:8]],
+            "planned_milestone": node.project_milestone,
+            **node.model_dump(mode="json", include={"framework", "competencies"}),
+        }
 
     @staticmethod
     def _curriculum(curriculum, nodes, current):
         relevant = {current.key, *current.prerequisite_keys}
-        return {
+        snapshot = {
             "plan_id": curriculum["plan_id"], "plan_revision": curriculum["plan_revision"],
             "basis": curriculum.get("basis", "selected_materials"),
             "technologies": curriculum["technologies"][:8],
@@ -470,25 +719,44 @@ class TeachingMemory:
                     }.values())[:4],
                 } for text in curriculum["texts"][:8]
             ],
-            "project": {
-                "title": curriculum["project"]["title"],
-                "outcome": excerpt(curriculum["project"]["outcome"], 600),
-                "conventions": curriculum["project"]["conventions"][:12],
-                "state_kind": "planned_conventions_and_milestones",
-            },
-            "nodes": [
-                {
-                    "node_key": node.key,
-                    "chapters": [chapter.model_dump(mode="json")
-                                 for chapter in node.curriculum_chapters[:8]],
-                    "planned_milestone": node.project_milestone,
-                } for node in nodes if node.key in relevant
-            ],
         }
+        if design := curriculum.get("learning_design"):
+            selected = dict(design)
+            if not any((skill.definition_id or "").startswith("local.")
+                       for skill in current.competencies):
+                selected.pop("local_framework", None)
+            snapshot["learning_design"] = selected
+        if project := curriculum.get("project"):
+            snapshot["project"] = {
+                "title": project["title"],
+                "outcome": excerpt(project["outcome"], 600),
+                "conventions": project["conventions"][:12],
+                "state_kind": "planned_conventions_and_milestones",
+            }
+        snapshot["nodes"] = [
+            TeachingMemory.curriculum_node(node) for node in nodes if node.key in relevant
+        ]
+        return snapshot
 
     @staticmethod
     def require_current_in(connection, actor, goal_id, manifest):
         """Recheck the exact remembered sources before publishing an in-flight answer."""
+        for demand_id, revision in manifest.get("event_demands", {}).items():
+            demand = MaterialIntake(connection).demand(actor, demand_id)
+            if (demand.goal_id != goal_id or demand.revision != revision
+                    or demand.status == "cancelled"):
+                raise BusinessError("stale_version", "Historical teaching demand changed.")
+        TeachingMemory._web_sources(connection, actor, goal_id, manifest.get("web_sources", ()))
+        if ref := manifest.get("previous_practice"):
+            from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
+
+            cid = manifest["binding"]["conversation_id"]
+            row = LearningArtifacts(connection).row(actor, cid, ref["artifact_id"])
+            if row["revision"] != ref["revision"] or row["state"] in {"cancelled", "superseded"}:
+                raise BusinessError("stale_version", "The prior practice changed.")
+            LearningArtifactWorkflow.current(
+                connection, actor, row["conversation_id"], row, require_unanswered=False,
+            )
         if ref := manifest.get("example_work"):
             row = LearningArtifacts(connection).row(
                 actor, manifest["binding"]["conversation_id"], ref["artifact_id"],
@@ -526,8 +794,8 @@ class TeachingMemory:
         collect(snapshot)
         while encoded_size(snapshot) > max_chars:
             longest = max(excerpts, key=lambda item: len(item["text"]), default=None)
-            if longest and len(longest["text"]) > 160:
-                size = max(160, len(longest["text"]) // 2)
+            if longest and len(longest["text"]) > MEMORY_EXCERPT_FLOOR:
+                size = max(MEMORY_EXCERPT_FLOOR, len(longest["text"]) // 2)
                 longest.update(
                     text=longest["text"][:size], end=size,
                     truncated=longest["original_length"] > size,

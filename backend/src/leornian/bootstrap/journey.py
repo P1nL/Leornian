@@ -26,8 +26,9 @@ from leornian.shared_kernel.errors import BusinessError
 
 
 class JourneyWorkflow:
-    def __init__(self, database: Database):
+    def __init__(self, database: Database, *, workspace_owner_file=None):
         self.database = database
+        self.workspace_owner_file = workspace_owner_file
 
     @staticmethod
     def _event(connection, actor_id, event_type, track_id, attempt_id=None):
@@ -89,20 +90,23 @@ class JourneyWorkflow:
             return Assessment(connection).get(actor, attempt_id)
 
     def claim(
-        self, runner_id: str, program_environments=(), *, example_terminal=False,
+        self, runner_id: str, program_environments=(), *, example_terminal=False, portfolio_data=False,
     ) -> ExecutionClaim | ProgramExecutionClaim | None:
         with self.database.transaction() as connection:
             work = Execution(connection).claim(
                 runner_id, program_environments, example_terminal=example_terminal,
+                portfolio_data=portfolio_data,
             )
-            return self.claim_in(connection, work)
+            return self.claim_in(connection, work, self.workspace_owner_file)
 
     @staticmethod
-    def claim_in(connection, work) -> ExecutionClaim | ProgramExecutionClaim | None:
+    def claim_in(
+        connection, work, workspace_owner_file=None,
+    ) -> ExecutionClaim | ProgramExecutionClaim | None:
         if work is None:
             return None
         if work.get("example_input"):
-            return ExampleRuns.claim_in(connection, work)
+            return ExampleRuns.claim_in(connection, work, workspace_owner_file)
         if work["python_input_ref"]:
             return PythonWorkflow.claim_in(connection, work)
         if work["program_input_ref"]:
@@ -143,7 +147,9 @@ class JourneyWorkflow:
                 execution = Execution(connection)
                 try:
                     with connection.transaction():
-                        _, practice = ExampleRuns.authorize(connection, existing)
+                        _, practice = ExampleRuns.authorize(
+                            connection, existing, self.workspace_owner_file,
+                        )
                         if practice and not existing["example_input"].get("practice_only"):
                             execution.detach_example(job_id)
                 except BusinessError as error:
@@ -223,7 +229,7 @@ class JourneyWorkflow:
                 if actor.id != work["actor_id"]:
                     return {"allowed": False}
                 if work["example_input"]:
-                    ExampleRuns.authorize(connection, work)
+                    ExampleRuns.authorize(connection, work, self.workspace_owner_file)
                 elif work["program_input_ref"]:
                     source = ProgramAssessment(connection).row(actor, work["program_input_ref"])
                     ProgramWorkflow.current(connection, actor, source)

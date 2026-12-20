@@ -1,5 +1,6 @@
 import json
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -12,6 +13,7 @@ from leornian.modules.knowledge.source_catalog import catalog_resources
 from leornian.modules.learning.application import Learning
 from leornian.modules.learning.infrastructure import PgGoalStore
 from leornian.modules.tutor.application import Tutor
+from leornian.modules.tutor.deliveries import Deliveries
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
@@ -20,6 +22,13 @@ from leornian.shared_kernel.errors import BusinessError
 def public_scope(connection, actor, goal_id):
     scope = Learning(PgGoalStore(connection)).get_goal(actor, goal_id).material_scope
     return scope if scope and scope.authorized_public_sources else None
+
+
+def scope_current(connection, actor, binding):
+    scope = public_scope(connection, actor, UUID(binding["goal_id"]))
+    return bool(scope and (
+        "public_scope" not in binding or scope.model_dump(mode="json") == binding["public_scope"]
+    ))
 
 
 def available_tools(connection, settings, actor, goal_id):
@@ -39,7 +48,9 @@ def begin_lookup(connection, actor, conversation, row, call, decision):
     runs = Runs(connection)
     binding = call.context_manifest.get("model_binding")
     scope = public_scope(connection, actor, conversation.goal_id)
-    if not scope or not supported_binding(binding):
+    if not scope:
+        return {"status": "completed", "outcome": "not_authorized", "sources": []}
+    if not supported_binding(binding):
         return {"status": "completed", "outcome": "not_enabled", "sources": []}
     try:
         args = REGISTRY[NODE_WEB_TOOL].validate(tool.arguments)
@@ -78,7 +89,8 @@ def begin_lookup(connection, actor, conversation, row, call, decision):
     runs.applied(call.id)
     runs.prepare(row["id"], call.endpoint, request, policy, {
         "model_binding": binding, "node_web_lookup": {
-            "goal_id": str(conversation.goal_id), "author_call_id": str(call.id),
+            "goal_id": str(conversation.goal_id), "public_scope": scope.model_dump(mode="json"),
+            "author_call_id": str(call.id),
             "tool": tool.model_dump(mode="json"),
         },
     })
@@ -88,7 +100,17 @@ def begin_lookup(connection, actor, conversation, row, call, decision):
 def finish_lookup(connection, row, call, *, not_authorized=False):
     origin = call.context_manifest["node_web_lookup"]
     tool = ToolCall(**origin["tool"])
-    sources = lookup_evidence(call.response_body) if call.status == "result_recorded" else []
+    sources = (lookup_evidence(call.response_body)
+               if call.status == "result_recorded" and not not_authorized else [])
+    if sources:
+        deliveries = Deliveries(connection)
+        task = deliveries.for_run(row["id"])
+        if task:
+            deliveries.context(task["id"], task["author_messages"], {
+                **task["context_manifest"], "node_web_evidence": {
+                    key: origin[key] for key in ("goal_id", "public_scope") if key in origin
+                },
+            })
     result = {
         "status": "completed", "lookup_call_id": str(call.id),
         "outcome": ("not_authorized" if not_authorized else "provider_rejected"

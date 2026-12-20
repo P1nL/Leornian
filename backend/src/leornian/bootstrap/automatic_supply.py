@@ -179,7 +179,11 @@ class AutomaticSupply:
                         self.state(connection, task, "completed", "deliverable")
                         return 0
                     SupplyWorkflow.current(connection, actor, demand)
-                if pack["status"] == "published" and not demand:
+                findings_for_review = (
+                    ItemSupply.quality_findings(connection, actor, pack_id)
+                    if pack["status"] == "published" and not demand else []
+                )
+                if pack["status"] == "published" and not demand and not findings_for_review:
                     if not Gates(connection).latest_pack_feedback(actor, pack_id) and not Transfers(
                         connection
                     ).latest_pack_feedback(actor, pack_id):
@@ -220,8 +224,17 @@ class AutomaticSupply:
                 if pack["status"] == "authoring" and not packs.stages(pack_id):
                     if task["model_configuration_scope"] != "user":
                         require_model_admission(self.settings)
+                    role = "author"
+                    if pack["author_scope"] and not pack["author_scope"]["slots"]:
+                        try:
+                            document, designs = packs.assemble_author(actor, pack, None)
+                        except ValueError:
+                            packs.reopen_variant_slots(pack)
+                        else:
+                            packs.record_author(pack, None, document, designs)
+                            role = "blind"
                     ItemSupply.schedule(
-                        connection, actor, conversation.id, digest, pack, "author",
+                        connection, actor, conversation.id, digest, pack, role,
                         configuration_scope=(
                             task["model_configuration_scope"] or configuration_scope(self.settings)
                         ),
@@ -303,7 +316,7 @@ class AutomaticSupply:
                         else:
                             deferred = ("transfer", origin, digest)
                         self.state(connection, task, "running", "check_transfer")
-                    elif not gate_feedback and not transfer_feedback:
+                    elif not gate_feedback and not transfer_feedback and not findings_for_review:
                         self.state(connection, task, "completed", "published", delay=30)
                         return 0
                 pending = next((s for s in packs.stages(pack_id) if s["result"] is None), None)
@@ -315,6 +328,7 @@ class AutomaticSupply:
                 revise = (
                     pack["status"] == "changes_required"
                     or (pack["status"] == "published" and (gate_feedback or transfer_feedback))
+                    or bool(findings_for_review)
                     or (pack["status"] == "failed" and not pending)
                     or bool(recovery_reason)
                     or pending_error == "conflicting_review_verdicts"
@@ -351,6 +365,7 @@ class AutomaticSupply:
                             gate_feedback.model_dump(mode="json") if gate_feedback else None
                         ),
                         transfer_feedback=transfer_feedback if not gate_feedback else None,
+                        quality_findings=findings_for_review,
                         session_digest=digest,
                         recovery_reason=recovery_reason,
                         material_context=ItemSupply.prepare_material_context(
@@ -383,7 +398,7 @@ class AutomaticSupply:
                     if (
                         call
                         and call.status == "failed_known"
-                        and call.http_status in {401, 403}
+                        and call.http_status in {401, 402, 403}
                         and task["action"] != "recover_authorized"
                     ):
                         self.state(

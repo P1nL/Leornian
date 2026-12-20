@@ -52,6 +52,7 @@ class SupplyWorkflow:
             supply_demand_id=demand["id"],
             transfer_feedback=feedback,
             session_digest=Identity.digest(token),
+            course_model=ItemSupply.course_model(connection, actor, self.settings),
             material_context=ItemSupply.prepare_material_context(
                 connection, actor, plan, node
             ),

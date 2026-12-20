@@ -189,6 +189,8 @@ class ProgramWorkflow:
                         row["status"] == "error" for row in rows
                     ) else None,
                 )
+                if applicable:
+                    ConceptGate.observe_result(connection, actor, digest, gate)
                 for row in rows:
                     ProgramWorkflow.feedback(connection, actor, pack, row)
                 if passed and Progress(connection).apply_program(

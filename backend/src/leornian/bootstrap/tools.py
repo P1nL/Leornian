@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import ValidationError
 
+from leornian.agent_runtime.context_compaction import COMPACT, RECALL
 from leornian.agent_runtime.tools import NODE_WEB_TOOL, REGISTRY, ToolProblem
 from leornian.bootstrap.artifacts import ArtifactWorkflow
 from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
@@ -21,11 +22,14 @@ from leornian.shared_kernel.errors import BusinessError
 
 
 class ToolRouter:
-    def __init__(self, database, row, focus, context):
+    def __init__(self, database, row, focus, context, *, model_binding=None):
         self.database = database
         self.row = row
         self.focus = focus
         self.context = context
+        self.course_model = (
+            model_binding if model_binding and "course_efforts" in model_binding else None
+        )
 
     def execute(self, connection, call):
         start = time.monotonic()
@@ -85,6 +89,13 @@ class ToolRouter:
         store = Artifacts(connection)
         if name == "learning_get_context":
             return self.context()
+        if name == RECALL:
+            from leornian.bootstrap.course_context_recall import recall
+
+            return recall(connection, actor, conversation, self.row, TeachingFocus(**self.focus),
+                          args)
+        if name == COMPACT:
+            return {"status": "queued", "effect": "check_at_next_new_request"}
         if name == NODE_WEB_TOOL:
             return {"status": "rejected", "code": "lookup_requires_single_call",
                     "next_action": "Call the targeted lookup separately from other tools."}
@@ -115,6 +126,7 @@ class ToolRouter:
             return (
                 PracticeSupply.request_in(
                     connection, actor, conversation, self.row, focus, args, tool=name,
+                    course_model=self.course_model,
                 )
                 if name == "request_learning_program_supply" else
                 PracticeSupply.status_in(connection, actor, self.row, focus, args, tool=name)
@@ -124,7 +136,10 @@ class ToolRouter:
 
             focus = TeachingFocus(**self.focus)
             return (
-                PracticeSupply.request_in(connection, actor, conversation, self.row, focus, args)
+                PracticeSupply.request_in(
+                    connection, actor, conversation, self.row, focus, args,
+                    course_model=self.course_model,
+                )
                 if name == "request_learning_practice_supply"
                 else PracticeSupply.status_in(connection, actor, self.row, focus, args)
             )
@@ -171,6 +186,7 @@ class ToolRouter:
             return LearningArtifactWorkflow.candidates_in(
                 connection, actor, conversation.id, TeachingFocus(**self.focus),
                 args.before, args.limit,
+                target=args.target,
                 responses=name == "list_learning_response_candidates",
                 programs=name == "list_learning_program_candidates",
             )

@@ -1,5 +1,7 @@
 import json
 
+from pydantic import TypeAdapter
+
 from leornian.agent_runtime.contracts import RoleSpec
 from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
@@ -33,10 +35,20 @@ from leornian.modules.learning.progress import Progress
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.shared_kernel.errors import BusinessError
-from pydantic import TypeAdapter
 
 
 class ConceptGate:
+    @staticmethod
+    def observe_result(connection, actor, digest, gate):
+        from leornian.bootstrap.handbook import observe_in
+
+        if digest and gate["status"] in {"passed", "not_passed"}:
+            observe_in(
+                connection, actor, digest, plan_id=gate["plan_id"],
+                revision=gate["plan_revision"], node_key=gate["node_key"],
+                kind="assessment", ref=gate["id"],
+            )
+
     def __init__(self, database, settings):
         self.database = database
         self.settings = settings
@@ -442,6 +454,7 @@ class ConceptGate:
             Packs.require_choice(pack)
             materials = Packs(connection).assessment_materials(actor, pack["id"])
             row, passed = gates.submit(actor, gate_id, key, answers, materials)
+            self.observe_result(connection, actor, Identity.digest(token), row)
             for material in materials:
                 result = next(
                     GateItemResult.model_validate(item)

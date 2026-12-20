@@ -5,9 +5,11 @@ from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.item_supply import ItemSupply
 from leornian.bootstrap.model_configuration import configuration_scope, require_model_admission
+from leornian.bootstrap.portfolio_review import PortfolioReviewWorkflow
 from leornian.delivery.contracts import EventPayload
 from leornian.delivery.events import Events
 from leornian.modules.assessment.gates import Gates
+from leornian.modules.assessment.portfolio import PortfolioReviews
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.item_bank.supply import Packs
@@ -24,13 +26,22 @@ class EvaluationWorkflow:
         self.settings = settings
 
     @staticmethod
+    def for_run(connection, actor, run_id):
+        review = PortfolioReviews(connection).for_run(actor, run_id)
+        if review:
+            return PortfolioReviewWorkflow, review
+        return EvaluationWorkflow, Evaluations(connection).for_run(actor, run_id)
+
+    @staticmethod
     def current(connection, actor, evaluation):
         Gates(connection).require_no_exam(actor)
         pack = Packs(connection).row(actor, evaluation["pack_id"])
         return ItemSupply.current(connection, actor, pack)
 
     @staticmethod
-    def role(connection, actor, evaluation):
+    def role(connection, actor, evaluation, messages=None):
+        if messages:
+            return RoleSpec(messages=messages, policy_version="evaluation.v1", allowed_tools=())
         _, node, _ = EvaluationWorkflow.current(connection, actor, evaluation)
         return RoleSpec(
             policy_version="evaluation.v1",

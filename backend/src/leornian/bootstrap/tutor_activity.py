@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from leornian.agent_runtime.context_compaction import COMPACT, RECALL
 from leornian.delivery.contracts import EventPayload
 from leornian.delivery.events import Events
 from leornian.modules.tutor.thinking_contracts import ThinkingStep
@@ -48,7 +49,7 @@ class TutorActivity:
             status="completed" if completed else "waiting",
             started_at=previous.started_at if previous else now,
             completed_at=now if completed else None,
-            tool_name="material_preparation",
+            tool_name="material_preparation", material_demand_id=demand_id,
         ))
 
     @staticmethod
@@ -104,7 +105,9 @@ class TutorActivity:
             row["actor_id"], [row["input_ref"]],
         ).get(str(row["input_ref"]), [])
         for step in steps:
-            stalled = reason == "delivery_protocol_stalled" and step.id == steps[-1].id
+            stalled = step.id == steps[-1].id and reason in {
+                "delivery_protocol_stalled", "delivery_review_incomplete",
+            }
             if step.status != "running" and not stalled and not (
                 status == "cancelled" and step.status == "waiting"
             ):
@@ -118,6 +121,9 @@ class TutorActivity:
                 **({
                     "summary": "检查修复没有取得新进展，已暂停。",
                     "detail": "原候选和检查结论已保留。可在后台任务中核对并恢复原任务。",
+                } if stalled and reason == "delivery_protocol_stalled" else {
+                    "summary": "审核未完成，本条回复未发布。",
+                    "detail": "审核者没有给出完整结论。这不是对回复内容的否定。",
                 } if stalled else {}),
             }))
 
@@ -126,6 +132,8 @@ class TutorActivity:
         if row["policy_version"] not in _PUBLIC_ROLES:
             return
         name = tool.name
+        if name in {COMPACT, RECALL}:
+            return
         title = _TOOL_TITLES.get(name)
         if not title:
             title = (

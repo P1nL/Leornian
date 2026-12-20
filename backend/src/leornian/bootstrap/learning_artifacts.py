@@ -9,6 +9,7 @@ from leornian.bootstrap.item_supply import ItemSupply
 from leornian.delivery.contracts import EventPayload
 from leornian.delivery.events import Events
 from leornian.modules.assessment.choices import Choices
+from leornian.modules.assessment.evidence import AssessmentEvidence
 from leornian.modules.assessment.gates import Gates
 from leornian.modules.assessment.programs import ProgramAssessment
 from leornian.modules.assessment.python_assessment import PythonAssessment
@@ -18,12 +19,16 @@ from leornian.modules.assessment.transfers import Transfers
 from leornian.modules.execution.example_contracts import example_surface
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
+from leornian.modules.item_bank.authorship import normalized
+from leornian.modules.item_bank.evidence_context import EvidenceContext
 from leornian.modules.item_bank.exposure import Exposures
+from leornian.modules.item_bank.practice_pool import PracticePool
 from leornian.modules.item_bank.supply import Packs
 from leornian.modules.item_bank.supply_contracts import ChoiceInput
 from leornian.modules.knowledge.materials import digest
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.contracts import TeachingFocus
+from leornian.modules.tutor.deliveries import Deliveries
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.modules.tutor.interaction_contracts import (
     ArtifactInteraction,
@@ -39,6 +44,7 @@ from leornian.modules.tutor.learning_artifact_contracts import (
 from leornian.modules.tutor.learning_artifacts import LearningArtifacts
 from leornian.modules.tutor.program_interaction_contracts import ProgramCandidateOption
 from leornian.modules.tutor.response_interaction_contracts import ResponseCandidateOption
+from leornian.modules.tutor.teaching_skills import practice_allowed
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -147,23 +153,38 @@ class LearningArtifactWorkflow:
     @staticmethod
     def candidates_in(
         connection, actor, conversation_id, focus, before=None, limit=20, *,
-        responses=False, programs=False,
+        responses=False, programs=False, target=None,
     ):
         if focus.kind != "node":
             return {"status": "completed", "items": [], "next_before": None}
-        packs = Packs(connection).published_for_node(
-            actor, focus.plan_id, focus.expected_plan_revision, focus.node_key, before, limit
+        kinds = (
+            ["sql_query", "python_project", "project_stdio", "web_project", "http_project"]
+            if programs else ["response"] if responses else ["choice", "python_io"]
         )
+        packs = Packs(connection).published_for_node(
+            actor, focus.plan_id, focus.expected_plan_revision, focus.node_key, before, limit + 1,
+            kinds=kinds,
+        )
+        if not packs:
+            return {"status": "completed", "items": [], "next_before": None}
+        pool = PracticePool(
+            connection, actor, focus.plan_id, focus.expected_plan_revision, focus.node_key,
+        )
+        needs = {}
+        if target:
+            target = target.model_dump(exclude_none=True)
+        else:
+            evidence = AssessmentEvidence(connection, EvidenceContext(connection))
+            needs = pool.learning_needs(evidence)
         items = []
-        for pack in packs:
-            supported = (
-                {"sql_query", "python_project", "project_stdio", "web_project", "http_project"}
-                if programs else
-                {"response"} if responses else {"choice", "python_io"}
-            )
-            if pack["kind"] not in supported:
-                continue
+        priority = {}
+        seen = set()
+        for pack in packs[:limit]:
+            questions = {item.slot: item for item in Packs.document(pack).items}
             for slot in ("practice_1", "practice_2"):
+                prompt = pack["kind"], normalized(questions[slot].prompt)
+                if prompt in seen or not pool.available(pack, questions[slot], target):
+                    continue
                 try:
                     candidate = LearningArtifactWorkflow.candidate_in(
                         connection, actor, conversation_id, pack["id"], slot, programs=programs,
@@ -176,6 +197,8 @@ class LearningArtifactWorkflow:
                     continue
                 if LearningArtifacts(connection).delivered(actor, candidate.id):
                     continue
+                seen.add(prompt)
+                priority[str(candidate.id)] = pool.priority(pack["blueprints"].get(slot, {}), needs)
                 if programs:
                     items.append(candidate.model_dump(mode="json"))
                     continue
@@ -190,9 +213,10 @@ class LearningArtifactWorkflow:
                             public.model_dump(mode="json"),
                     },
                 })
+        items.sort(key=lambda item: priority[item["id"]])
         return {
             "status": "completed", "items": items,
-            "next_before": str(packs[-1]["id"]) if len(packs) == limit else None,
+            "next_before": str(packs[limit - 1]["id"]) if len(packs) > limit else None,
         }
 
     @staticmethod
@@ -326,7 +350,7 @@ class LearningArtifactWorkflow:
         return False
 
     @staticmethod
-    def validate_reply_in(connection, actor, row, task, content):
+    def validate_reply_in(connection, actor, row, task, content, *, publishing=False):
         reply = LearningArtifactWorkflow.reply(
             content, paced=task["context_manifest"].get("node_pacing"),
         )
@@ -339,6 +363,12 @@ class LearningArtifactWorkflow:
             raise ModelProtocolError("opening_requires_explanation")
         if isinstance(reply, PacedLearningReply):
             manifest = task["context_manifest"]
+            if reply.debug_help:
+                from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
+
+                TeachingSessionWorkflow.check_debug_help(
+                    connection, actor, row, task, reply.debug_help, publishing=publishing,
+                )
             choice = reply.pacing.practice_choice
             if choice:
                 turn = PgTutorStore(connection).get_turn(row["scope_id"], row["input_ref"])
@@ -518,6 +548,26 @@ class LearningArtifactWorkflow:
         prepared, _, _ = LearningArtifactWorkflow.current(
             connection, actor, row["scope_id"], candidate, prepared_run_id=row["id"]
         )
+        manifest = task["context_manifest"]
+        if skill := manifest.get("teaching_skill"):
+            if skill["activity"] in {"conversation", "quiet", "anchor", "opening"}:
+                raise ModelProtocolError("learning_interaction_not_permitted")
+            if skill["activity"] == "choice" and candidate["kind"] != "knowledge_check":
+                raise ModelProtocolError("learning_candidate_not_listed")
+            if (not existing and not practice_allowed(manifest)
+                    and (candidate["kind"] != "learning_composition"
+                         or prepared.get("owner_bindings"))):
+                raise ModelProtocolError("practice_is_deferred")
+            if skill["activity"] in {"demo", "template"}:
+                # Earlier reads in this run can also contain valid handles. Only the
+                # selected method's own operation can satisfy this delivery.
+                from leornian.bootstrap.node_turn_context import ACTIVITY_SKILLS
+
+                operation = ACTIVITY_SKILLS[skill["activity"]][0]
+                options = Runs(connection).tool_outputs(row["id"], operation)
+                if not any(result["candidate"]["id"] == str(selection.exact_handle)
+                           for result in options if result.get("status") == "completed"):
+                    raise ModelProtocolError("learning_candidate_not_listed")
         if candidate["kind"] == "learning_composition" and any(
             hint["text"].strip() in reply.text
             for binding in prepared["hint_bindings"] for hint in binding["hints"]
@@ -534,7 +584,9 @@ class LearningArtifactWorkflow:
                 connection, actor, row["scope_id"], row["input_ref"]
             )
             return content.strip()
-        reply = LearningArtifactWorkflow.validate_reply_in(connection, actor, row, task, content)
+        reply = LearningArtifactWorkflow.validate_reply_in(
+            connection, actor, row, task, content, publishing=True,
+        )
         artifacts = LearningArtifacts(connection)
         existing = artifacts.for_turn(actor, row["scope_id"], row["input_ref"])
         selection = reply.interaction if reply else (
@@ -560,9 +612,30 @@ class LearningArtifactWorkflow:
             artifacts.advance(
                 actor, row["scope_id"], task["context_manifest"]["teaching_revision"]
             )
+        manifest = task["context_manifest"]
+        debug_choice = None
+        if manifest.get("debug_observation_v1"):
+            debug_choice = manifest.get("debug_memory")
+            if manifest.get("debug_admission_v1") and debug_choice and not (
+                manifest.get("debug_admission", {}).get("memory_allowed")
+                and debug_choice.get("admission_version") == 1
+                and debug_choice.get("admission_call_id")
+            ):
+                debug_choice = None
+            if debug_choice and debug_choice["source"] == "request":
+                effective = manifest["turn_scope"].get("debug_help") or {}
+                if (effective.get("source") != "request"
+                        or effective["mode"] != debug_choice["mode"]):
+                    debug_choice = None
+        elif manifest.get("debug_memory_v1"):
+            if manifest.get("debug_memory"):
+                debug_choice = Deliveries(connection).accepted_debug_memory(task)
+        elif isinstance(reply, PacedLearningReply) and reply.debug_help:
+            debug_choice = reply.debug_help.learner_choice()
         PgTutorStore(connection).bind_interaction(
             row["input_ref"], selection,
             reply.pacing if isinstance(reply, PacedLearningReply) else None,
+            debug_choice=debug_choice,
         )
         return reply.text if reply else content.strip()
 

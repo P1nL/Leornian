@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+
+from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
 from leornian.delivery.contracts import EventPayload
 from leornian.delivery.events import Events
@@ -10,6 +13,7 @@ from leornian.modules.item_bank.exposure import Exposures
 from leornian.modules.item_bank.supply import Packs
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.compositions import Compositions
+from leornian.modules.tutor.debug_help import current_failures, learner_debugging_default
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.modules.tutor.learning_artifacts import LearningArtifacts
 from leornian.modules.tutor.teaching_session_contracts import ArtifactQuestionFeedback
@@ -90,6 +94,14 @@ class TeachingSessionWorkflow:
                 )
             TeachingIntents(connection).wake(conversation_id)
             sessions.record(command, result)
+            if command.action == "finish_node":
+                from leornian.bootstrap.handbook import observe_in
+
+                observe_in(
+                    connection, actor, Identity.digest(token), plan_id=command.focus.plan_id,
+                    revision=command.focus.expected_plan_revision, node_key=command.focus.node_key,
+                    kind="finish", ref=command.client_action_id,
+                )
             self.event(connection, actor, conversation_id)
             return result
 
@@ -176,6 +188,50 @@ class TeachingSessionWorkflow:
         })
         result["branch_id"] = str(binding["teaching_branch_id"])
         return result
+
+    @staticmethod
+    def check_debug_help(connection, actor, row, task, help_, *, publishing):
+        manifest = task["context_manifest"]
+        origin = manifest.get("teaching_intent") or {}
+        if (not manifest.get("debug_help_v1") or origin.get("trigger_kind") == "node_window"
+                or origin and (help_.source != "situation" or help_.set_default)):
+            raise ModelProtocolError("invalid_debug_help_source")
+        quotes = [help_.quote, help_.set_default.quote if help_.set_default else None]
+        for quote in filter(None, quotes):
+            if not any(m["role"] == "user" and quote in m["content"]
+                       for m in task["author_messages"][2:]):
+                raise ModelProtocolError("invalid_debug_help_source")
+        if help_.source == "default":
+            if (manifest.get("debugging_default") or {}).get("mode") != help_.mode:
+                raise ModelProtocolError("invalid_debug_help_source")
+            if publishing:
+                try:
+                    current = learner_debugging_default(
+                        connection, actor, datetime.now(UTC),
+                        manifest.get("debugging_condition_id"),
+                        verified_requests=bool(manifest.get("debug_admission_v1")),
+                    )
+                except ValueError:
+                    current = None
+                if not current or current["mode"] != help_.mode:
+                    raise BusinessError("stale_version", "调试帮助偏好已变更。")
+
+        failures = manifest.get("debugging_failures", [])
+        target = str(help_.failed_run_id) if help_.failed_run_id else None
+        if target and target not in failures:
+            raise ModelProtocolError("invalid_debug_help_run")
+        if not target and help_.mode != "wait" and failures:
+            if len(failures) != 1:
+                raise ModelProtocolError("invalid_debug_help_run")
+            target = failures[0]
+        if target:
+            # The session check and the Runner's report take the same artifact lock.
+            session = manifest["teaching_session"]
+            latest = Execution(connection).reported_example_outcomes(
+                actor, row["scope_id"], session["anchor_artifact_id"], session["anchor_revision"],
+            )
+            if target not in current_failures(latest):
+                raise BusinessError("stale_version", "这次调试提示所依据的试跑已有新结果。")
 
     @staticmethod
     def publish_in(connection, actor, turn_id, text):

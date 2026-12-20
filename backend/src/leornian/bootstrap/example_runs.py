@@ -3,6 +3,8 @@ from uuid import UUID
 from leornian.bootstrap.compositions import CompositionWorkflow
 from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
 from leornian.bootstrap.learning_artifacts import LearningArtifactWorkflow
+from leornian.bootstrap.portfolio_runs import PortfolioRuns
+from leornian.bootstrap.workspace_runs import WorkspaceRuns
 from leornian.modules.assessment.contracts import Submission
 from leornian.modules.execution.application import Execution
 from leornian.modules.execution.contracts import (
@@ -172,6 +174,8 @@ class ExampleRuns:
             entrypoint=filename, inputs=[command.stdin],
         )
         payload = {"program": program, "interactive": True if command.interactive else None}
+        if not practice and command.language == "python":
+            payload["collect_files"]=True
         return env, payload, practice
 
     @staticmethod
@@ -218,8 +222,8 @@ class ExampleRuns:
     @staticmethod
     def owned(execution, actor, conversation_id, artifact_id, command_id, *, lock=False):
         row = execution.example(actor, command_id, lock=lock)
-        if not row or row["example_input"]["conversation_id"] != str(conversation_id) or (
-            row["example_input"]["artifact_id"] != str(artifact_id)
+        if not row or row["example_input"].get("conversation_id") != str(conversation_id) or (
+            row["example_input"].get("artifact_id") != str(artifact_id)
         ):
             raise BusinessError("not_found", "没有找到这次示例运行。")
         return row
@@ -252,13 +256,17 @@ class ExampleRuns:
             return Execution(connection).terminal_exchange(job_id, data)
 
     @staticmethod
-    def authorize(connection, work):
+    def authorize(connection, work, workspace_owner_file=None):
         actor = Identity(PgIdentityStore(connection, lock_session=True)).authenticate_digest(
             work["session_digest"],
         )
         if actor.id != work["actor_id"]:
             raise BusinessError("unauthorized", "示例运行的账号已变更。")
         example = work["example_input"]
+        if example.get("kind") == "portfolio":
+            return PortfolioRuns.authorize(connection, actor, work)
+        if example.get("kind") == "workspace_python":
+            return WorkspaceRuns.authorize(connection, actor, work, workspace_owner_file)
         schema = PracticeSampleRunInput if "answer" in example else ExampleRunInput
         command = schema(**{
             key: example[key] for key in schema.model_fields if key in example
@@ -272,10 +280,10 @@ class ExampleRuns:
         return payload, practice
 
     @staticmethod
-    def claim_in(connection, work):
+    def claim_in(connection, work, workspace_owner_file=None):
         try:
             with connection.transaction():
-                payload, _ = ExampleRuns.authorize(connection, work)
+                payload, _ = ExampleRuns.authorize(connection, work, workspace_owner_file)
         except BusinessError as error:
             Execution(connection).abandon(work["id"], error.code)
             return None
