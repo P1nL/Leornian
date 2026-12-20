@@ -3,6 +3,7 @@ from uuid import uuid4
 from pydantic import Field, SecretStr, field_validator
 
 from leornian.platform.credentials import CredentialVault
+from leornian.platform.workspace_search import WorkspaceSearch
 from leornian.shared_kernel.contracts import Contract
 from leornian.shared_kernel.errors import BusinessError
 
@@ -34,6 +35,7 @@ class TavilyConfigurationInput(Contract):
 class MaterialSearchConfiguration:
     def __init__(self, connection, settings):
         self.connection = connection
+        self.settings = settings
         self.vault = CredentialVault(settings.credential_master_file)
 
     def row(self, actor):
@@ -84,6 +86,17 @@ class MaterialSearchConfiguration:
         return {key: str(row[key]) if key == "id" else row[key] for key in (
             "id", "revision", "credential_version",
         )}
+
+    def search_binding(self, actor, *, required=True):
+        bridge = WorkspaceSearch.for_actor(self.settings, actor)
+        if bridge:
+            binding = bridge.binding()
+            if not binding and required:
+                raise BusinessError("dt_search_unavailable", "请在「设置 → 搜索」选用搜索引擎。")
+            return binding
+        if not required and not self.get(actor).enabled:
+            return None
+        return self.binding(actor)
 
     def secret(self, actor, binding):
         row = self.row(actor)

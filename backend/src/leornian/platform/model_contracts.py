@@ -8,6 +8,36 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from leornian.shared_kernel.contracts import Contract
 
 ModelOperation = Literal["chat", "ocr", "embedding", "rerank"]
+ChatProtocol = Literal[
+    "chat_completions", "dashscope", "openai_responses", "anthropic", "azure_openai",
+]
+ModelProtocol = ChatProtocol | Literal[
+    "cohere_v2", "gemini_embedding", "jina_embedding", "nvidia_embedding", "ollama_embedding",
+]
+
+
+class ModelProtocolOption(Contract):
+    id: ModelProtocol
+    label: str
+    operations: tuple[ModelOperation, ...]
+
+
+MODEL_PROTOCOLS = {
+    name: ModelProtocolOption(id=name, label=label, operations=operations)
+    for name, label, operations in (
+        ("chat_completions", "OpenAI Chat Completions", ("chat", "ocr", "embedding")),
+        ("openai_responses", "OpenAI Responses", ("chat", "ocr")),
+        ("anthropic", "Anthropic Messages", ("chat", "ocr")),
+        ("azure_openai", "Azure OpenAI v1", ("chat", "ocr", "embedding")),
+        ("dashscope", "DashScope", ("chat", "ocr", "embedding", "rerank")),
+        ("cohere_v2", "Cohere v2", ("embedding", "rerank")),
+        ("gemini_embedding", "Google Gemini Embedding", ("embedding",)),
+        ("jina_embedding", "Jina Embeddings", ("embedding",)),
+        ("nvidia_embedding", "NVIDIA NIM Embeddings", ("embedding",)),
+        ("ollama_embedding", "Ollama /api/embed", ("embedding",)),
+    )
+}
+
 ModelRole = Literal[
     "tutor.v1",
     "planner.v1",
@@ -45,12 +75,14 @@ CHAT_ROLES = (
 
 class ModelConnectionInput(Contract):
     label: str = Field(min_length=1, max_length=100)
-    protocol: Literal["chat_completions", "dashscope"]
+    protocol: ModelProtocol
     base_url: str = Field(min_length=1, max_length=2048)
     region: str = Field(min_length=1, max_length=80)
     local_endpoint: bool = False
     enabled: bool = False
-    api_key: SecretStr = Field(repr=False, exclude=True, min_length=1, max_length=16384)
+    api_key: SecretStr | None = Field(
+        default=None, repr=False, exclude=True, min_length=1, max_length=16384
+    )
 
     @field_validator("base_url")
     @classmethod
@@ -71,11 +103,23 @@ class ModelConnectionInput(Contract):
 
     @field_validator("api_key")
     @classmethod
-    def clean_secret(cls, value: SecretStr) -> SecretStr:
+    def clean_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         raw = value.get_secret_value()
         if not raw.strip() or any(ch.isspace() for ch in raw):
             raise ValueError("API key cannot be blank or contain whitespace")
         return value
+
+    @model_validator(mode="after")
+    def require_credential(self) -> Self:
+        unauthenticated_ollama = self.protocol == "ollama_embedding" and self.local_endpoint
+        if self.api_key is None and not unauthenticated_ollama:
+            raise ValueError("This model connection needs an API key")
+        return self
+
+    def secret(self) -> str:
+        return self.api_key.get_secret_value() if self.api_key is not None else ""
 
 
 class ModelConnectionPatch(Contract):
@@ -100,7 +144,7 @@ class ModelConnection(Contract):
     id: UUID
     revision: int
     label: str
-    protocol: Literal["chat_completions", "dashscope"]
+    protocol: ModelProtocol
     base_url: str
     region: str
     local_endpoint: bool
@@ -109,6 +153,18 @@ class ModelConnection(Contract):
     credential_version: int
     credential_present: bool
     created_at: datetime
+    workspace_provider_id: str | None = None
+    workspace_operation: ModelOperation | None = None
+
+
+class CourseTokenRates(Contract):
+    """User-supplied prices per million tokens in one currency."""
+
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    input: float = Field(ge=0, allow_inf_nan=False)
+    output: float = Field(ge=0, allow_inf_nan=False)
+    read: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    write: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class ModelProfileParameters(Contract):
@@ -148,6 +204,19 @@ class ModelProfileInput(ModelProfileParameters):
         allowed = set(CHAT_ROLES) if self.operation == "chat" else {self.operation}
         if not set(self.roles) <= allowed:
             raise ValueError("Role and model operation do not match")
+        return self
+
+
+class WorkspaceModelInput(Contract):
+    provider_id: str = Field(min_length=3, max_length=256)
+    operation: ModelOperation
+    profile: ModelProfileParameters | None = None
+    allow_private_material: bool = False
+
+    @model_validator(mode="after")
+    def matching_operation(self) -> Self:
+        if self.profile and self.profile.operation != self.operation:
+            raise ValueError("Choose a model for this service")
         return self
 
 
@@ -275,6 +344,7 @@ class ModelConfiguration(Contract):
         ]
     ] = Field(default_factory=list)
     presets: list[ModelProviderPreset] = Field(default_factory=list)
+    protocols: list[ModelProtocolOption] = Field(default_factory=list)
 
 
 class ModelConnectionTestInput(Contract):
@@ -289,6 +359,53 @@ class ModelConnectionTest(Contract):
     profile_id: UUID
     status: Literal["queued", "dispatching", "succeeded", "failed", "unknown", "cancelled"]
     result: dict | None
+    error_code: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class WorkspaceModelTestInput(Contract):
+    profile_id: str = Field(min_length=1, max_length=256)
+    model_id: str = Field(min_length=1, max_length=256)
+    allow_billable: Literal[True]
+
+    @field_validator("allow_billable", mode="before")
+    @classmethod
+    def explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Explicit consent is required.")
+        return value
+
+
+ProbeObservation = Literal["observed", "unknown", "unsupported"]
+
+
+class WorkspaceModelTestCall(Contract):
+    id: UUID
+    stage: Literal["structured_output", "tool_selection", "tool_roundtrip"]
+    status: str
+    elapsed_seconds: float | None
+    usage: dict[str, int] | None
+    cost: float | None
+    currency: str | None
+
+
+class WorkspaceModelTestResult(Contract):
+    protocol: str
+    structured_output: ProbeObservation = "unknown"
+    streaming: ProbeObservation = "unknown"
+    tool_selection: ProbeObservation = "unknown"
+    tool_roundtrip: ProbeObservation = "unknown"
+    calls: list[WorkspaceModelTestCall] = Field(default_factory=list)
+
+
+class WorkspaceModelTest(Contract):
+    id: UUID
+    profile_id: str
+    model_id: str
+    current: bool
+    status: Literal["queued", "dispatching", "succeeded", "failed", "unknown", "cancelled"]
+    result: WorkspaceModelTestResult | None
     error_code: str | None
     created_at: datetime
     completed_at: datetime | None

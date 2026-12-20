@@ -79,7 +79,7 @@ class Runs:
 
     def admission_snapshot(self, actor_id, run_id):
         return self.connection.execute(
-            "SELECT actor_id,scope_id,input_ref,session_digest,policy_version,"
+            "SELECT id,actor_id,scope_id,input_ref,session_digest,policy_version,"
             "model_configuration_scope,tool_contracts FROM runtime.runs "
             "WHERE id=%s AND actor_id=%s", (run_id, actor_id),
         ).fetchone()
@@ -284,6 +284,66 @@ class Runs:
         ).fetchone()
         return StoredCall(**row) if row else None
 
+    def previous_course_journal(self, run, turn_id, phase, endpoint, manifest):
+        from leornian.agent_runtime.course_journal import JOURNAL_LAYOUT
+
+        binding = {key: manifest.get(key) for key in (
+            "focus", "plan_binding", "teaching_session", "sources", "model_binding",
+            "course_quote_policy_revision",
+        )}
+        return self.connection.execute(
+            "SELECT c.id, r.input_ref::text AS turn_id, "
+            "c.request - 'messages' - 'max_tokens' AS options, "
+            "(SELECT jsonb_agg(part ORDER BY pos) FROM jsonb_array_elements(c.request->'messages') "
+            "WITH ORDINALITY AS item(part,pos) "
+            "WHERE pos <= 2+(c.context_manifest->'course_journal'->>'frames')::int) AS messages "
+            "FROM runtime.runs r JOIN runtime.external_calls c ON c.run_id=r.id "
+            "WHERE r.actor_id=%s AND r.scope_id=%s AND r.input_ref=%s AND r.id<>%s "
+            "AND r.status='succeeded' AND c.status='result_recorded' AND c.applied "
+            "AND c.http_status=200 AND c.endpoint=%s AND c.context_manifest->>'course_phase'=%s "
+            "AND c.context_manifest->>'course_prompt_layout'=%s "
+            "AND NOT EXISTS (SELECT FROM jsonb_each(%s::jsonb) b "
+            "WHERE coalesce(c.context_manifest->b.key,'null'::jsonb) <> b.value) "
+            "ORDER BY c.created_at DESC LIMIT 1",
+            (run["actor_id"], run["scope_id"], turn_id, run["id"], endpoint, phase,
+             JOURNAL_LAYOUT, Jsonb(binding)),
+        ).fetchone()
+
+    def new_history_cut(self, actor_id, conversation_id, binding, turn_ids):
+        if not turn_ids:
+            return None
+        return self.connection.execute(
+            "SELECT r.input_ref::text AS turn_id,c.context_manifest->'teaching_checkpoint' "
+            "AS checkpoint FROM runtime.runs r JOIN runtime.external_calls c ON c.run_id=r.id "
+            "WHERE r.actor_id=%s AND r.scope_id=%s AND r.input_ref=ANY(%s::uuid[]) "
+            "AND r.status='succeeded' AND c.status='result_recorded' AND c.applied "
+            "AND c.http_status=200 AND c.context_manifest->'learning_memory'->'binding'=%s "
+            "AND c.context_manifest#>>'{conversation_history_compaction,reason}' "
+            "IN ('pressure','overflow') ORDER BY c.dispatched_at DESC,c.step DESC LIMIT 1",
+            (actor_id, conversation_id, turn_ids, Jsonb(binding)),
+        ).fetchone()
+
+    def course_history_boundary(self, run, binding, channel):
+        # A cutoff chosen for another model or context window is not a learner checkpoint.
+        row = self.connection.execute(
+            "SELECT c.context_manifest->'conversation_history_compaction' AS boundary "
+            "FROM runtime.runs r JOIN runtime.external_calls c ON c.run_id=r.id "
+            "WHERE r.actor_id=%s AND r.scope_id=%s "
+            "AND (r.id=%s OR c.dispatched_at<=%s) AND c.status='result_recorded' "
+            "AND c.http_status=200 AND c.context_manifest ? 'conversation_history_compaction' "
+            "AND c.context_manifest->'learning_memory'->'binding'=%s "
+            "AND c.endpoint=%s AND c.request->>'model'=%s "
+            "AND COALESCE(c.policy_snapshot#>>'{course_channel,protocol}',"
+            "split_part(c.request->>'_wire_protocol','.',1),'chat_completions')=%s "
+            "AND (c.policy_snapshot->>'context_window')::bigint IS NOT DISTINCT FROM %s::bigint "
+            "ORDER BY (c.context_manifest#>>'{conversation_history_compaction,completed_at}')"
+            "::timestamptz DESC,c.context_manifest#>>'{conversation_history_compaction,"
+            "through_turn_id}' DESC,c.dispatched_at DESC LIMIT 1",
+            (run["actor_id"], run["scope_id"], run["id"], run["created_at"],
+             Jsonb(binding), *channel),
+        ).fetchone()
+        return row["boundary"] if row else None
+
     def receipts(self, run_id):
         return self.connection.execute(
             "SELECT id,step,response_body FROM runtime.external_calls WHERE run_id=%s "
@@ -397,7 +457,7 @@ class Runs:
         self.connection.execute(
             "UPDATE runtime.external_calls SET status = %s, response_body = "
             "CASE WHEN request->>'content_purged'='true' THEN NULL ELSE %s END, http_status = %s, "
-            "provider_request_id = %s, usage = %s, finish_reason=%s, "
+            "provider_request_id = %s, usage = %s, model_timing = %s, finish_reason=%s, "
             "recorded_at = now(), error_code = NULL "
             "WHERE id = %s AND status IN ('dispatching', 'unknown')",
             (
@@ -406,6 +466,7 @@ class Runs:
                 receipt.http_status,
                 receipt.provider_request_id,
                 usage,
+                Jsonb(receipt.timing.model_dump(exclude_none=True)) if receipt.timing else None,
                 finish_reason,
                 call_id,
             ),
@@ -418,10 +479,29 @@ class Runs:
             "WHERE operation_ref=ANY(%s)", (operation_ids,),
         )
 
+    def runs_for_inputs(self, turn_ids):
+        rows = self.connection.execute(
+            "SELECT id FROM runtime.runs WHERE input_ref=ANY(%s)", (turn_ids,),
+        ).fetchall()
+        return [row["id"] for row in rows]
+
+    def observe_completion(self, run_id, call_id, operation):
+        self.connection.execute(
+            "UPDATE runtime.external_calls SET provider_completion_id=CASE WHEN "
+            "provider_completion_id IS NULL OR provider_completion_id=%s THEN %s ELSE '' END "
+            "WHERE id=%s AND run_id=%s AND status IN ('dispatching','unknown') AND "
+            "context_manifest ? 'model_binding' AND endpoint='https://api.openai.com/v1/chat/completions'",
+            (operation,operation,call_id,run_id),
+        )
+
     def forget_run_content(self, run_ids):
         self.connection.execute(
+            "UPDATE runtime.tool_invocations SET arguments='{}',result='{}' "
+            "WHERE run_id=ANY(%s) AND name='read_course_context'", (run_ids,),
+        )
+        self.connection.execute(
             "UPDATE runtime.external_calls SET request=jsonb_build_object("
-            "'model',request->'model','content_purged',true),response_body=NULL,"
+            "'model',request->'model','content_purged',true),response_body=NULL,provider_completion_id=NULL,"
             "context_manifest=jsonb_build_object('content_purged',true),"
             "status=CASE WHEN status='prepared' THEN 'not_sent' "
             "WHEN status='dispatching' THEN 'unknown' ELSE status END "
@@ -495,6 +575,18 @@ class Runs:
             (run_id,),
         ).fetchone()["count"]
 
+    def recalled_tool(self, actor_id, run_id, provider_id):
+        rows = self.connection.execute(
+            "SELECT t.name,t.arguments,t.result,msg->>'content' AS original "
+            "FROM runtime.tool_invocations t "
+            "JOIN runtime.runs r ON r.id=t.run_id "
+            "CROSS JOIN LATERAL jsonb_array_elements(r.messages) msg "
+            "WHERE msg->>'role'='tool' AND msg->>'tool_call_id'=t.provider_tool_id "
+            "AND r.actor_id=%s AND t.run_id=%s AND t.provider_tool_id=%s LIMIT 2",
+            (actor_id, run_id, provider_id),
+        ).fetchall()
+        return rows[0] if len(rows) == 1 else None
+
     def tool_outputs(self, run_id, name):
         return [
             row["result"] for row in self.connection.execute(
@@ -518,7 +610,7 @@ class Runs:
                 "SELECT t.id,t.run_id,t.name,t.contract_version,t.outcome,"
                 "t.duration_ms,t.created_at "
                 "FROM runtime.tool_invocations t JOIN runtime.runs r ON r.id=t.run_id "
-                "WHERE r.actor_id=%s "
+                "WHERE r.actor_id=%s AND t.name NOT IN ('context_compact','read_course_context') "
                 + ("AND r.id=%s " if run_id else "")
                 + "ORDER BY t.created_at DESC,t.id DESC LIMIT 100",
                 (actor_id, *((run_id,) if run_id else ())),

@@ -1,6 +1,7 @@
 from typing import Literal
 
 ErrorCode = Literal[
+    "invalid_request",
     "unauthorized",
     "not_found",
     "idempotency_conflict",
@@ -35,6 +36,8 @@ ErrorCode = Literal[
     "material_parser_timeout",
     "material_parser_limit",
     "material_parser_unavailable",
+    "material_retriever_unavailable",
+    "material_retriever_failed",
     "source_encoding_unsupported",
     "source_encoding_invalid",
     "source_redirect_limit",

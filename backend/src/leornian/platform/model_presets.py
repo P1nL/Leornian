@@ -11,7 +11,8 @@ from leornian.platform.model_contracts import (
 PRESETS = {
     "deepseek": {
         "label": "DeepSeek",
-        "protocol": "chat_completions",
+        "protocol": "openai_responses",
+        "legacy_protocols": ("chat_completions",),
         "base_url": "https://api.deepseek.com",
         "region": "global",
         "api_key_url": "https://platform.deepseek.com/api_keys",
@@ -67,6 +68,10 @@ PRESETS = {
         ],
     },
 }
+
+
+def matches_preset_protocol(preset, protocol):
+    return protocol == preset["protocol"] or protocol in preset.get("legacy_protocols", ())
 
 
 def provider_presets():

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from leornian.platform.model_contracts import ChatProtocol
 from leornian.shared_kernel.contracts import Contract
 
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "blocked_unknown"]
@@ -33,6 +34,9 @@ class RoleSpec(Contract):
     json_output: bool = False
     output_multiplier: int = 1
     optional_history: list[list[dict[str, Any]]] = []
+    shared_instructions: tuple[str, ...] = ()
+    course_turn_instruction: str = ""
+    course_learner_inputs: int = 1
     context_manifest: dict[str, Any] = {}
 
 
@@ -70,7 +74,9 @@ class TurnAccepted(Contract):
 class ModelAvailability(Contract):
     ready: bool
     reason: Literal["ready", "not_configured"]
-    protocol: Literal["chat_completions"] = "chat_completions"
+    protocol: ChatProtocol = "chat_completions"
+    profile_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    model_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Lease(Contract):
@@ -104,10 +110,18 @@ class StoredCall(Contract):
     context_manifest: dict[str, Any] = {}
 
 
+class ModelCallTiming(Contract):
+    duration_seconds: float = Field(ge=0)
+    ttft_seconds: float | None = Field(default=None, ge=0)
+    generation_seconds: float | None = Field(default=None, gt=0)
+
+
 class Receipt(Contract):
     body: str
     http_status: int
     provider_request_id: str | None = None
+    timing: ModelCallTiming | None = None
+    response_streamed: bool | None = None
 
 
 class EmptyToolArguments(Contract):

@@ -26,9 +26,9 @@ _CREDENTIAL = re.compile(
 
 
 class VisibleThinking:
-    def __init__(self, publish, *, secret="", messages=()):
+    def __init__(self, publish, *, secret="", messages=(), extra_secrets=()):
         self.publish = publish
-        self.secret = secret
+        self.secrets = (secret, *extra_secrets)
         self.private = [
             line.strip()
             for message in messages
@@ -70,7 +70,8 @@ class VisibleThinking:
             return
         if any(fragment in text or text in fragment for fragment in self.private):
             return
-        text = redact_credential(text, self.secret)
+        for secret in self.secrets:
+            text = redact_credential(text, secret)
         text = _CREDENTIAL.sub("[leornian-redacted-credential]", text)
         self.ready += text + ("\n" if text.endswith((".", "!", "?", "。", "！", "？")) else " ")
 

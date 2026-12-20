@@ -4,6 +4,12 @@ import math
 
 from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.platform.model_probes import MaterialProbeGateway
+from leornian.vendor.deeptutor.embedding_wire import (
+    embedding_batch_limit,
+    embedding_inputs,
+    embedding_payload,
+    embedding_vectors,
+)
 
 
 class MaterialModelGateway(MaterialProbeGateway):
@@ -12,21 +18,10 @@ class MaterialModelGateway(MaterialProbeGateway):
     def request(self, *, texts=None, query=None, image=None, text_type="document"):
         config = self.configuration
         if config.operation == "embedding":
-            if not texts or len(texts) > 10 or any(not t or len(t) > 4000 for t in texts):
+            limit = embedding_batch_limit(config.protocol, config.model)
+            if not texts or len(texts) > limit or any(not t or len(t) > 4000 for t in texts):
                 raise ModelProtocolError("material_batch_requires_split")
-            if config.protocol == "dashscope":
-                wire = {
-                    "model": config.model,
-                    "input": {"texts": texts},
-                    "parameters": {"dimension": config.dimensions, "text_type": text_type},
-                }
-            else:
-                wire = {
-                    "model": config.model,
-                    "input": texts,
-                    "dimensions": config.dimensions,
-                    "encoding_format": "float",
-                }
+            wire = embedding_payload(config, texts, text_type)
         elif config.operation == "rerank":
             if not texts or not query or len(texts) > 80:
                 raise ModelProtocolError("material_batch_requires_split")
@@ -35,6 +30,8 @@ class MaterialModelGateway(MaterialProbeGateway):
                 "input": {"query": query, "documents": texts},
                 "parameters": {"top_n": len(texts), "return_documents": False},
             }
+            if config.protocol == "cohere_v2":
+                wire = {"model":config.model,"query":query,"documents":texts,"top_n":len(texts)}
         else:
             if not image or len(image) > 8_000_000:
                 raise ModelProtocolError("material_image_requires_split")
@@ -77,33 +74,17 @@ class MaterialModelGateway(MaterialProbeGateway):
         try:
             data = json.loads(body)
             if self.configuration.operation == "embedding":
-                native = self.configuration.protocol == "dashscope"
-                entries = data["output"]["embeddings"] if native else data["data"]
-                count = len(request["input"]["texts"] if native else request["input"])
-                field = "text_index" if native else "index"
-                indices = [e[field] for e in entries]
-                if (
-                    len(entries) != count
-                    or any(type(i) is not int for i in indices)
-                    or set(indices) != set(range(count))
-                ):
-                    raise ValueError("incomplete_embeddings")
-                vectors = [entry["embedding"] for entry in sorted(entries, key=lambda e: e[field])]
-                for vector in vectors:
-                    if (
-                        not isinstance(vector, list)
-                        or len(vector) != self.configuration.dimensions
-                        or any(type(v) not in {int, float} or not math.isfinite(v) for v in vector)
-                        or not any(vector)
-                        or not math.isfinite(math.hypot(*vector))
-                    ):
-                        raise ValueError("invalid_embedding")
-                return vectors
+                return embedding_vectors(
+                    self.configuration, data,
+                    expected=len(embedding_inputs(self.configuration, request)),
+                )
             if self.configuration.operation == "rerank":
-                entries = data["output"]["results"]
+                cohere=self.configuration.protocol=="cohere_v2"
+                entries = (data if cohere else data["output"])["results"]
+                original=(request if cohere else request["input"])["documents"]
                 indices = [e["index"] for e in entries]
                 if (
-                    len(entries) != len(request["input"]["documents"])
+                    len(entries) != len(original)
                     or any(type(i) is not int for i in indices)
                     or set(indices) != set(range(len(entries)))
                     or any(
@@ -118,13 +99,14 @@ class MaterialModelGateway(MaterialProbeGateway):
                     e["index"]
                     for e in sorted(entries, key=lambda e: (-e["relevance_score"], e["index"]))
                 ]
-            choices = data["choices"]
+            choices = self.ocr_choices(data)
             message = choices[0]["message"]
             text = message["content"]
             if (
                 len(choices) != 1
                 or choices[0].get("finish_reason") != "stop"
                 or message.get("tool_calls")
+                or message.get("refusal")
                 or not isinstance(text, str)
                 or not text.strip()
                 or len(text.encode()) > 2_000_000

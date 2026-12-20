@@ -106,6 +106,22 @@ def test_configuration_needs_explicit_enablement_and_secure_endpoint():
     )
 
 
+@pytest.mark.parametrize(("protocol", "host", "include_usage"), [
+    ("chat_completions", "api.deepseek.com", True),
+    ("chat_completions", "api.openai.com", True),
+    ("dashscope", "compatible.invalid", True),
+    ("chat_completions", "custom.invalid", False),
+    ("openai_responses", "api.openai.com", False),
+])
+def test_stream_usage_options_only_for_known_chat_dialects(protocol, host, include_usage):
+    gateway = ChatCompletionsGateway(Settings(
+        model_enabled=True, model_name="fixture", model_api_key="offline",
+        model_base_url=f"https://{host}/v1", model_protocol=protocol,
+    ))
+    request = gateway.request([], require_tool=False, allowed_tools=())
+    assert request.get("stream_options") == ({"include_usage": True} if include_usage else None)
+
+
 def test_deepseek_forced_tools_require_explicit_non_thinking_configuration():
     settings = Settings(
         model_enabled=True,
@@ -160,9 +176,12 @@ def test_stage_thinking_override_is_frozen_in_policy_and_does_not_change_legacy_
 
 
 @pytest.mark.parametrize("stage,manifest", [
+    ("delivery_review.v1", {"route_discussion": 1}),
     ("material_check.v1", {}), ("delivery_review.v1", {"review_scope": "operation_impact"}),
+    ("delivery_review.v1", {"review_scope": "full", "review_tier": "routine",
+                            "scope_with_author_v1": True}),
 ])
-def test_scoped_deepseek_checks_use_low_effort_without_lowering_capacity(stage, manifest):
+def test_scoped_checks_keep_configured_thinking_and_capacity_by_default(stage, manifest):
     settings = Settings(
         model_enabled=True, model_base_url="https://api.deepseek.com",
         model_name="deepseek-flash", model_api_key="owned-secret", model_thinking="enabled",
@@ -176,7 +195,7 @@ def test_scoped_deepseek_checks_use_low_effort_without_lowering_capacity(stage, 
         require_tool=False, allowed_tools=(), json_output=True, policy=policy,
     )
     assert wire["thinking"] == {"type": "enabled"}
-    assert wire["reasoning_effort"] == policy["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in wire and "reasoning_effort" not in policy
     assert wire["max_tokens"] == policy["model_max_output_tokens"] == 393216
     assert "reasoning_effort" not in resolve_policy(
         settings, RoleSpec(policy_version="planner.v1", messages=[]), capability,
@@ -190,10 +209,83 @@ def test_scoped_deepseek_checks_use_low_effort_without_lowering_capacity(stage, 
     assert "reasoning_effort" not in resolve_policy(
         replace(settings, model_thinking="disabled"), role, capability,
     )
-    legacy = {key: value for key, value in policy.items() if key != "reasoning_effort"}
-    assert "reasoning_effort" not in gateway.request(
-        role.messages, require_tool=False, allowed_tools=(), policy=legacy,
+    frozen = {**policy, "reasoning_effort": "low"}
+    assert gateway.request(
+        role.messages, require_tool=False, allowed_tools=(), policy=frozen,
+    )["reasoning_effort"] == "low"
+
+
+@pytest.mark.parametrize("stage,flag", [
+    ("planner.v1", "planning_aligned_review"),
+    ("delivery_review.v1", "relation_only_review"),
+])
+def test_aligned_effort_requires_an_explicit_adaptive_selection(stage, flag):
+    settings = Settings(
+        model_protocol="openai_responses", model_base_url="https://api.deepseek.com",
+        model_name="deepseek-flash", model_thinking="enabled", model_stage_thinking="{}",
     )
+    role = RoleSpec(policy_version=stage, messages=[], context_manifest={flag: True})
+    capability = {"context_window": 128000, "max_output_tokens": 32768}
+    for configured, effort in (
+        (settings, None), (replace(settings, model_reasoning_effort="high"), "high"),
+        (replace(settings, model_reasoning_effort="adaptive"), "low"),
+        (replace(settings, model_protocol="chat_completions"), None),
+        (replace(settings, model_name="deepseek-v4-pro"), None),
+        (replace(settings, model_base_url="https://proxy.invalid"), None),
+        (replace(settings, model_reasoning_effort="adaptive",
+                 model_stage_thinking=json.dumps({stage: "enabled"})), None),
+        (replace(settings, model_reasoning_effort="adaptive",
+                 model_stage_thinking='{"delivery_review.v1":"enabled"}'), None),
+    ):
+        policy = resolve_policy(configured, role, capability)
+        assert policy["thinking"] == "enabled" and policy.get("reasoning_effort") == effort
+    role.context_manifest.clear()
+    assert "reasoning_effort" not in resolve_policy(settings, role, capability)
+
+
+def test_adaptive_effort_needs_an_eligible_stage_and_an_opted_in_channel():
+    settings = Settings(
+        model_protocol="openai_responses", model_base_url="https://relay.invalid/v1",
+        model_name="other-model", model_thinking="enabled", model_stage_thinking="{}",
+    )
+    capability = {"context_window": 128000, "max_output_tokens": 32768}
+    role = RoleSpec(messages=[], context_manifest={"course_effort": "routine"})
+    assert "reasoning_effort" not in resolve_policy(settings, role, capability)
+    automatic = replace(settings, model_reasoning_effort="adaptive")
+    assert resolve_policy(automatic, role, capability)["reasoning_effort"] == "low"
+    role.context_manifest.clear()
+    assert "reasoning_effort" not in resolve_policy(automatic, role, capability)
+    role = RoleSpec(
+        policy_version="item_author.v1", messages=[],
+        context_manifest={"item_prompt_layout": "item-prefix.v8", "item_kind": "python_io"},
+    )
+    assert "reasoning_effort" not in resolve_policy(automatic, role, capability)
+    role.context_manifest["item_kind"] = "choice"
+    assert resolve_policy(automatic, role, capability)["reasoning_effort"] == "low"
+    assert resolve_policy(replace(automatic, model_reasoning_effort="high"), role,
+                          capability)["reasoning_effort"] == "high"
+
+
+def test_inline_scope_review_preserves_deep_review_and_explicit_effort():
+    settings = Settings(model_base_url="https://api.deepseek.com", model_name="deepseek-flash",
+                        model_thinking="enabled", model_stage_thinking="{}")
+    capability = {"context_window": 128000, "max_output_tokens": 32768}
+    role = RoleSpec(policy_version="delivery_review.v1", messages=[], context_manifest={
+        "review_scope": "full", "review_tier": "routine", "scope_with_author_v1": True,
+    })
+    assert resolve_policy(replace(settings, model_reasoning_effort="high"), role, capability)[
+        "reasoning_effort"
+    ] == "high"
+    override = replace(settings, model_stage_thinking='{"delivery_review.v1":"enabled"}')
+    assert "reasoning_effort" not in resolve_policy(override, role, capability)
+    for tier in ("routine", "deep"):
+        role.context_manifest["review_tier"] = tier
+        policy = resolve_policy(settings, role, capability)
+        assert policy["thinking"] == "enabled"
+        assert "reasoning_effort" not in policy
+        opted_in = resolve_policy(replace(settings, model_reasoning_effort="adaptive"),
+                                  role, capability)
+        assert opted_in.get("reasoning_effort") == ("low" if tier == "routine" else None)
 
 
 @pytest.mark.parametrize(
