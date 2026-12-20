@@ -4,10 +4,68 @@ import json
 import re
 from copy import deepcopy
 from itertools import pairwise
+from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
-from leornian.modules.tutor.interaction_contracts import LearningReply, PacedLearningReply
+from leornian.modules.tutor.interaction_contracts import (
+    LearningReply,
+    PacedLearningReply,
+    ScopeChoiceError,
+)
+from leornian.modules.tutor.teaching_skills import ReportedHelp
+
+INLINE_HANDOFFS = ("can_continue", "wait_for_reply", "by_scope", "finish_requested", "uncertain")
+
+
+def expand_inline_handoff(choice, draft, *, reply_envelope=False):
+    if not isinstance(choice, dict) or "handoff" not in choice:
+        return
+    handoff = choice.pop("handoff")
+    if handoff not in INLINE_HANDOFFS or "finish_intent" in choice or "pacing" in draft:
+        raise ScopeChoiceError("handoff", "Choose one handoff without finish_intent or pacing.")
+    resume = choice.pop("resume_at", "")
+    if not isinstance(resume, str) or len(resume) > 240:
+        raise ScopeChoiceError("resume_at", "Use a breadcrumb of at most 240 characters.")
+    if handoff in {"finish_requested", "uncertain"}:
+        choice["finish_intent"] = handoff
+        return
+    choice["finish_intent"] = "continue"
+    if handoff == "by_scope":
+        if resume:
+            draft["pacing"] = {"resume_at": resume}
+        return
+    if choice.get("surface", "conversation") != "conversation" or choice.get("wrap_up_request"):
+        raise ScopeChoiceError("handoff", "Only ordinary conversation sets a non-closing handoff.")
+    interaction = draft.get("interaction")
+    if (reply_envelope and handoff == "can_continue" and isinstance(interaction, dict)
+            and interaction.get("type") == "composer"):
+        raise ScopeChoiceError(
+            "handoff", "Omit interaction for an explanation. A composer question needs "
+            "wait_for_reply, never can_continue.",
+        )
+    draft["pacing"] = {"next_step": handoff, "resume_at": resume}
+
+
+class NodeTeachingDraft(PacedLearningReply):
+    review_reason: Literal["conflicting_evidence", "complex_code", "uncertain"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+
+
+class SkillTeachingDraft(NodeTeachingDraft):
+    reported_help: ReportedHelp | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def split_review_request(candidate, *, author_evidence=None):
+    data = json.loads(candidate)
+    reason = data.pop("review_reason", None)
+    reported = data.pop("reported_help", None)
+    if reported and author_evidence is not None:
+        author_evidence["reported_help"] = reported
+    if reason or reported:
+        candidate = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return candidate, reason
 
 
 class MissingHandoff(ValueError):
@@ -36,6 +94,25 @@ def unique_fields(pairs):
     return data
 
 
+def inline_draft(content, *, recover_format=False):
+    try:
+        draft = json.loads(content, object_pairs_hook=unique_fields)
+    except json.JSONDecodeError as error:
+        if (not recover_format or error.msg != "Extra data"
+                or content[error.pos:].strip() != "}"):
+            raise
+        # Parse the complete object again with the same duplicate-key rejection.
+        draft = json.loads(content[:error.pos], object_pairs_hook=unique_fields)
+    if recover_format and isinstance(draft, dict) and "wrap_up_request" in draft:
+        choice = draft.get("scope_choice")
+        if isinstance(choice, dict) and choice.get("handoff") == "finish_requested":
+            if "wrap_up_request" in choice:
+                raise ValueError("The reply contains two finish quotes.")
+            # check_finish still requires this exact quote in the latest learner message.
+            choice["wrap_up_request"] = draft.pop("wrap_up_request")
+    return draft
+
+
 OPERATION_TARGET = "candidate.text.operation:"
 
 
@@ -45,6 +122,91 @@ def pending_operations(task):
         if repair and repair["candidate_call_id"] == str(task.get("candidate_call_id")):
             return repair
     return None
+
+
+def pending_text_repair(task):
+    if task.get("issues"):
+        repair = task["issues"][0].get("text_repair")
+        if repair and repair["candidate_call_id"] == str(task.get("candidate_call_id")):
+            return repair
+    return None
+
+
+def removed_extra_paragraph(task, candidate):
+    repair = pending_text_repair(task)
+    if not repair or not set(repair["failed_checks"]) <= {
+        "pacing_checks", "teaching_turn_checks", "teaching_intent",
+    }:
+        return None
+    previous = json.loads(task["candidate"])
+    revised = json.loads(candidate)
+    original = previous.pop("text")
+    kept = revised.pop("text")
+    if (previous != revised or revised["interaction"]["type"] != "none"
+            or not original.startswith(kept + "\n\n") or "```" in original):
+        return None
+    return {**repair, "removed_suffix": original[len(kept):]}
+
+
+def stalled_text_revision(task, issues):
+    if task["repair_strategy"] != "redesign" or task["revision"] < 3:
+        return False
+
+    def defects(items):
+        return {(item["code"], item["target_ref"], item["evidence_ref"]) for item in items
+                if item.get("target_ref") == "candidate.text" and item.get("evidence_ref")}
+
+    repeated = defects(issues)
+    text = json.loads(task["candidate"])["text"]
+    return bool(repeated and repeated == defects(task["issues"])
+                and len(repeated) == len(issues) == len(task["issues"])
+                and all(quote in text for _, _, quote in repeated))
+
+
+def reply_contract(scope, text_repair, *, explicit_pacing=False):
+    if not scope:
+        return "Return scope_choice and text together; add pacing only for ordinary conversation."
+    if text_repair:
+        return 'Replace only the reply text: {"text":"…"}. All other fields are locked.'
+    if scope_sets_handoff(scope, v2=True):
+        return 'Return {"text":"…"} only. The host supplies the handoff.'
+    if explicit_pacing:
+        return (
+            'Return {"text":"…","pacing":{"next_step":"wait_for_reply","resume_at":"…"}}. '
+            'Use can_continue if more teaching is needed now. Include interaction only for '
+            'a real question. The scope is settled. Omit scope_choice.'
+        )
+    return "Return text and pacing; interaction only for an actual question. No scope fields."
+
+
+def reusable_draft(pending, scope, admission):
+    draft = pending.get("draft")
+    choice = pending["choice"]
+    actual = scope.get("debug_help") or {}
+    if (not draft or not admission["relation_confirmed"]
+            or scope["surface"] not in {"quiet", "conversation"}
+            or choice.get("debug_default_change") or actual.get("set_default")
+            or admission["default_allowed"]
+            or "condition_match_unconfirmed" in admission["reasons"]
+            or choice.get("wrap_up_request") or choice.get("practice_choice")
+            or choice["debug_context"]["relation"] != scope["debug_context"]["relation"]):
+        return False
+    request = choice.get("help_request") or {}
+    mode = request.get("mode") or (choice.get("debug_help") or {}).get("fallback")
+    if choice["surface"] != scope["surface"] and not (
+        choice["surface"] == "conversation" and scope["surface"] == "quiet"
+        and request.get("mode") == "hint" and draft.keys() == {"text"}
+    ):
+        return False
+    interaction = draft.get("interaction", {})
+    pacing = draft.get("pacing", {})
+    return (
+        mode == actual.get("mode")
+        and (not request or request["quote"] == actual.get("quote"))
+        and isinstance(interaction, dict) and interaction.get("type", "none") == "none"
+        and isinstance(pacing, dict) and not pacing.get("check_topic")
+        and pacing.get("next_step", "wait_for_reply") == "wait_for_reply"
+    )
 
 
 def operation_quotes(candidate, issues):
@@ -80,10 +242,43 @@ def revise_operations(candidate, quotes, content):
     return assemble({**reply, "text": text}, paced="pacing" in reply), replacements
 
 
-def assemble(draft, *, paced, required_handle=None):
+def scope_sets_handoff(scope, *, v2):
+    return bool(scope.get("wrap_up_request")) or scope.get("surface") == "quiet" or (
+        v2 and scope.get("surface") == "conversation"
+        and (scope.get("debug_help") or {}).get("mode") == "example"
+    )
+
+
+def assemble(draft, *, paced, required_handle=None, scope=None, scope_v2=False, adaptive=False,
+             skill=False):
     data = deepcopy(draft)
     if required_handle:
         data.setdefault("interaction", {"type": "artifact", "exact_handle": required_handle})
+    if scope:
+        # The author owns the text. The separately decided scope owns preference evidence
+        # and the handoff for a turn that gives the learner the floor.
+        data.pop("debug_help", None)
+        if scope.get("debug_help"):
+            data["debug_help"] = scope["debug_help"]
+        pacing = data.get("pacing")
+        if isinstance(pacing, dict):
+            pacing.pop("practice_choice", None)
+        if scope_sets_handoff(scope, v2=scope_v2):
+            data["pacing"] = {"next_step": "wrap_up", "resume_at": ""} if scope.get(
+                "wrap_up_request",
+            ) else {
+                "resume_at": pacing.get("resume_at", "") if isinstance(pacing, dict) else "",
+                "next_step": "wait_for_reply",
+            }
+            data["interaction"] = {"type": "none"}
+        elif scope["surface"] != "activity":
+            data.setdefault("interaction", {"type": "none"})
+            interaction = data["interaction"]
+            if (isinstance(interaction, dict) and interaction.get("type") == "artifact") or (
+                scope["surface"] == "conversation"
+                and isinstance(pacing, dict) and pacing.get("next_step") == "wait_for_action"
+            ):
+                raise ValueError("The decided scope does not allow a new activity or action.")
     interaction = data.get("interaction")
     pacing = data.get("pacing")
     if isinstance(interaction, dict):
@@ -98,11 +293,15 @@ def assemble(draft, *, paced, required_handle=None):
         if paced and step and isinstance(pacing, dict):
             pacing.setdefault("next_step", step)
     if paced and isinstance(pacing, dict):
+        if scope and scope.get("practice_choice"):
+            pacing["practice_choice"] = scope["practice_choice"]
         if pacing.get("next_step") in ("can_continue", "wrap_up"):
             data.setdefault("interaction", {"type": "none"})
         if pacing.get("next_step") == "wrap_up":
             pacing.setdefault("resume_at", "")
-    contract = PacedLearningReply if paced else LearningReply
+    contract = (NodeTeachingDraft if adaptive else PacedLearningReply) if paced else LearningReply
+    if skill:
+        contract = SkillTeachingDraft
     try:
         validated = contract.model_validate_json(json.dumps(data), strict=True)
         return validated.model_copy(update={"text": data["text"]}).model_dump_json()
@@ -145,40 +344,92 @@ def merge_handoff(issue, content):
 def node_candidate(task, content):
     paced = bool(task["context_manifest"].get("node_pacing"))
     required_handle = task["context_manifest"].get("required_learning_handle")
+    options = {"paced": paced, "required_handle": required_handle,
+               "scope": task["context_manifest"].get("turn_scope"),
+               "scope_v2": task["context_manifest"].get("turn_scope_v2", False),
+               "skill": bool(task["context_manifest"].get("teaching_skill")),
+               "adaptive": task["context_manifest"].get("node_routing_v1", False)}
     issue = pending_handoff(task)
     if issue:
-        return assemble(merge_handoff(issue, content), paced=paced, required_handle=required_handle)
+        return assemble(merge_handoff(issue, content), **options)
     text = content.strip()
+    fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", text, re.S | re.I)
+    if pending_text_repair(task):
+        if fenced and task["context_manifest"].get("course_literal_guard"):
+            content = fenced[1]
+        patch = json.loads(content, object_pairs_hook=unique_fields)
+        if not isinstance(patch, dict) or patch.keys() != {"text"}:
+            raise ValueError("A text repair may replace only text.")
+        return assemble({**json.loads(task["candidate"]), **patch}, **options)
     if not text:
         raise ValueError("The learner-facing explanation is missing.")
-    fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", text, re.S | re.I)
     try:
         data = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique_fields)
     except json.JSONDecodeError:
         data = None
-    if fenced and isinstance(data, dict) and data.keys() == {"text"}:
+    if (task["context_manifest"].get("text_delivery_v2") and options["scope"]
+            and options["scope"]["surface"] in {"quiet", "conversation"}
+            and isinstance(data, dict)):
+        if not data.keys() & {"text", "fragment"}:
+            raise ValueError("Expected the answer, not another scope decision.")
+        # A continued author may still put an ordinary text handoff in the inline envelope.
+        # Recover only pacing. The admitted scope retains all decisions and preferences.
+        inline = data.get("scope_choice")
+        if (task["context_manifest"].get("course_node_references")
+                and not scope_sets_handoff(options["scope"], v2=options["scope_v2"])
+                and "text" in data and "pacing" not in data and isinstance(inline, dict)
+                and inline.get("handoff") in ("wait_for_reply", "can_continue")):
+            try:
+                expand_inline_handoff(dict(inline), data, reply_envelope=True)
+            except ScopeChoiceError:
+                pass  # Conflicting fields still require a valid handoff.
+        for key in ("scope_choice", "turn_scope", "surface", "debug_context", "observation",
+                    "help_request", "debug_default_change", "preference_evidence",
+                    "matched_condition_id", "practice_choice", "wrap_up_request"):
+            data.pop(key, None)
+        if task["context_manifest"].get("node_delivery_v3"):
+            data.pop("finish_intent", None)
+            pacing = data.get("pacing")
+            if (not options["scope"].get("wrap_up_request") and isinstance(pacing, dict)
+                    and pacing.get("next_step") == "wrap_up"):
+                data["pacing"] = {"next_step": "wait_for_reply", "resume_at": ""}
+    if fenced and isinstance(data, dict) and data.keys() == {"text"} and not scope_sets_handoff(
+        options["scope"] or {}, v2=options["scope_v2"],
+    ):
         data = None
     if isinstance(data, dict) and data.keys() & {"fragment", "complete"}:
         if not {"fragment", "complete"} <= data.keys():
             raise ValueError("Incomplete fragment envelope.")
         part = data["fragment"]
+        final_fields = {"pacing", "interaction", "debug_help"}
+        if options["adaptive"]:
+            final_fields.add("review_reason")
+        if options["skill"]:
+            final_fields.add("reported_help")
         if (type(data["complete"]) is not bool or not isinstance(part, dict)
             or set(part) != {"text"} or not isinstance(part["text"], str)
             or not part["text"].strip() or part in task["fragments"]
-            or data.keys() - {"fragment", "complete", "pacing", "interaction"}):
+            or data.keys() - {"fragment", "complete"} - final_fields):
             raise ValueError("Invalid teaching fragment.")
         fragments = [*task["fragments"], part]
         if not data["complete"]:
-            if "interaction" in data or "pacing" in data:
+            if data.keys() & final_fields:
                 raise ValueError("Only the final fragment may choose a handoff.")
             return fragments
         text = "\n\n".join(item["text"] for item in fragments)
-        data = {key: value for key, value in data.items() if key in {"pacing", "interaction"}}
+        data = {key: value for key, value in data.items() if key in final_fields}
         data["text"] = text
     elif task["fragments"]:
         raise ValueError("Finish the remaining text in an explicit final fragment.")
     if isinstance(data, dict) and data.keys() & {"text", "interaction", "pacing"}:
-        return assemble(data, paced=paced, required_handle=required_handle)
+        return assemble(data, **options)
+    if (task["context_manifest"].get("course_activity_focus")
+            and (options["scope"] or {}).get("surface") == "activity"
+            and isinstance(data, dict)
+            and data.keys() & {"artifact", "activity_kind", "exact_handle", "definition",
+                               "demo_components", "components", "command_key"}):
+        # A proposed tool payload is not prose to freeze for handoff-only repair.
+        raise ValueError("Use the activity tool or return a reply selecting a real handle.")
     decoder = json.JSONDecoder()
     for match in re.finditer(r'\{\s*"(?:text|interaction|pacing|fragment|complete)"\s*:', text):
         try:
@@ -195,5 +446,5 @@ def node_candidate(task, content):
         ):
             raise ValueError("Ambiguous reply envelope; revise the content as one complete reply.")
     if paced or required_handle:
-        return assemble({"text": content}, paced=paced, required_handle=required_handle)
+        return assemble({"text": content}, **options)
     return content

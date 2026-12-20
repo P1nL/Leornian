@@ -72,10 +72,12 @@ class TeachingIntents:
              *((anchor["created_at"], anchor["id"]) if anchor else ()), limit),
         ).fetchall()
 
-    def pending(self, limit=20):
+    def pending(self, limit=20, *, intent_id=None):
         return self.connection.execute(
             "SELECT * FROM tutor.teaching_intents WHERE state='pending' AND next_check_at<=now() "
-            "ORDER BY next_check_at,priority,created_at,id LIMIT %s", (limit,),
+            + ("AND id=%s " if intent_id is not None else "")
+            + "ORDER BY next_check_at,priority,created_at,id LIMIT %s",
+            (intent_id, limit) if intent_id is not None else (limit,),
         ).fetchall()
 
     def first(self, conversation_id):

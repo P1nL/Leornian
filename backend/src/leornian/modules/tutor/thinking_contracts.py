@@ -18,3 +18,6 @@ class ThinkingStep(Contract):
     completed_at: datetime | None = None
     duration_ms: int | None = Field(default=None, ge=0)
     tool_name: str | None = None
+    material_demand_id: UUID | None = Field(
+        default_factory=lambda: None, exclude_if=lambda value: value is None,
+    )

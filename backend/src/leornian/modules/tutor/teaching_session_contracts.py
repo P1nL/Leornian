@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import Field
 
 from leornian.modules.tutor.composition_v2_contracts import PresentationCapabilities
-from leornian.modules.tutor.contracts import TeachingFocus
+from leornian.modules.tutor.contracts import CourseModelSelection, ResponseLanguage, TeachingFocus
 from leornian.modules.tutor.interaction_contracts import NextSpeaker
 from leornian.shared_kernel.contracts import Contract
 
@@ -16,6 +16,8 @@ class NodeWindow(Contract):
 
 
 class ContinueNode(Contract):
+    llm_selection: CourseModelSelection | None = Field(default=None, exclude_if=lambda v: v is None)
+    response_language: ResponseLanguage | None = Field(default=None, exclude_if=lambda v: v is None)
     expected_session_revision: int = Field(ge=1)
     focus: TeachingFocus
     after_turn_id: UUID | None

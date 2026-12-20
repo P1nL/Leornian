@@ -3,10 +3,11 @@
 from typing import Literal
 from uuid import UUID
 
-from leornian.modules.execution.contracts import ProgramEnvironment
-from leornian.modules.item_bank.contracts import ResponsePracticeFormats
-from leornian.shared_kernel.contracts import Contract
 from pydantic import Field, model_validator
+
+from leornian.modules.execution.contracts import ProgramEnvironment
+from leornian.modules.item_bank.contracts import PracticeTarget, ResponsePracticeFormats
+from leornian.shared_kernel.contracts import Contract
 
 
 class RequestPracticeSupply(Contract):
@@ -14,6 +15,7 @@ class RequestPracticeSupply(Contract):
     kind: Literal["choice", "python_io", "response"]
     instruction: str = Field(min_length=1, max_length=2000, pattern=r"\S")
     response_formats: ResponsePracticeFormats | None = None
+    target: PracticeTarget | None = None
 
     @model_validator(mode="after")
     def exact_format_request(self):
@@ -31,6 +33,7 @@ class RequestProgramSupply(Contract):
     kind: Literal["sql_query", "python_project", "project_stdio", "web_project", "http_project"]
     instruction: str = Field(min_length=1, max_length=2000, pattern=r"\S")
     program_environment: ProgramEnvironment
+    target: PracticeTarget | None = None
 
     @model_validator(mode="after")
     def matching_environment(self):
@@ -44,11 +47,25 @@ class RequestProgramSupply(Contract):
         return self
 
 
-class QueuedPracticeSupply(Contract):
-    status: Literal["accepted"] = "accepted"
-    task_id: UUID
+class PracticeSource(Contract):
     pack_id: UUID
+    slot: Literal["practice_1", "practice_2"]
+
+
+class QueuedPracticeSupply(Contract):
+    status: Literal["accepted", "available"] = "accepted"
+    task_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    pack_id: UUID
+    sources: list[PracticeSource] = Field(default_factory=list, exclude_if=lambda value: not value)
     message: str
+
+    @model_validator(mode="after")
+    def exact_receipt(self):
+        if (self.status == "accepted") != bool(self.task_id) or (
+            self.status == "available"
+        ) != bool(self.sources):
+            raise ValueError("Supply requires either a task or published sources.")
+        return self
 
 
 class PracticeSupplyStatus(Contract):

@@ -126,7 +126,7 @@ class TeachingSessions:
              Jsonb(command.model_dump(mode="json")), Jsonb(session.model_dump(mode="json"))),
         )
 
-    def continuity(self, conversation_id, focus):
+    def continuity(self, conversation_id, focus, *, include_handoff=False):
         rows = self.connection.execute(
             "SELECT pacing FROM tutor.turns WHERE conversation_id=%s AND context_focus=%s "
             "AND completed_at IS NOT NULL AND pacing IS NOT NULL ORDER BY created_at,id",
@@ -136,6 +136,8 @@ class TeachingSessions:
                        if row["pacing"].get("practice_choice")), None)
         return {
             "resume_at": rows[-1]["pacing"]["resume_at"] if rows else "",
+            **({"last_handoff": rows[-1]["pacing"]["next_step"]}
+               if include_handoff and rows else {}),
             **({"practice_choice": choice} if choice else {}),
             "checked_topics": list(dict.fromkeys(
                 row["pacing"]["check_topic"] for row in rows if row["pacing"].get("check_topic")

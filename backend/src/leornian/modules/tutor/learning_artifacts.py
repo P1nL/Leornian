@@ -67,6 +67,17 @@ class LearningArtifacts:
             "selection_origin": row["selection_origin"],
         } if row else None
 
+    def has_open_node_work(self, actor, conversation_id, focus):
+        return bool(self.connection.execute(
+            "SELECT 1 FROM tutor.learning_artifacts a "
+            "JOIN tutor.learning_candidates c ON c.id=a.candidate_id "
+            "WHERE a.actor_id=%s AND a.conversation_id=%s AND c.focus @> %s "
+            "AND a.state IN ('ready','running') LIMIT 1",
+            (actor.id, conversation_id, Jsonb({key: focus[key] for key in (
+                "plan_id", "expected_plan_revision", "node_key",
+            )})),
+        ).fetchone())
+
     def teaching_example_refs(self, actor, conversation_id, focus, node_keys, before, anchor_id):
         return self.connection.execute(
             "SELECT a.id,a.revision,a.source_turn_id,c.focus->>'node_key' AS node_key "

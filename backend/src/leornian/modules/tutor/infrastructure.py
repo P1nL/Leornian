@@ -2,23 +2,61 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from leornian.modules.identity.contracts import Actor
 from leornian.modules.tutor.contracts import Conversation, Turn
 from leornian.shared_kernel.errors import BusinessError
 
-CONVERSATION_COLUMNS = "id, goal_id, created_at, hidden_from_recents"
+CONVERSATION_COLUMNS = (
+    "id, goal_id, created_at, hidden_from_recents, "
+    "(SELECT jsonb_build_object('session_id',o.session_key,'message_id',o.source_message) "
+    "FROM tutor.workspace_origins o WHERE o.conversation_id=conversations.id "
+    "AND o.actor_id=conversations.actor_id) AS origin"
+)
 TURN_COLUMNS = (
     "id, user_text, assistant_text, created_at, completed_at, purpose, "
     "plan_base_revision, lesson_request_id, context_focus, learning_interaction, "
     "teaching_branch_id, teaching_intent_id, material_demand_id, stage_replies, "
-    "planning_requested, planning_state, pacing"
+    "planning_requested, planning_state, pacing, selected_passage"
 )
 
 
 class PgTutorStore:
     def __init__(self, connection: Connection):
         self.connection = connection
+
+    def bind_passage(self, turn_id, ref):
+        self.connection.execute("UPDATE tutor.turns SET selected_passage=%s WHERE id=%s",
+                                (Jsonb(ref.model_dump(mode="json")), turn_id))
+
+    def expired_selection_turns(self, document_id, revision):
+        rows = self.connection.execute(
+            "SELECT id FROM tutor.turns WHERE selected_passage @> %s",
+            (Jsonb({"document_id": str(document_id), "document_revision": revision}),),
+        ).fetchall()
+        return [row["id"] for row in rows]
+
+    def published_note_sources(self, actor, turn_id=None):
+        return self.connection.execute(
+            "SELECT t.id AS turn_id,t.user_text AS question,t.assistant_text AS reply "
+            "FROM tutor.turns t JOIN tutor.conversations c ON t.conversation_id=c.id "
+            "WHERE c.actor_id=%s AND t.purpose='teaching' AND t.completed_at IS NOT NULL "
+            "AND t.assistant_text IS NOT NULL AND t.selected_passage IS NULL "
+            + ("AND t.id=%s " if turn_id else "")
+            + "ORDER BY t.created_at DESC,t.id LIMIT 40",
+            (actor.id, turn_id) if turn_id else (actor.id,),
+        ).fetchall()
+
+    def exportable_turns(self, actor, conversation_id):
+        rows = self.connection.execute(
+            f"SELECT {TURN_COLUMNS} FROM tutor.turns WHERE conversation_id=%s AND "
+            "EXISTS (SELECT 1 FROM tutor.conversations c WHERE c.id=conversation_id "
+            "AND c.actor_id=%s) AND purpose IN ('teaching','planning') "
+            "AND completed_at IS NOT NULL AND assistant_text IS NOT NULL ORDER BY created_at,id",
+            (conversation_id,actor.id),
+        )
+        return (Turn(**r) for r in rows)
 
     def studied_nodes(self, conversation_id):
         return self.connection.execute(
@@ -30,6 +68,65 @@ class PgTutorStore:
             "AND context_focus->>'kind'='node'",
             (conversation_id,),
         ).fetchall()
+
+    def study_progress(self, actor):
+        """Project learner participation and explicit finishes without reading message bodies."""
+        rows = self.connection.execute(
+            "WITH activities AS ("
+            "SELECT t.context_focus AS focus,false AS finished FROM tutor.turns t "
+            "JOIN tutor.conversations c ON c.id=t.conversation_id WHERE c.actor_id=%s "
+            "AND t.purpose='teaching' AND t.completed_at IS NOT NULL "
+            "AND t.assistant_text IS NOT NULL "
+            "AND t.teaching_intent_id IS NULL AND t.context_focus->>'kind'='node' "
+            "UNION ALL SELECT s.command->'focus',true FROM tutor.teaching_session_commands s "
+            "JOIN tutor.conversations c ON c.id=s.conversation_id WHERE c.actor_id=%s "
+            "AND s.command->>'action'='finish_node') "
+            "SELECT focus->>'plan_id' AS plan_id,focus->>'expected_plan_revision' AS revision,"
+            "focus->>'node_key' AS node_key,bool_or(finished) AS finished "
+            "FROM activities GROUP BY 1,2,3",
+            (actor.id, actor.id),
+        )
+        return {
+            (row["plan_id"], row["revision"], row["node_key"]):
+                "finished" if row["finished"] else "studied"
+            for row in rows
+        }
+
+    def course_activity(self, actor, goal_id, plan_id, revision):
+        """Only published turns and committed actions belong in the learner's record."""
+        conversation = self.connection.execute(
+            "SELECT id FROM tutor.conversations WHERE actor_id=%s AND goal_id=%s",
+            (actor.id, goal_id),
+        ).fetchone()
+        if not conversation:
+            return None, []
+        scope = (conversation["id"], str(plan_id), str(revision))
+        turns = self.connection.execute(
+            "SELECT id AS receipt_id,context_focus->>'node_key' AS node_key,"
+            "completed_at AS occurred_at,'turn' AS kind FROM tutor.turns "
+            "WHERE conversation_id=%s AND context_focus->>'plan_id'=%s "
+            "AND context_focus->>'expected_plan_revision'=%s AND context_focus->>'kind'='node' "
+            "AND purpose='teaching' AND completed_at IS NOT NULL AND assistant_text IS NOT NULL",
+            scope,
+        ).fetchall()
+        finishes = self.connection.execute(
+            "SELECT client_action_id AS receipt_id,command->'focus'->>'node_key' AS node_key,"
+            "(result->>'updated_at')::timestamptz AS occurred_at,'finish' AS kind "
+            "FROM tutor.teaching_session_commands WHERE conversation_id=%s "
+            "AND command->'focus'->>'plan_id'=%s "
+            "AND command->'focus'->>'expected_plan_revision'=%s "
+            "AND command->>'action'='finish_node'", scope,
+        ).fetchall()
+        demos = self.connection.execute(
+            "SELECT d.id AS receipt_id,t.context_focus->>'node_key' AS node_key,"
+            "d.completed_at AS occurred_at,d.event AS kind FROM tutor.demo_completions d "
+            "JOIN tutor.learning_artifacts a ON a.id=d.artifact_id "
+            "JOIN tutor.turns t ON t.id=a.source_turn_id "
+            "WHERE t.conversation_id=%s AND t.context_focus->>'plan_id'=%s "
+            "AND t.context_focus->>'expected_plan_revision'=%s AND a.actor_id=%s",
+            (*scope, actor.id),
+        ).fetchall()
+        return conversation["id"], turns + finishes + demos
 
     def view(self, row):
         ended = self.connection.execute(
@@ -54,6 +151,27 @@ class PgTutorStore:
             ).fetchone()
         )
 
+    def attach_origin(self, actor, conversation_id, source):
+        self.connection.execute(
+            "INSERT INTO tutor.workspace_origins"
+            "(conversation_id,actor_id,session_key,source_message) "
+            "SELECT id,actor_id,%s,%s FROM tutor.conversations WHERE id=%s AND actor_id=%s "
+            "ON CONFLICT DO NOTHING",
+            (source.session_id, str(source.message_id), conversation_id, actor.id),
+        )
+        current = self.get(actor, conversation_id)
+        if (not current or not current.origin or current.origin.session_id != source.session_id
+                or current.origin.message_id != source.message_id):
+            raise BusinessError("idempotency_conflict", "这段对话已关联其他课程。")
+        return current
+
+    def from_workspace(self, actor, session_id):
+        row = self.connection.execute(
+            "SELECT conversation_id FROM tutor.workspace_origins "
+            "WHERE actor_id=%s AND session_key=%s", (actor.id, session_id),
+        ).fetchone()
+        return self.get(actor, row["conversation_id"]) if row else None
+
     def get(
         self, actor: Actor, conversation_id: UUID, *, lock: bool = False
     ) -> Conversation | None:
@@ -64,13 +182,32 @@ class PgTutorStore:
         ).fetchone()
         return self.view(row) if row else None
 
-    def hide_from_recents(self, actor: Actor, conversation_id: UUID) -> Conversation:
+    def set_hidden(self, actor: Actor, conversation_id: UUID, hidden: bool) -> Conversation:
         row = self.connection.execute(
-            "UPDATE tutor.conversations SET hidden_from_recents=true "
+            "UPDATE tutor.conversations SET hidden_from_recents=%s "
             f"WHERE id=%s AND actor_id=%s RETURNING {CONVERSATION_COLUMNS}",
-            (conversation_id, actor.id),
+            (hidden, conversation_id, actor.id),
         ).fetchone()
         return self.view(row)
+
+    def directory(self, actor):
+        return self.connection.execute(
+            "SELECT id,goal_id,hidden_from_recents AS archived FROM tutor.conversations "
+            "WHERE actor_id=%s ORDER BY created_at DESC,id DESC", (actor.id,),
+        ).fetchall()
+
+    def published_transcript(self, actor, conversation_id):
+        return self.connection.execute(
+            "SELECT t.id,CASE WHEN t.teaching_intent_id IS NULL THEN t.user_text END AS user_text,"
+            "CASE WHEN t.completed_at IS NOT NULL THEN t.assistant_text END AS assistant_text,"
+            "t.purpose,t.context_focus,t.teaching_branch_id AS branch_id,"
+            "ARRAY(SELECT s->>'text' FROM jsonb_array_elements(t.stage_replies) s) AS stage_texts,"
+            "t.created_at,t.completed_at FROM tutor.turns t JOIN tutor.conversations c "
+            "ON c.id=t.conversation_id WHERE t.conversation_id=%s AND c.actor_id=%s "
+            "AND ((t.completed_at IS NOT NULL AND t.assistant_text IS NOT NULL) "
+            "OR jsonb_array_length(t.stage_replies)>0) AND t.purpose IN ('teaching','planning') "
+            "ORDER BY t.created_at,t.id", (conversation_id, actor.id),
+        ).fetchall()
 
     def turns(self, conversation_id: UUID) -> list[Turn]:
         rows = self.connection.execute(
@@ -216,14 +353,15 @@ class PgTutorStore:
             (Jsonb(focus.model_dump(mode="json")), turn_id),
         )
 
-    def bind_interaction(self, turn_id, interaction, pacing=None):
+    def bind_interaction(self, turn_id, interaction, pacing=None, *, debug_choice=None):
         from psycopg.types.json import Jsonb
 
         self.connection.execute(
-            "UPDATE tutor.turns SET learning_interaction=%s,pacing=%s "
+            "UPDATE tutor.turns SET learning_interaction=%s,pacing=%s,debug_help_choice=%s "
             "WHERE id=%s AND assistant_text IS NULL",
             (Jsonb(interaction.model_dump(mode="json")),
-             Jsonb(pacing.model_dump(mode="json")) if pacing else None, turn_id),
+             Jsonb(pacing.model_dump(mode="json")) if pacing else None,
+             Jsonb(debug_choice) if debug_choice else None, turn_id),
         )
 
     def teaching_history(self, conversation_id, focus, branch_id=None):
@@ -267,13 +405,14 @@ class PgTutorStore:
         ).fetchall()
         return [self.view(row) for row in rows]
 
-    def gate_context(self, actor):
+    def gate_context(self, actor, *, goal_id=None):
         rows = self.connection.execute(
             "SELECT t.id,CASE WHEN t.teaching_intent_id IS NULL THEN t.user_text ELSE '' END "
             "AS user_text,t.assistant_text FROM tutor.turns t "
             "JOIN tutor.conversations c ON c.id=t.conversation_id "
-            "WHERE c.actor_id=%s AND t.purpose!='item_supply' AND t.completed_at IS NOT NULL "
+            "WHERE c.actor_id=%s AND (%s::uuid IS NULL OR c.goal_id=%s) "
+            "AND t.purpose!='item_supply' AND t.completed_at IS NOT NULL "
             "ORDER BY t.created_at,t.id",
-            (actor.id,),
+            (actor.id, goal_id, goal_id),
         ).fetchall()
         return [{**row, "id": str(row["id"])} for row in rows]

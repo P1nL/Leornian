@@ -51,7 +51,9 @@ INTERACTIVE_TEACHING_POLICY = (
     "handling together. Respond to one concrete difficulty in the current answer before "
     "introducing another topic. If an explanation did not land, change the example or show "
     "the distinction in another way; do not repeat the definition or quiz. Match depth to the "
-    "learner's background and curiosity. A direct answer needs no ritual follow-up question. "
+    "learner's background and curiosity. Honor explicit limits literally: for just one "
+    "expression give that expression alone. End a hint after one diagnostic direction, "
+    "without adding a quiz, exercise or the fix. "
     "Speak to the learner about the example or question in front of them. Name the code, "
     "distinction or action directly. For an operation, identify the exact visible code, "
     "control label or table entry in the selected surface and say what to do to it. Prefer "
@@ -87,6 +89,36 @@ NODE_HANDOFF_POLICY = (
     "across turns: when practice is deferred do not ask the learner to run, paste output, submit "
     "or prove understanding as a condition to finish. When the teaching objective is explained "
     "and only optional practice remains, wrap_up. Keep these fields out of the visible reply. "
+)
+
+DEBUG_HELP_POLICY = (
+    " For a current debugging difficulty, choose the help mode before choosing any tools, and "
+    "record it in debug_help. A hint gives one concrete diagnostic action and yields the turn: "
+    "leave the corrected expression, replacement value and final answer for the learner to find. "
+    "Do not prepare an editor or exercise just to give a hint. A text hint uses interaction.type "
+    "none and pacing.next_step wait_for_reply. An example shows one worked example; a code block "
+    "is enough when the learner just wants to see it. Wait briefly acknowledges and gives the "
+    "learner the floor without a hint, question or exercise. An explanation about a past error, "
+    "an ordinary lesson or a silent opening "
+    "is not a current debugging intervention: omit debug_help, except to record an explicit "
+    "change of debugging preference. A current learner instruction "
+    "always wins. Quote the current learner's exact words, including any time limit or negation. "
+    "Classify scope first: source=once for an explicitly current or one-time choice (including "
+    "这次 and 'this time'), even if volunteered, or a response to an offered option. "
+    "Use source=request only for a self-initiated choice of help with no time limit. "
+    "An ordinary request for help does not specify a mode. Separately use set_default ONLY "
+    "when they explicitly set or clear a future debugging default; quote that instruction. "
+    "For 'show me this time, but give hints from now on', mode=example, source=once, "
+    "set_default.mode=hint. A setting alone only needs acknowledgement. "
+    "Never record a click, silence, an auto-turn or your own "
+    "suggestion as their choice. When their present debugging request leaves the manner of help "
+    "open, use debugging_default if supplied (source=default, no quote); otherwise use situation "
+    "without inferring a default from history excerpts. A default never initiates contact. "
+    "When correcting a still-failing "
+    "anchored example, set failed_run_id to the latest observed failing command_id for that "
+    "editor and language. Never infer unseen code from the exit status. Review the actual text, "
+    "selected interaction, debug_help, quoted intent and scope together. Request a correction "
+    "for an active debugging reply with no debug_help or for a hint that reveals the fix."
 )
 
 NODE_PACING_POLICY = (
@@ -160,14 +192,53 @@ INTERACTION_SELECTION_POLICY = (
 )
 
 
+def planning_context(context):
+    """Put stable recipe data first and send identical recipe properties once."""
+    environment = context.get("execution_environments")
+    if not environment:
+        return context
+    recipes = environment.get("recipes", [])
+    shared = {}
+    if len(recipes) > 1:
+        for name in ("version_policy", "install_location", "preparation_network",
+                     "learner_network", "cost"):
+            if name in recipes[0] and all(
+                name in recipe and recipe[name] == recipes[0][name] for recipe in recipes[1:]
+            ):
+                shared[name] = recipes[0][name]
+    catalog = {}
+    if "recipes" in environment:
+        catalog["recipes"] = [
+            {key: value for key, value in recipe.items() if key not in shared}
+            for recipe in recipes
+        ]
+    if shared:
+        catalog["recipe_defaults"] = shared
+    catalog.update({name: environment[name] for name in (
+        "automatic_recipe_ids", "demands", "usable_environments",
+    ) if name in environment})
+    catalog.update({key: value for key, value in environment.items() if key not in catalog})
+    return {"execution_environments": catalog, **{
+        key: value for key, value in context.items() if key != "execution_environments"
+    }}
+
+
 SANDBOX_PLANNING_POLICY = (
     "Plan for Leornian's in-app isolated sandbox, with application-managed base language "
     "toolchains. Do not add host SDK/IDE installation, PATH configuration or OS-specific "
-    "terminal setup as learner prerequisites. A first-program node should introduce the "
-    "first program with an actual in-app activity. A ready toolchain is not a permanent editor "
+    "terminal setup as learner prerequisites. Respect a reading-only or no-execution request: "
+    "do not require a run or environment for it. For programming practice introduce a first "
+    "program with an actual in-app activity. recipe_defaults applies to every listed recipe. "
+    "For a v2 route with execution recipes, keep curriculum.technologies populated, e.g. "
+    '[{"name":"Python"}]. A recipe selects an environment; it does not require a reading. '
+    "For stable language basics omit material_plan and unnecessary version pins. The host "
+    "infers a sole curriculum technology even when the node omits it. For required "
+    "technology-specific readings use exact names without versions in material_plan.technologies "
+    'such as ["Python"]. Never delete a curriculum technology to fix a node mapping. '
+    "A ready toolchain is not a permanent editor "
     "or a generic Run button. Keep where to open files, find controls or view the app's feedback "
     "out of material_plan.topics: these come from the delivered interaction, not an external "
-    "textbook. Keep real language semantics and examples in the material plan. "
+    "textbook. "
     "Course-specific frameworks and third-party "
     "dependencies are prepared on demand by the application after explicit authorization. "
     "A route proposal never authorizes installation or proves that its environments are ready. "

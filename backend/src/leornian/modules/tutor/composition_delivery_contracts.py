@@ -17,8 +17,7 @@ from leornian.modules.assessment.contracts import (
     ResponseResult,
     Submission,
 )
-from leornian.modules.execution.contracts import ProjectLanguage
-from leornian.modules.execution.example_contracts import ExampleRunSurface
+from leornian.modules.execution.contracts import ExampleRunSurface, ProjectLanguage
 from leornian.modules.item_bank.contracts import ChoiceResult, PythonQuestion, ResponseValue
 from leornian.modules.knowledge.contracts import DocumentBlock, DocumentPage, SourceRef
 from leornian.modules.learning.contracts import MaterialCitation
@@ -179,7 +178,7 @@ class PrepareDemoComposition(PrepareComposition):
     hint_bindings: list[CompositionHintBinding] = Field(default_factory=list, max_length=8)
 
 
-class DemoWireComponent(Contract):
+class CompositionWireComponent(Contract):
     id: Key
     component: ComponentName
     props: dict[str, JsonValue] = Field(
@@ -188,20 +187,23 @@ class DemoWireComponent(Contract):
     )
 
 
-class DemoWireDefinition(Contract):
+class CompositionWireDefinition(Contract):
     schema_version: Literal["learning_composition.v2"]
     title: Label
     layout: Literal["stack", "split"] = "stack"
     states: dict[Key, CompositionState] = Field(default_factory=dict, max_length=32)
     inputs: dict[Key, AlgorithmInput] = Field(default_factory=dict, max_length=12)
-    components: list[DemoWireComponent] = Field(min_length=1, max_length=40)
+    components: list[CompositionWireComponent] = Field(min_length=1, max_length=40)
 
 
-class PrepareDemoWire(Contract):
-    """Compact wire index only; PrepareDemoComposition remains the actual validator."""
+class PrepareCompositionWire(Contract):
+    """Expose the component index when exact props can be read on demand."""
 
     command_key: str = Field(min_length=8, max_length=128)
-    definition: DemoWireDefinition
+    definition: CompositionWireDefinition
+
+
+class PrepareDemoWire(PrepareCompositionWire):
     demo_components: list[Key] = Field(min_length=1, max_length=8)
     owner_bindings: list[CompositionOwnerProposal] = Field(default_factory=list, max_length=8)
     hint_bindings: list[CompositionHintBinding] = Field(default_factory=list, max_length=8)

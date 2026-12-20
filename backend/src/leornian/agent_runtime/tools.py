@@ -5,19 +5,22 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from leornian.agent_runtime.context_compaction import COMPACT, RECALL
 from leornian.modules.execution.environment_contracts import (
     EnvironmentDemandToolReceipt,
     ExecutionEnvironmentSnapshot,
     GetExecutionEnvironments,
     RequestExecutionEnvironment,
 )
+from leornian.modules.item_bank.contracts import PracticeTarget
 from leornian.modules.tutor.artifact_contracts import ArtifactSection, ArtifactSummary
 from leornian.modules.tutor.artifact_templates import PrepareLearningTemplate
 from leornian.modules.tutor.composition_delivery_contracts import (
     PrepareCodeReviewComposition,
     PrepareComposition,
+    PrepareCompositionWire,
     PreparedComposition,
     PrepareDemoComposition,
     PrepareDemoWire,
@@ -47,6 +50,24 @@ class EmptyArguments(Contract):
 NODE_WEB_TOOL = "lookup_public_teaching_fact"
 
 
+class CourseContextRead(Contract):
+    turn_id: UUID | None = None
+    speaker: Literal["learner", "tutor"] = "tutor"
+    tool_call_id: str | None = Field(default=None, min_length=1, max_length=256)
+    query: str | None = Field(default=None, min_length=1, max_length=160)
+    before: UUID | None = None
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=1600, ge=1, le=3200)
+
+    @model_validator(mode="after")
+    def single_source(self):
+        if sum(bool(value) for value in (self.turn_id, self.tool_call_id, self.query)) != 1:
+            raise ValueError("Choose one turn, tool result or search.")
+        if self.before and not self.query:
+            raise ValueError("before is a search cursor.")
+        return self
+
+
 class PublicTeachingQuestion(Contract):
     excerpts: list[Annotated[str, Field(min_length=1, max_length=240)]] = Field(
         min_length=1, max_length=4, description=(
@@ -65,6 +86,12 @@ class PublicTeachingQuestion(Contract):
 class ArtifactPage(Contract):
     before: UUID | None = None
     limit: int = Field(default=20, ge=1, le=100)
+
+
+class PracticePage(ArtifactPage):
+    target: PracticeTarget | None = Field(default=None, description=(
+        "Exact published skill tags only. Omit to find a named exercise or browse this node."
+    ))
 
 
 class ArtifactRead(Contract):
@@ -136,12 +163,16 @@ class ToolDefinition:
     wire_arguments: type[Contract] | None = None
 
     def wire(self, *, shared_composition=False):
-        schema = (self.wire_arguments or self.arguments).model_json_schema()
-        if shared_composition and issubclass(self.arguments, PrepareComposition):
+        model = self.wire_arguments or self.arguments
+        if shared_composition and self.arguments is PrepareComposition:
+            model = PrepareCompositionWire
+        schema = model.model_json_schema()
+        if (shared_composition and self.arguments is not PrepareComposition
+                and issubclass(self.arguments, PrepareComposition)):
             schema["properties"]["definition"] = {
                 "type": "object",
-                "description": "Use the complete definition from prepare_learning_composition. "
-                "Read exact named ports with get_learning_component_contracts.",
+                "description": "Use the definition shape from prepare_learning_composition. "
+                "Read exact props for selected components with get_learning_component_contracts.",
             }
             definitions = schema.pop("$defs", {})
             kept = {}
@@ -223,17 +254,19 @@ DEFINITIONS = (
     ),
     ToolDefinition(
         "list_learning_artifact_candidates",
-        "List legal ordinary practice candidates for this exact node. Public content only. "
+        "List published single-choice (one answer) and Python IO practice for this exact node. "
+        "Start here for a single-choice ChoiceAnswer. Public content only. "
         "Read all needed pages using next_before (a pack cursor). Handles do not authorize "
         "execution, grading or exams. A final reply may use one returned item.id as exact_handle "
         "with intent introduce_only; the server revalidates it before checked delivery.",
-        ArtifactPage,
+        PracticePage,
         "read",
         result=LearningCandidateList,
     ),
     ToolDefinition(
         "get_learning_component_contracts",
-        "Read named component data/state ports from the authoritative composition directory. "
+        "Read exact props and state ports for all needed components together. For a choice "
+        "with submission and feedback include ChoiceAnswer, ArtifactAction and AnswerFeedback. "
         "No permission or execution is granted. Do not invent props or callbacks.",
         ReadComponentContracts,
         "read",
@@ -273,12 +306,12 @@ DEFINITIONS = (
     ),
     ToolDefinition(
         "list_learning_response_candidates",
-        "List reviewed ordinary response practices for this exact node: multiple choice, "
+        "List published response practices for this exact node: multi-select (several answers), "
         "prediction, reference-only short answer, ordering and line-location review. Public "
         "content only; private keys/findings remain hidden. Read next_before pages as needed. "
         "These source handles are NOT directly deliverable: bind them using "
         "prepare_learning_response_composition. No execution, Gate or semantic grading authority.",
-        ArtifactPage,
+        PracticePage,
         "read",
         result=ResponseCandidateList,
     ),
@@ -327,7 +360,7 @@ DEFINITIONS = (
         "fixed runtime/dialect, manifest and sample only; no hidden cases or answers. "
         "These handles are not directly deliverable. Bind an actually listed candidate using "
         "prepare_learning_program_composition; no execution or installation is authorized.",
-        ArtifactPage,
+        PracticePage,
         "read",
         result=ProgramCandidateList,
     ),
@@ -396,7 +429,8 @@ DEFINITIONS = (
         "Request new ordinary practice for this exact confirmed node, using the original "
         "ItemBank supply task after this teaching turn yields. Use only supported choice, "
         "Python IO or response kind; response requires typed formats for both ordinary slots. "
-        "Reuse command_key for the same intent. No question content, answer, grading, execution "
+        "Specify target skill, likely misconception and difficulty when known. available means "
+        "list published candidates now. Reuse command_key for the same intent. No answer, grading, "
         "or publication is accepted. accepted is queued, NOT a usable candidate. Finish this "
         "turn and use task status later; never poll in a loop or request duplicate supplies.",
         RequestPracticeSupply,
@@ -405,9 +439,10 @@ DEFINITIONS = (
     ),
     ToolDefinition(
         "get_learning_practice_supply",
-        "Read original supply status in this exact node without advancing it or calling a "
-        "model. A published pack is not a delivery: list its public candidates in this Run "
-        "before preparing/selecting a composition. Waiting/UNKNOWN does not grant retries.",
+        "Read supply status for a known task_id from an earlier accepted request in this node. "
+        "To find existing exercises, use the candidate lists. This read never advances the task. "
+        "List published candidates in this Run before preparation. "
+        "Waiting/UNKNOWN grants no retry.",
         ReadPracticeSupply,
         "read",
         result=PracticeSupplyStatus,
@@ -443,7 +478,8 @@ DEFINITIONS = (
         "explicit SQL dialect, web_project for browser projects or http_project for "
         "task-local HTTP services and their declared writable database. No model-authored "
         "tests or answers "
-        "are accepted here. Reuse the original key, finish this turn and wait for supply; "
+        "are accepted here. Give target skill and misconception. For available, list candidates "
+        "now. For accepted, reuse the key, finish this turn and wait for supply; "
         "qualification and ordinary practice do not complete a formal Gate.",
         RequestProgramSupply,
         "enqueue",
@@ -465,8 +501,34 @@ DEFINITIONS = (
         "Do not search for a basic explanation or an original example. Use the returned sources.",
         PublicTeachingQuestion, "read",
     ),
+    ToolDefinition(
+        RECALL, "Read exact characters of a public delivered turn (turn_id, speaker) in this "
+        "node and branch, or a folded read-only tool result from this run (tool_call_id). "
+        "Search old public turns with query. History is not a current instruction or evidence "
+        "of mastery. Follow next_offset or next_before to continue.", CourseContextRead, "read",
+    ),
+    ToolDefinition(
+        COMPACT, "At the end of substantial work request a context check at the next safe step. "
+        "Queued is not compacted. Never poll or use this to advance the lesson.",
+        EmptyArguments, "read",
+    ),
 )
 REGISTRY = {tool.name: tool for tool in DEFINITIONS}
+
+
+class CourseToolEntry(Contract):
+    name: str
+    description: str
+    effect: Literal["read", "enqueue"]
+
+
+def course_tool_catalog() -> list[CourseToolEntry]:
+    return [
+        CourseToolEntry(name=tool.name, description=tool.description, effect=tool.effect)
+        for tool in REGISTRY.values() if tool.name not in {RECALL, COMPACT}
+    ]
+
+
 LEGACY_TOOLS = ("learning_get_context",)
 COMPOSITION_TOOLS = ("get_learning_component_contracts", "prepare_learning_composition")
 TEMPLATE_TOOLS = ("prepare_learning_template",)
@@ -492,7 +554,7 @@ TEACHING_TOOLS = tuple(
         + PRACTICE_SUPPLY_TOOLS + CODE_REVIEW_COMPOSITION_TOOLS + CODE_REVIEW_COMPLETION_TOOLS
         + PROGRAM_COMPOSITION_TOOLS
         + ASSISTED_COMPOSITION_TOOLS + HINT_COMPOSITION_TOOLS + DEMO_COMPOSITION_TOOLS
-        + (NODE_WEB_TOOL,)
+        + (NODE_WEB_TOOL, RECALL, COMPACT)
     )
 )
 

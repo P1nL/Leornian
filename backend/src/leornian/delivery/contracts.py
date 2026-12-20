@@ -81,6 +81,7 @@ class PublicEvent(Contract):
         "tutor.thinking",
         "tutor.stage_reply",
         "tutor.conversation_hidden",
+        "tutor.conversation_restored",
         "learning.plan_drafted",
         "learning.plan_confirmed",
         "assessment.queued",

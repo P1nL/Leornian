@@ -5,8 +5,10 @@ from uuid import UUID
 from pydantic import Field, field_validator, model_validator
 
 from leornian.modules.identity.contracts import Actor
+from leornian.modules.knowledge.contracts import MaterialRef
 from leornian.modules.tutor.composition_v2_contracts import PresentationCapabilities
 from leornian.modules.tutor.interaction_contracts import LearningInteraction, TeachingPacing
+from leornian.modules.tutor.message_blocks import MessageBlock, message_blocks
 from leornian.modules.tutor.thinking_contracts import ThinkingStep
 from leornian.shared_kernel.contracts import Contract
 
@@ -21,6 +23,42 @@ class StudiedNode(Contract):
     node_key: str
 
 
+class WorkspaceOrigin(Contract):
+    session_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,160}$")
+    message_id: int = Field(gt=0)
+
+
+class StudyTransition(WorkspaceOrigin):
+    goal: str = Field(min_length=3, max_length=240)
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def require_confirmation(cls, value):
+        if value is not True:
+            raise ValueError("Starting a course requires explicit learner confirmation.")
+        return value
+
+
+class TransitionReceipt(Contract):
+    job_id: UUID
+    conversation_id: UUID | None = None
+
+
+class OriginAttachment(Contract):
+    id: str
+    filename: str
+    size: int = Field(gt=0, le=20_000_000)
+    revision: str
+
+
+class OriginMessage(Contract):
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
+    attachments: list[OriginAttachment] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
 class Conversation(Contract):
     id: UUID
     goal_id: UUID
@@ -28,6 +66,14 @@ class Conversation(Contract):
     studied_nodes: list[StudiedNode] = []
     ended_nodes: list[StudiedNode] = Field(default_factory=list, exclude_if=lambda value: not value)
     hidden_from_recents: bool = False
+    origin: WorkspaceOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CourseConversation(Contract):
+    id: UUID
+    goal_id: UUID
+    title: str
+    archived: bool
 
 
 class TeachingFocus(Contract):
@@ -61,7 +107,24 @@ class TeachingFocus(Contract):
         return self
 
 
+ResponseLanguage = Literal[
+    "en", "zh", "zh-tw", "ja", "ko", "es", "fr", "de", "ru", "pt", "it",
+    "ar", "pl", "uk", "ms", "vi", "tr", "hi", "hu",
+]
+
+
+class CourseModelSelection(Contract):
+    profile_id: str = Field(min_length=1, max_length=256)
+    model_id: str = Field(min_length=1, max_length=256)
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = (
+        Field(default=None, exclude_if=lambda value: value is None)
+    )
+
+
 class TurnInput(Contract):
+    llm_selection: CourseModelSelection | None = Field(default=None, exclude_if=lambda v: v is None)
+    response_language: ResponseLanguage | None = Field(default=None, exclude_if=lambda v: v is None)
+    selected_passage: MaterialRef | None = Field(default=None, exclude_if=lambda v: v is None)
     text: str = Field(min_length=1, max_length=4000)
     focus: TeachingFocus = TeachingFocus()
     learning_candidate_id: UUID | None = None
@@ -105,6 +168,7 @@ class StageReply(Contract):
 
 
 class Turn(Contract):
+    selected_passage: MaterialRef | None = Field(default=None, exclude_if=lambda v: v is None)
     id: UUID
     user_text: str
     assistant_text: str | None
@@ -124,6 +188,18 @@ class Turn(Contract):
     material_demand_id: UUID | None = None
     planning_requested: bool = False
     planning_state: PlanningState | None = None
+    content_blocks: list[MessageBlock] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def published_blocks(self):
+        if self.assistant_text and "```leornian-ui" in self.assistant_text and self.completed_at:
+            try:
+                blocks = message_blocks(self.assistant_text)
+            except ValueError:
+                return self
+            if len(blocks) > 1 or blocks and blocks[0].kind != "markdown":
+                object.__setattr__(self, "content_blocks", blocks)
+        return self
 
 
 class TutorQueries(Protocol):

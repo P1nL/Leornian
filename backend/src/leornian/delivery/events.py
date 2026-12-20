@@ -1,4 +1,4 @@
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -117,23 +117,33 @@ class Events:
 
     def attach_reply_thinking(self, actor_id, turn, text, steps):
         stages, owned = [], set()
+
+        def link_material(step):
+            if (step.tool_name == "material_preparation" and not step.material_demand_id
+                    and turn.material_demand_id
+                    and step.id == uuid5(turn.id, f"material-wait:{turn.material_demand_id}")):
+                return step.model_copy(update={"material_demand_id": turn.material_demand_id})
+            return step
+
         for reply in turn.stage_replies:
             stage_steps = reply.thinking_steps or self.thinking_steps(
                 actor_id, [turn.id], before=reply.created_at,
             ).get(str(turn.id), [])
-            stage_steps = [step for step in stage_steps if step.id not in owned]
+            stage_steps = [link_material(step) for step in stage_steps if step.id not in owned]
             stages.append(reply.model_copy(update={
                 "thinking_steps": stage_steps,
                 "thinking_text": reply.thinking_text or "\n\n".join(
-                    step.detail for step in stage_steps if step.kind == "thinking"
+                    step.detail for step in stage_steps
+                    if step.kind == "thinking" and step.detail.strip()
                 ) or None,
             }))
             owned.update(step.id for step in stage_steps)
-        remaining = [step for step in steps if step.id not in owned]
+        remaining = [link_material(step) for step in steps if step.id not in owned]
         return turn.model_copy(update={
             "stage_replies": stages, "thinking_steps": remaining,
             "thinking_text": "\n\n".join(
-                step.detail for step in remaining if step.kind == "thinking"
+                step.detail for step in remaining
+                if step.kind == "thinking" and step.detail.strip()
             ) or (text if not stages else None),
         })
 
