@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+from leornian.modules.execution.engine_cli import WSL_SOCKET, engine_command, managed_wsl
 from leornian.modules.execution.environment_recipes import recipe
 
 
@@ -42,6 +43,8 @@ def local_docker_endpoint(endpoint):
 
 
 def pin_local_engine():
+    if managed_wsl():
+        return WSL_SOCKET
     context = os.environ.get("DOCKER_CONTEXT")
     endpoint = None if context else os.environ.get("DOCKER_HOST")
     if not endpoint:
@@ -64,12 +67,12 @@ def pin_local_engine():
 
 def engine_observation(runner_id="local-docker"):
     base = {"runner_id": runner_id, "version": None, "operating_system": None}
-    if not shutil.which("docker"):
+    if not managed_wsl() and not shutil.which("docker"):
         return {**base, "status": "missing", "detail": "未找到 Docker；请先明确安装本机隔离引擎。"}
     try:
         pin_local_engine()
         result = subprocess.run(
-            ["docker", "info", "--format", "{{json .}}"],
+            engine_command("info", "--format", "{{json .}}"),
             capture_output=True,
             timeout=8,
         )
@@ -110,6 +113,9 @@ class EnvironmentInstaller:
             )
         )
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.location_file = Path(os.environ.get(
+            "LEORNIAN_RUNNER_LOCATION_FILE", root / ".local" / "runner-location.json"
+        ))
         self.cache_file = self.directory / "cache.json"
         self.verify_sql = verify_sql
         self.cache = {"recipes": {}, "releases": {}}
@@ -124,7 +130,7 @@ class EnvironmentInstaller:
     @staticmethod
     def image(name):
         result = subprocess.run(
-            ["docker", "image", "inspect", "--format", "{{.Id}}", name],
+            engine_command("image", "inspect", "--format", "{{.Id}}", name),
             capture_output=True,
             timeout=10,
         )
@@ -135,7 +141,7 @@ class EnvironmentInstaller:
         # Only a bounded tail of maintained public dependency output enters an error receipt.
         with tempfile.TemporaryFile() as output:
             process = subprocess.Popen(
-                ["docker", *arguments],
+                engine_command(*arguments),
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
@@ -175,7 +181,7 @@ class EnvironmentInstaller:
     ):
         name = "leornian-env-verify-" + secrets.token_hex(8)
         command = [
-            "docker",
+            *engine_command(),
             "run",
             "--rm",
             "--name",
@@ -236,13 +242,13 @@ class EnvironmentInstaller:
                         process.wait(timeout=8)
                 finally:
                     removed = subprocess.run(
-                        ["docker", "rm", "--force", name],
+                        engine_command("rm", "--force", name),
                         capture_output=True,
                         timeout=10,
                     )
                     if removed.returncode:
                         absent = subprocess.run(
-                            ["docker", "inspect", name],
+                            engine_command("inspect", name),
                             capture_output=True,
                             timeout=8,
                         )
@@ -398,6 +404,37 @@ class EnvironmentInstaller:
             )
         return runtime, toolchains
 
+    def _install_directory(self):
+        if not self.location_file.exists():
+            return None
+        configured = json.loads(self.location_file.read_text(encoding="utf-8")).get("directory")
+        if not configured:
+            return None
+        folder = Path(configured)
+        if not folder.is_absolute() or configured.startswith(("\\\\", "//")):
+            raise PreparationStopped("Choose a local absolute environment directory.")
+        return folder / "Leornian-environments"
+
+    def _store_environment(self, result, directory, progress):
+        if directory is None:
+            return result
+        directory.mkdir(parents=True, exist_ok=True)
+        files = self.cache.setdefault("image_archives", {})
+        for image in set(result["image_ids"].values()):
+            if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+                raise PreparationStopped("Expected an immutable local environment image.")
+            final = directory / (image[7:] + ".tar")
+            if files.get(image) != str(final) or not final.is_file():
+                with tempfile.TemporaryDirectory(dir=directory) as temporary:
+                    staged = Path(temporary) / "image.tar"
+                    self.operation(
+                        ["image", "save", "--output", str(staged), image], progress, "verifying"
+                    )
+                    staged.replace(final)
+            files[image] = str(final)
+        self.save()
+        return result
+
     def prepare(self, claim, progress, should_continue=None):
         from leornian.modules.execution.environment_contracts import CourseEnvironment
 
@@ -408,11 +445,18 @@ class EnvironmentInstaller:
             raise PreparationStopped("The maintained recipe or requirement revision changed.")
         if not progress("downloading"):
             raise PreparationStopped("Environment installation is not authorized.")
+        directory = self._install_directory()
+        cached = self.cache["recipes"].get(maintained.requirement.recipe_id)
+        for image in set((cached or {}).get("image_ids", {}).values()):
+            archive = self.cache.get("image_archives", {}).get(image)
+            if archive and not self.image(image) and Path(archive).is_file():
+                self.operation(["image", "load", "--input", archive], progress, "downloading")
         if course is not None:
             from leornian.modules.execution.course_dependencies import prepare_course
 
-            return prepare_course(self, maintained, progress, should_continue)
-        cached = self.cache["recipes"].get(maintained.requirement.recipe_id)
+            return self._store_environment(
+                prepare_course(self, maintained, progress, should_continue), directory, progress
+            )
         if (
             cached
             and (
@@ -478,7 +522,7 @@ class EnvironmentInstaller:
         }
         self.cache["recipes"][maintained.requirement.recipe_id] = result
         self.save()
-        return result
+        return self._store_environment(result, directory, progress)
 
     def register_release(self, release):
         self.cache["releases"][release["id"]] = release

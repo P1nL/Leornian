@@ -286,16 +286,10 @@ def validate_project_files(files, entrypoint):
         raise ValueError("Project manifest, entrypoint or total UTF-8 size is invalid.")
 
 
-class ProjectProgram(Contract):
-    profile: Literal["project-stdio.v1"] = "project-stdio.v1"
+class ProjectSource(Contract):
     language: ProjectLanguage
-    runtime_version: RuntimeVersion
-    environment_release_id: UUID
     files: list[ProgramFile] = Field(min_length=1, max_length=32)
     entrypoint: RelativeFile
-    inputs: list[Annotated[str, StringConstraints(max_length=8192)]] = Field(
-        min_length=1, max_length=3,
-    )
 
     @model_validator(mode="after")
     def closed_project(self):
@@ -319,6 +313,15 @@ class ProjectProgram(Contract):
         ):
             raise ValueError("Build configuration is owned by the trusted profile.")
         return self
+
+
+class ProjectProgram(ProjectSource):
+    profile: Literal["project-stdio.v1"] = "project-stdio.v1"
+    runtime_version: RuntimeVersion
+    environment_release_id: UUID
+    inputs: list[Annotated[str, StringConstraints(max_length=8192)]] = Field(
+        min_length=1, max_length=3,
+    )
 
 
 class WebCheck(Contract):

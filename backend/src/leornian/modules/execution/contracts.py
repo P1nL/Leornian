@@ -1,8 +1,11 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from leornian.modules.execution.environment_contracts import (
+    CourseEnvironment as CourseEnvironment,
+)
 from leornian.modules.execution.environment_contracts import (
     EnvironmentRequirement as EnvironmentRequirement,
 )
@@ -47,6 +50,9 @@ from leornian.modules.execution.program_contracts import (
 )
 from leornian.modules.execution.program_contracts import (
     ProjectProgram as ProjectProgram,
+)
+from leornian.modules.execution.program_contracts import (
+    ProjectSource as ProjectSource,
 )
 from leornian.modules.execution.program_contracts import (
     PythonProjectEnvironment as PythonProjectEnvironment,
@@ -97,6 +103,7 @@ class RunnerClaim(Contract):
     runner_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
     program_environments: list[ProgramEnvironment] = Field(default_factory=list, max_length=64)
     example_terminal: bool = Field(default=False, strict=True)
+    portfolio_data: bool = Field(default=False, strict=True)
 
 
 class ExecutionClaim(Contract):
@@ -106,15 +113,33 @@ class ExecutionClaim(Contract):
     inputs: list[list[int]]
 
 
+PortfolioData = Annotated[str, Field(max_length=65536, pattern=r"^[^\x00]*$")]
+
+
 class ProgramExecutionClaim(Contract):
     job_id: UUID
     claim_token: UUID
     program: ExecutionProgram
     interactive: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    collect_files: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    portfolio_data: PortfolioData | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ExecutionVerificationInput(Contract):
     claim_token: UUID
+
+
+class ExampleFile(Contract):
+    name: str=Field(min_length=1,max_length=100)
+    size: int=Field(ge=0)
+    preview: str=Field(max_length=160)
+    truncated: bool
+    png:str|None=Field(default=None,max_length=43692,pattern=r"^[A-Za-z0-9+/]+=*$",exclude_if=lambda v:v is None)
+
+
+class ExampleFiles(Contract):
+    files:list[ExampleFile]=Field(max_length=8)
+    truncated:bool
 
 
 class CaseOutput(Contract):
@@ -122,6 +147,17 @@ class CaseOutput(Contract):
     stdout: str = Field(max_length=4096)
     stderr: str = Field(max_length=4096)
     outcome: Literal["completed", "timeout", "output_limit", "infrastructure_error"]
+    file_listing: ExampleFiles|None=Field(default=None,exclude_if=lambda v:v is None)
+    portfolio_data: PortfolioData | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ExampleRunSurface(Contract):
+    run_label: str
+    stdin_label: str
+    stdin_hint: str
+    input_mode: Literal["multiline_before_run", "line_during_run"]
+    output_mode: Literal["replace_on_next_run", "live_terminal"]
+    share_code_label: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RunnerReport(Contract):

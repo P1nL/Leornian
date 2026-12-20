@@ -1,11 +1,14 @@
 """Compile and run the maintained command-line project profiles."""
 
 import json
+from contextlib import ExitStack
 import os
 import re
 import secrets
 import subprocess
 from pathlib import PurePosixPath
+
+from leornian.modules.execution.engine_cli import engine_command
 
 from .sandbox import (
     IMAGE,
@@ -16,6 +19,7 @@ from .sandbox import (
     _mount,
     _new_volume,
     _project_options,
+    _remove_container,
     _remove_volume,
     _stage_archive,
     _stage_volume,
@@ -134,7 +138,33 @@ def _project_commands(data, course=None):
 
 
 
-def execute_stdio(program, release, authorize=None, *, terminal=None):
+def _portfolio_snapshot(name, volume, authorize):
+    # Only a regular UTF-8 file survives the isolated process. Never follow learner links.
+    reader = """
+import os, stat, sys
+path = '/exports/data.txt'
+info = os.lstat(path)
+if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+    sys.exit(1)
+with open(path, 'rb') as stream:
+    payload = stream.read(65537)
+if b'\\0' in payload or len(payload) > 65536:
+    sys.exit(1)
+payload.decode('utf-8')
+sys.stdout.buffer.write(payload)
+"""
+    observation = _bounded_container(_container_options(name) + [
+        "--mount", _mount(volume, "/exports", readonly=True),
+        IMAGE, "python", "-I", "-c", reader,
+    ], b"", name, 8, authorize, output_limit=65537)
+    if observation["outcome"] == "completed" and observation["exit_code"] == 0:
+        return observation["stdout"]
+    return None
+
+
+def execute_stdio(
+    program, release, authorize=None, *, terminal=None, collect_files=False, portfolio_data=None,
+):
     from leornian.modules.execution.contracts import ProjectProgram
 
     data = ProjectProgram.model_validate(program).model_dump(mode="json")
@@ -188,19 +218,62 @@ def execute_stdio(program, release, authorize=None, *, terminal=None):
                     ))
                     break
                 name = source + "-" + secrets.token_hex(4)
-                command = _project_options(name) + [
-                    "--mount", _mount(source, "/workspace", readonly=True),
-                    "--mount", _mount(build, "/build", readonly=True),
-                    "--workdir=/workspace", "-i", image, *runtime,
-                ]
-                if terminal:
-                    results.append(_bounded_container(
-                        command, b"", name, 180, authorize, terminal=terminal,
-                    ))
-                    break
-                results.append(_bounded_container(
-                    command, stdin.encode("utf-8"), name, 8, authorize,
-                ))
+                with ExitStack() as cleanup:
+                    mounts=[]
+                    if collect_files or portfolio_data is not None:
+                        exports=source+"-exports"
+                        _new_volume(exports,temporary=True)
+                        cleanup.callback(_remove_volume,exports)
+                        mounts=["--mount",_mount(exports,"/exports")]
+                        holder=exports+"-hold"
+                        cleanup.callback(_remove_container,holder)
+                        _docker(*(_container_options(holder)[1:]),"-d",*mounts,IMAGE,
+                                "python","-I","-c","import time;time.sleep(240)")
+                    if portfolio_data is not None:
+                        seed = _bounded_container(_container_options(name + "-seed") + [
+                            *mounts, "-i", IMAGE, "python", "-I", "-c",
+                            "import sys;open('/exports/data.txt','xb').write(sys.stdin.buffer.read())",
+                        ], portfolio_data.encode(), name + "-seed", 8, authorize)
+                        if seed["outcome"] != "completed" or seed["exit_code"] != 0:
+                            results.extend(_unavailable_cases(1, "portfolio_restore_failed"))
+                            continue
+                    command = _project_options(name) + mounts + [
+                        "--mount", _mount(source, "/workspace", readonly=True),
+                        "--mount", _mount(build, "/build", readonly=True),
+                        "--workdir=/workspace", "-i", image, *runtime,
+                    ]
+                    result = (_bounded_container(command,b"",name,180,authorize,terminal=terminal)
+                              if terminal else _bounded_container(command,stdin.encode(),name,8,authorize))
+                    if (portfolio_data is not None and result["outcome"] == "completed"
+                            and result["exit_code"] == 0):
+                        snapshot = _portfolio_snapshot(name + "-snapshot", exports, authorize)
+                        if snapshot is None:
+                            result = _unavailable_cases(1, "portfolio_snapshot_failed")[0]
+                        else:
+                            result["portfolio_data"] = snapshot
+                    if collect_files and result["outcome"]=="completed" and (not authorize or authorize()):
+                        # Read regular exports after the learner process has exited.
+                        listing=_bounded_container(_container_options(name+"-list")+[
+                            "--mount",_mount(exports,"/exports",readonly=True), IMAGE,"python","-I","-c",
+                            "import base64,json,os,struct,itertools\nrows=[];truncated=False;images=0\n"
+                            "for i,e in enumerate(itertools.islice(os.scandir('/exports'),17)):\n"
+                            " if len(rows)>=8 or i>=16:truncated=True;break\n"
+                            " if not e.is_file(follow_symlinks=False):continue\n"
+                            " if e.name.lower().endswith('.png'):\n"
+                            "  size=e.stat(follow_symlinks=False).st_size\n"
+                            "  with open(e.path,'rb') as f: b=f.read(32768)\n"
+                            "  if len(b)<24 or not b.startswith(b'\\x89PNG\\r\\n\\x1a\\n') or b[12:16]!=b'IHDR':continue\n"
+                            "  w,h=struct.unpack('>II',b[16:24]);ok=images<2 and size<=32768 and 0<w<=2048 and 0<h<=2048\n"
+                            "  rows.append(dict(name=e.name[:100],size=size,preview='',truncated=not ok,**({'png':base64.b64encode(b).decode()} if ok else {})));images+=int(ok);continue\n"
+                            " if not e.name.lower().endswith(('.txt','.csv','.json','.md')):continue\n"
+                            " with open(e.path,'rb') as f: data=f.read(161)\n"
+                            " rows.append(dict(name=e.name[:100],size=e.stat(follow_symlinks=False).st_size,preview=data[:160].decode('utf8','replace'),truncated=len(data)>160))\n"
+                            "print(json.dumps(dict(files=rows,truncated=truncated),ensure_ascii=False))"
+                        ],b"",name+"-list",6,authorize,output_limit=100000)
+                        if listing["outcome"]=="completed" and listing["exit_code"]==0:
+                            result["file_listing"]=json.loads(listing["stdout"])
+                    results.append(result)
+                if terminal:break
             return compilation, results
         finally:
             _remove_volume(build)
@@ -240,7 +313,7 @@ def program_environments():
         {"profile": "sql-query.v1", "dialect": "sqlite", "runtime_version": sqlite},
     ]
     client = os.environ.get("LEORNIAN_RUNNER_SQL_CLIENT_IMAGE", "leornian-sql-client:dev")
-    present = subprocess.run(["docker", "image", "inspect", client], capture_output=True, timeout=8)
+    present = subprocess.run(engine_command("image", "inspect", client), capture_output=True, timeout=8)
     if present.returncode:
         return environments
     for dialect, variable, default, binary in (

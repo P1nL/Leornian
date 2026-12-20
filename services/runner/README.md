@@ -20,7 +20,7 @@ Runner 不裁定 Gate 或掌握度。结果先由 execution 记录，再由 asse
 
 ## 三层状态与按需环境
 
-应用分别显示本机应用后台、Docker 隔离引擎和本人课程环境状态。发行包自带专用 Python、Node、API/教学 Worker/资料 Worker/Relay 镜像与控制器；`bootstrap.local_services` 只管理本应用固定 Compose 项目和进程，后台就绪包含两个 Worker。教学队列为 `leornian.foreground`，资料队列为 `leornian.materials,leornian`，与开发入口路由一致。引擎缺失时打开 Docker 官方安装说明，引擎已安装但未运行时提供明确启动动作；系统组件的权限与重启由用户在安装器中决定。
+桌面应用分别显示 WSL 2、本机隔离引擎和本人 Python 环境状态。工作区自身不依赖 WSL 或 Docker Desktop。只有选择「准备隔离引擎」后才导入随包的 `Leornian-Runner`，控制器通过该发行版内的 Unix socket 调用引擎，不选择用户现有发行版或 Docker context。系统安装权限和可能的重启由用户确认。普通聊天、阅读和笔记共享设备级 `python-standard.v1`，只交付本轮标准输入、输出和退出状态，不生成课程考核记录；关闭对话执行许可不影响已获准的课程运行。
 
 完整路线汇总受控环境清单，确认时由应用自动登记并准备基础工具链；TypeScript 类型包、SQL 驱动及浏览器依赖随各自工具链管理。额外课程框架在路线确认按钮气泡中统一询问，用户可明确选择同时安装或仅确认路线；专用隔离位置由应用管理，技术详情默认折叠。需求绑定本人、此电脑及可选的已确认路线版本；额外安装决定同时检查需求与决定 revision。获准后控制器领取准备任务，依次下载、隔离构建、实际烟测，最后发布冻结实际版本和镜像 ID 的环境 release。新 `project_stdio` / `web_project` 题包在请求、阶段执行、Runner 派发和回报应用时都要求本人当前精确 release；旧 Python / SQL 的公开合同保留原可选字段与执行语义。
 
@@ -64,7 +64,7 @@ HTML/CSS 使用只含 Chromium headless shell 的可信窄配方，来源为官�
 
 ## 开发控制器启动
 
-完成下方首次凭据配置及 `uv sync --directory backend --frozen` 后，日常直接在仓库根目录执行 `pwsh -File .\start.ps1`，即可依次启动后台、隐藏的控制器和 5180 基准网页。控制器日志在 `.runtime/development-runner/`。已有控制器占用单实例锁时，脚本核对项目 Python 和绝对控制器入口，匹配则自动复用并继续启动网页。`Ctrl+C` 只通过原停止信号等待本次新启动的控制器清理，复用的控制器和后台保留运行；若超过 20 秒仍未退出，先保留后台并检查日志。无法核对旧手动进程或只调网页时使用 `-SkipRunner`。
+完成下方首次凭据配置及 `uv sync --directory backend --frozen` 后，日常直接在仓库根目录执行 `pwsh -File .\start.ps1`，即可依次启动后台、隐藏的控制器和 5184 产品网页。控制器日志在 `.runtime/development-runner/`。已有控制器占用单实例锁时，脚本核对项目 Python 和绝对控制器入口，匹配则自动复用并继续启动网页。`Ctrl+C` 只通过原停止信号等待本次新启动的控制器清理，复用的控制器和后台保留运行；若超过 20 秒仍未退出，先保留后台并检查日志。无法核对旧手动进程或只调网页时使用 `-SkipRunner`。
 
 从仓库根目录用 PowerShell 7 执行。首次为本项目追加独立凭据，不读取旧 Aearn 设置：
 
@@ -86,31 +86,9 @@ $env:LEORNIAN_RUNNER_TOKEN = $line.Substring($line.IndexOf('=') + 1)
 
 控制器只允许本机 Docker 命名管道或 Unix 套接字，拒绝 SSH / TCP 端点。读取有效 `DOCKER_CONTEXT` 或 `DOCKER_HOST` 后，将该端点固定在本进程环境中；后续执行和定向清理保持同一引擎，不修改用户全局 context 或代理。Docker 需要使用 Linux 容器模式。
 
-原生资源用 `apps/desktop/package-native.py` 打包。脚本复制白名单 Python 3.12、现有 Node、`native-server.mjs`、控制器与配方，导出应用镜像，生成专用 Compose 和 Tauri 资源配置。先将 `$backendImage` 设为本次最终后端构建 tag，再从仓库根目录执行：
+当前 Windows 桌面产品使用 `apps/desktop/package-product.py`、原生后台和 DeepTutor 工作区。构建输入、打包命令、端口和可选 WSL 的准备方式见[Windows 桌面工作区](../../apps/desktop/README.md#windows-桌面工作区)。早期 `package-native.py` 生成的是历史 LibreChat/Compose 资源，不用于新宿主。
 
-```powershell
-$root = $PWD.Path
-& .\backend\.venv\Scripts\python.exe .\apps\desktop\package-native.py `
-    --frontend .local/librechat-phase4-native-20261107/dist `
-    --backend-image $backendImage --output .local/native-package
-if ($LASTEXITCODE -ne 0) { throw 'Native resources did not finish packaging.' }
-$configuration = Join-Path $root '.local/native-package/tauri.portable.json'
-Push-Location apps/desktop
-try {
-    pnpm exec tauri build --no-bundle --config $configuration
-    if ($LASTEXITCODE -ne 0) { throw 'The native executable did not finish building.' }
-} finally { Pop-Location }
-Copy-Item -LiteralPath apps/desktop/src-tauri/target/release/leornian-desktop.exe `
-    -Destination .local/native-package/Leornian.exe
-$env:LEORNIAN_LOCAL_STATE_DIRECTORY = Join-Path $root '.local/native-acceptance-state'
-Start-Process -FilePath .local/native-package/Leornian.exe
-```
-
-EXE 与 `runtime` 目录一起分发，运行时不要求仓库、uv 或全局 Python / Node。首次启动为专用 `leornian-local` Compose 项目创建随机凭据和独立卷；默认验收端口为 API 8122、前端 5202、数据库 5462、Redis 6392，打包参数可逐项修改，四端口必须不同。被其他应用占用时拒绝接管。上述验收状态目录可独立保留；普通启动默认使用当前用户的应用数据目录。包中的镜像负责应用后台，课程依赖按本人的允许决定准备。
-
-停止本机服务时先向原控制器发停止信号并等待其清理，再停止本应用 API / 教学 Worker / 资料 Worker / Relay / PostgreSQL / Redis，最后停止随包 Node。停止动作保留应用数据卷、原回执和课程缓存；恢复启动继续读取原状态。
-
-开发时可用 `pwsh -File .\start.ps1 -WebPort 5194` 在另一端口打开同一后台和本机 Runner，默认网页端口仍为 5180。
+开发时可用 `pwsh -File .\start.ps1 -WebPort 5194` 在另一端口打开同一开发后台和本机 Runner，默认网页端口为 5184。
 
 ## 隔离与故障
 

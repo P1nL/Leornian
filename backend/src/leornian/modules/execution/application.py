@@ -21,15 +21,16 @@ class Execution:
         )
 
     def claim(
-        self, runner_id: str, program_environments=(), *, example_terminal=False,
+        self, runner_id: str, program_environments=(), *, example_terminal=False, portfolio_data=False,
     ) -> dict | None:
         row = self.connection.execute(
             "SELECT * FROM execution.jobs WHERE status = 'queued' "
             "AND (example_terminal IS NULL OR %s) "
+            "AND (example_input->>'kind' IS DISTINCT FROM 'portfolio' OR %s) "
             "AND (program_environment IS NULL OR program_environment IN "
             "(SELECT jsonb_array_elements(%s::jsonb))) "
             "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-            (example_terminal,
+            (example_terminal, portfolio_data,
              Jsonb([value.model_dump(mode="json") for value in program_environments])),
         ).fetchone()
         if row is None:
@@ -67,6 +68,36 @@ class Execution:
             (actor.id, str(command_id)),
         ).fetchone()
 
+    def portfolio_runs(self, actor, version_ids, *, latest_only=False):
+        if not version_ids:
+            return []
+        distinct = "DISTINCT ON (example_input->>'version_id') " if latest_only else ""
+        return self.connection.execute(
+            f"SELECT {distinct}example_input,program_environment,status,report,created_at,reported_at "
+            "FROM execution.jobs WHERE actor_id=%s AND example_input->>'kind'='portfolio' "
+            "AND example_input->>'version_id'=ANY(%s) "
+            "ORDER BY example_input->>'version_id', created_at DESC,id DESC"
+            + ("" if latest_only else " LIMIT 20"),
+            (actor.id, [str(version_id) for version_id in version_ids]),
+        ).fetchall()
+
+    def portfolio_snapshots(self, actor, version_ids):
+        if not version_ids:
+            return []
+        return self.connection.execute(
+            "SELECT example_input->>'command_id' AS command_id, "
+            "example_input->>'version_id' AS version_id,created_at,"
+            "(example_input->>'expected_stdout' = report#>>'{cases,0,stdout}') AS verified "
+            "FROM execution.jobs WHERE actor_id=%s AND example_input->>'kind'='portfolio' "
+            "AND example_input->>'version_id'=ANY(%s) AND status='reported' "
+            "AND report#>>'{cases,0,portfolio_data}' IS NOT NULL "
+            "AND report#>>'{cases,0,outcome}'='completed' AND report#>>'{cases,0,exit_code}'='0' "
+            "AND (example_input->>'expected_stdout' IS NULL "
+            "OR example_input->>'expected_stdout'=report#>>'{cases,0,stdout}') "
+            "ORDER BY created_at DESC,id DESC LIMIT 40",
+            (actor.id, [str(version_id) for version_id in version_ids]),
+        ).fetchall()
+
     def latest_reported_example(self, actor, conversation_id, artifact_id, revision, before):
         return self.connection.execute(
             "SELECT component_id,language,phase,observed->>'outcome' AS outcome,"
@@ -83,7 +114,7 @@ class Execution:
             (actor.id, before, str(conversation_id), str(artifact_id), str(revision)),
         ).fetchone()
 
-    def reported_example_outcomes(self, actor, conversation_id, artifact_id, revision, before):
+    def reported_example_outcomes(self, actor, conversation_id, artifact_id, revision, before=None):
         rows = self.connection.execute(
             "WITH reports AS (SELECT id,reported_at,example_input->>'command_id' AS command_id,"
             "example_input->>'component_id' AS component_id,example_input->>'language' AS language,"
@@ -93,7 +124,8 @@ class Execution:
             "report#>>'{compilation,outcome}',report->>'error_code') AS outcome,"
             "coalesce(report#>>'{cases,0,exit_code}',report#>>'{compilation,exit_code}')::int "
             "AS exit_code FROM execution.jobs WHERE actor_id=%s AND status='reported' "
-            "AND reported_at<=%s AND example_input->>'conversation_id'=%s "
+            "AND reported_at<=coalesce(%s::timestamptz,'infinity') "
+            "AND example_input->>'conversation_id'=%s "
             "AND NOT (example_input ? 'practice_only') "
             "AND example_input->>'artifact_id'=%s "
             "AND example_input->>'expected_artifact_revision'=%s"

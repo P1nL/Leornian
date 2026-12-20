@@ -3,18 +3,8 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from leornian.modules.execution.contracts import CaseOutput, ProjectLanguage
+from leornian.modules.execution.contracts import CaseOutput, ExampleRunSurface, ProjectLanguage
 from leornian.shared_kernel.contracts import Contract
-
-
-class ExampleRunSurface(Contract):
-    run_label: str
-    stdin_label: str
-    stdin_hint: str
-    input_mode: Literal["multiline_before_run", "line_during_run"]
-    output_mode: Literal["replace_on_next_run", "live_terminal"]
-    share_code_label: str | None = Field(default=None, exclude_if=lambda value: value is None)
-
 
 EXAMPLE_RUN_SURFACE = ExampleRunSurface(
     run_label="运行", stdin_label="标准输入", stdin_hint="运行前填写，多次输入请分行。",

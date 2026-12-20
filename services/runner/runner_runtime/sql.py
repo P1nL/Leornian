@@ -7,6 +7,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from leornian.modules.execution.engine_cli import engine_command
+
 from .sandbox import (
     IMAGE,
     CleanupError,
@@ -136,7 +138,7 @@ def _start_sql_server(
                 raise RuntimeError("execution_authorization_changed")
             next_authorization = time.monotonic() + 2
         result = subprocess.run(
-            ["docker", "exec", name, *probe], capture_output=True, timeout=4,
+            engine_command("exec", name, *probe), capture_output=True, timeout=4,
         )
         if result.returncode == 0:
             break

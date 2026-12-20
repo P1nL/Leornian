@@ -11,6 +11,8 @@ import threading
 import time
 from pathlib import Path
 
+from leornian.modules.execution.engine_cli import engine_command
+
 IMAGE = os.environ.get("LEORNIAN_RUNNER_IMAGE", "python:3.12-slim")
 STOP_FILE = os.environ.get("LEORNIAN_RUNNER_STOP_FILE")
 
@@ -25,11 +27,11 @@ class CleanupError(RuntimeError):
 
 
 
-def _bounded_container(command, input_bytes, name, timeout, authorize=None, *, terminal=None):
+def _bounded_container(command, input_bytes, name, timeout, authorize=None, *, terminal=None, output_limit=4096):
     if authorize and not authorize():
         return _unavailable_cases(1, "execution_authorization_changed")[0]
     process = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        engine_command(*command[1:]), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     output = {"stdout": bytearray(), "stderr": bytearray()}
     chunks, lines = queue.SimpleQueue(), queue.SimpleQueue()
@@ -40,11 +42,11 @@ def _bounded_container(command, input_bytes, name, timeout, authorize=None, *, t
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while chunk := pipe.read1(512):
             target = output[key]
-            kept = chunk[:max(0, 4096 - len(target))]
+            kept = chunk[:max(0, output_limit - len(target))]
             target.extend(kept)
             if terminal and kept:
                 chunks.put(decoder.decode(kept).replace("\x00", "\ufffd"))
-            if len(target) >= 4096:
+            if len(target) >= output_limit:
                 limit.set()
         if terminal:
             chunks.put(decoder.decode(b"", final=True))
@@ -135,7 +137,7 @@ def _bounded_container(command, input_bytes, name, timeout, authorize=None, *, t
         # Replacement characters can grow invalid/truncated UTF-8 beyond the byte limit.
         text = output[key].decode("utf-8", errors="replace").replace("\x00", "\ufffd")
         value = text.encode("utf-8")
-        return value[:4096].decode("utf-8", errors="ignore")
+        return value[:output_limit].decode("utf-8", errors="ignore")
 
     return {
         "exit_code": process.returncode,
@@ -148,7 +150,7 @@ def _bounded_container(command, input_bytes, name, timeout, authorize=None, *, t
 
 def _docker(*arguments, input_bytes=None, timeout=10):
     result = subprocess.run(
-        ["docker", *arguments], input=input_bytes, capture_output=True, timeout=timeout,
+        engine_command(*arguments), input=input_bytes, capture_output=True, timeout=timeout,
     )
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[:1000])
@@ -160,7 +162,7 @@ def _remove_container(name):
     try:
         try:
             result = subprocess.run(
-                ["docker", "rm", "--force", name], capture_output=True, timeout=8,
+                engine_command("rm", "--force", name), capture_output=True, timeout=8,
             )
         except subprocess.TimeoutExpired:
             result = None
@@ -171,7 +173,7 @@ def _remove_container(name):
         deadline = time.monotonic() + 5
         while True:
             state = subprocess.run(
-                ["docker", "inspect", "--format", "{{.State.Status}}", name],
+                engine_command("inspect", "--format", "{{.State.Status}}", name),
                 capture_output=True, timeout=3,
             )
             if state.returncode and any(

@@ -155,7 +155,7 @@ def main():
                 continue
             claim = api("/internal/executions/claim", token, {
                 "runner_id": "local-docker", "program_environments": environments,
-                "example_terminal": True,
+                "example_terminal": True, "portfolio_data": True,
             })
             if not claim:
                 time.sleep(1)
@@ -176,6 +176,9 @@ def main():
                     exchange = terminal_exchange(claim, token) if claim.get("interactive") else None
                     compilation, cases = execute_stdio(
                         program, release, authorize, terminal=exchange,
+                        **({"collect_files": True} if claim.get("collect_files") else {}),
+                        **({"portfolio_data": claim["portfolio_data"]}
+                           if claim.get("portfolio_data") is not None else {}),
                     )
                 elif program["profile"] == "web-check.v1":
                     compilation, cases = execute_web_with_build(program, release, authorize)
