@@ -108,6 +108,8 @@ test('opening a transferred conversation waits out an older sidebar snapshot bef
   assert.equal(store.getSnapshot().snapshot.conversations[0].id, 'created');
   await store.ensureConversation(before.actor.id, 'created');
   assert.equal(reads, 2);
+  await store.ensureConversation(before.actor.id, 'created', true);
+  assert.equal(reads, 3);
 });
 
 test('accepted text plays locally after success and survives the terminal snapshot refresh', async (t) => {

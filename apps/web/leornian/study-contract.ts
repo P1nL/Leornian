@@ -119,6 +119,7 @@ export type StudyFrame = HTMLIFrameElement & {
   courseReadCache?: CourseReadCache;
   publishSidebar?: (snapshot: CourseSnapshot | null, error: string) => void;
   retrySidebar?: () => void;
+  syncTransfer?: (actorId: string, conversationId: string) => Promise<void>;
   bankSidebar?: CourseBankSlot;
 };
 export const studyEvent = "leornian:study";

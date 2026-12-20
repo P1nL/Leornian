@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, Expand, MessageCircle, Shrink } from "lucide-react";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { useOpenCourseLocation } from "./course-navigation";
+import { useActiveWorkspaceId } from "@/hooks/useActiveWorkspaceId";
+import { knownCourseHost } from "./course-host";
 import { studyConversationHref } from "./programming-pages";
 import { expandInline } from "./InlineViewer";
 import { codeProject, linkedControls, sliceIndices, splitReply, type LocalValues, type Widget } from "./message-blocks";
@@ -152,6 +154,7 @@ function Experiment({ block, state, update }: {
 
 function EnterCourse({ block, context }: { block: Schema["StudyBlock"]; context: ReplyContext }) {
   const openCourse = useOpenCourseLocation();
+  const workspace = useActiveWorkspaceId();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -178,6 +181,8 @@ function EnterCourse({ block, context }: { block: Schema["StudyBlock"]; context:
           const id = transition.conversation_id;
           const key = `leornian.native.composer:${actor.id}:${id}`;
           if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, block.goal);
+          await knownCourseHost(workspace)?.frame?.syncTransfer?.(actor.id, id);
+          if (signal.aborted) return;
           openCourse(studyConversationHref(id));
           return;
         }

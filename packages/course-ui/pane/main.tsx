@@ -625,7 +625,10 @@ function CourseRuntime() {
       (window.frameElement as StudyFrame | null)?.publishSidebar?.(snapshot, error);
     };
     const frame = window.frameElement as StudyFrame | null;
-    if (frame) frame.retrySidebar = () => void nativeStore.refresh().catch(() => {});
+    if (frame) {
+      frame.retrySidebar = () => void nativeStore.refresh().catch(() => {});
+      frame.syncTransfer = (actorId, id) => nativeStore.ensureConversation(actorId, id, true);
+    }
     const stopSnapshot = nativeStore.subscribe(saveSnapshot);
     saveSnapshot();
     const stopReads = query.getQueryCache().subscribe(event => {
@@ -635,7 +638,11 @@ function CourseRuntime() {
         key[0] === "course-history" || key[0] === "material-inbox" || (key[0] === "question-bank" && key[2] === "directory")
       )) readCache.entries.set(queryHash, { key, data: state.data as S["BankNode"][] | S["Notification"][] | CourseHistoryPage });
     });
-    return () => { if (frame) delete frame.retrySidebar; stopSnapshot(); stopReads(); };
+    return () => {
+      if (frame) { delete frame.retrySidebar; delete frame.syncTransfer; }
+      stopSnapshot();
+      stopReads();
+    };
   }, []);
   useEffect(() => {
     let stop = nativeStore.start();

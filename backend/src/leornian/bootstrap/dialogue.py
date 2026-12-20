@@ -16,6 +16,7 @@ from leornian.modules.knowledge.materials import Materials
 from leornian.modules.learning.application import Learning
 from leornian.modules.learning.contracts import GoalInput
 from leornian.modules.learning.infrastructure import PgGoalStore
+from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.contracts import TransitionReceipt
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.modules.tutor.teaching_style import TeachingStyle
@@ -197,10 +198,12 @@ class DialogueWorkflow:
             raise BusinessError("precondition_failed", "学习目标准备失败，请查看任务记录。")
         if job.status != "succeeded" or not job.result_ref:
             return TransitionReceipt(job_id=accepted.job_id)
-        conversation = self.tutor.conversation(token, job.result_ref)
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             if not WorkspaceSearch.for_actor(self.settings, actor):
                 raise BusinessError("not_found", "原对话已不可用。")
-            PgTutorStore(connection).attach_origin(actor, conversation.id, data)
+            Learning(PgGoalStore(connection)).get_goal(actor, job.result_ref)
+            store = PgTutorStore(connection)
+            conversation = Tutor(store).conversation(actor, job.result_ref)
+            store.attach_origin(actor, conversation.id, data)
         return TransitionReceipt(job_id=accepted.job_id, conversation_id=conversation.id)
