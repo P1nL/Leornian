@@ -10,6 +10,7 @@ import { displaySessionTitle } from "@/lib/session-title";
 
 const listed = (session: SessionSummary) =>
   !session.preferences?.archived &&
+  (!session.preferences?.leornian_work_id || session.message_count > 0) &&
   !session.preferences?.parent_session_id &&
   !isLearningSession(session);
 

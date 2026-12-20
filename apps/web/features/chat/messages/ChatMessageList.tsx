@@ -42,6 +42,7 @@ import { LearningText } from "@/components/common/LearningText";
 import { ChatUserBubble, ChatUserText } from "@/leornian/ChatUserBubble";
 import AssistantResponse from "@/components/common/AssistantResponse";
 import { DialoguePassages } from "@/leornian/DialoguePassages";
+import { WorkReceipts } from "@/leornian/WorkReceipts";
 import {
   InlineFileCardProvider,
   mergeGeneratedFiles,
@@ -1310,6 +1311,8 @@ export const AssistantMessage = memo(function AssistantMessage({
           events={events}
         />
       )}
+      {events.some(event => event.metadata?.tool_name === "local_work") &&
+        <WorkReceipts events={events} active={!!isStreaming} />}
       {!isStreaming && <DialoguePassages sessionId={sessionId} events={events} />}
       {events.some(event => event.type === "sources" &&
         Array.isArray(event.metadata.sources) && event.metadata.sources.some(source =>

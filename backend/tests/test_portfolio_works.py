@@ -79,10 +79,12 @@ def test_internal_work_survives_course_changes_and_versions_are_isolated(
     })
     assert "previous" not in json.loads(sent["messages"][-1]["content"])
     assert client.request("DELETE", base + "/links", json=link).json()["links"] == []
+    assert client.get(url).json()["link"] is None
     assert client.put(url, json={**draft, "parent_version_id": formal["id"],
                                  "expected_revision": 0}).status_code == 409
     assert client.delete(f"/v1/goals/{plan.goal_id}").is_success
     assert client.get(details).status_code == 404
+    assert client.get(another + "/document").json()["link"] is None
     assert client.get(url).json()["content"] == "新版本"
     assert len(client.get(revisions).json()) == 2
 
@@ -120,3 +122,58 @@ def test_work_threads_preserve_native_history_and_reject_other_work(
         works.require_thread(session.actor, UUID(work["id"]), sid)
         with pytest.raises(BusinessError):
             works.require_thread(session.actor, UUID(other["id"]), sid)
+
+
+def test_local_uncommitted_snapshot_preview_and_targeted_undo(
+    database, workspace_home, session, tmp_path, workflow,
+):
+    owner = tmp_path / "owner.json"
+    owner.write_text(json.dumps({"actor": str(session.actor.id)}))
+    client = TestClient(create_app(Settings(
+        database_url=database.url, workspace_home=str(workspace_home),
+        workspace_owner_file=str(owner),
+    )))
+    client.headers["Authorization"] = f"Bearer {session.token}"
+    folder = tmp_path / "local"
+    folder.mkdir()
+    original = folder / "data.csv"
+    original.write_bytes(b"\xef\xbb\xbfcol\r\n1\r\n")
+    (folder / "scan.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
+    (folder / "photo.png").write_bytes(b"<html>")
+    work = client.post("/v1/host/open", json={"path": str(folder)}).json()
+    base = f"/v1/host/works/{work['id']}"
+    response = client.get(base + "/preview?path=scan.pdf")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-type"] == "application/pdf"
+    assert not client.get(base + "/preview?path=photo.png").is_success
+    assert not client.get(base + "/preview?path=../owner.json").is_success
+    file = client.get(base + "/file?path=data.csv").json()
+    command = str(uuid4())
+    edit = client.put(base + "/file", json={
+        "path": file["path"], "expected_revision": file["revision"],
+        "content": "col\r\n2\r\n", "command_id": command,
+    }).json()
+    url = base + "/changes/" + command
+    foreign = {"Authorization": f"Bearer {workflow.create_session('Other').token}"}
+    assert not client.get(url, headers=foreign).is_success
+    info = client.get(url).json()
+    assert info["before"] == file["content"] and info["current"] == edit["content"]
+    snapshot = {
+        "title": "数据", "content": "data.csv", "parent_version_id": None,
+        "expected_revision": 0, "local_revisions": {"data.csv": edit["revision"]},
+    }
+    versions = f"/v1/works/{work['id']}/versions"
+    saved = client.post(versions, json=snapshot, headers=_key()).json()
+    assert saved["local_files"] == {"data.csv": edit["content"]}
+    original.write_bytes(b"other")
+    request = url + "/undo?command_id=" + str(uuid4())
+    assert client.post(request).status_code == 409
+    assert client.get(url).json()["changed"] and original.read_bytes() == b"other"
+    original.write_bytes(b"\xef\xbb\xbfcol\r\n2\r\n")
+    assert client.post(request).status_code == 204
+    assert client.post(request).status_code == 204
+    assert original.read_bytes() == b"\xef\xbb\xbfcol\r\n1\r\n"
+    assert client.get(versions + "/" + saved["id"]).json() == saved
+    assert client.delete(base).status_code == 204
+    assert not client.get(url).is_success
+    assert original.is_file()

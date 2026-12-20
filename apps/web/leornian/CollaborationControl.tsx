@@ -98,10 +98,40 @@ export function CollaborationDefaultsSection() {
 
 export function CollaborationControl({ sessionId, surface, workId }: Props) {
   if (!sessionId) return null;
-  return <SessionControl key={`${sessionId}:${surface}:${workId || ""}`} sessionId={sessionId} surface={surface} />;
+  return <SessionControl key={`${sessionId}:${surface}:${workId || ""}`}
+    sessionId={sessionId} surface={surface} workId={workId} />;
 }
 
-function SessionControl({ sessionId, surface }: { sessionId: string; surface: Surface }) {
+function WorkPermissions({ workId, sessionId }: { workId: string; sessionId: string }) {
+  const { i18n } = useTranslation();
+  const zh = (i18n.resolvedLanguage || i18n.language || "zh").startsWith("zh");
+  const path = `/v1/host/works/${encodeURIComponent(workId)}/permissions`;
+  const grants = useCourseRead<components["schemas"]["WorkGrant"][]>(`${path}?session_id=${encodeURIComponent(sessionId)}`);
+  const [error, setError] = useState("");
+  async function revoke(id: string) {
+    setError("");
+    try {
+      const response = await fetch(`/leornian${path}/${id}`, { method: "DELETE" });
+      if (!response.ok) throw Error((await response.json()).message || `HTTP ${response.status}`);
+      grants.reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  if (error || grants.error) return <InlineAlert tone="danger">{error || grants.error}</InlineAlert>;
+  if (!grants.data?.length) return null;
+  return <div className="grid max-h-36 gap-2 overflow-auto text-xs">
+    {grants.data.map(grant => <div key={grant.id} className="flex items-center gap-2">
+      <span className="min-w-0 flex-1 truncate" title={grant.target}>
+        {grant.lifetime === "work" ? (zh ? "作品" : "Work") : (zh ? "本次会话" : "Session")}
+        {" · "}{grant.capability} {grant.target}
+      </span>
+      <button type="button" onClick={() => void revoke(grant.id)}>{zh ? "撤销" : "Revoke"}</button>
+    </div>)}
+  </div>;
+}
+
+function SessionControl({ sessionId, surface, workId }: Props & { sessionId: string }) {
   const path = `/v1/collaboration/sessions/${encodeURIComponent(sessionId)}?surface=${surface}`;
   const read = usePreferences<State>(path);
   const { labels, choices } = useLabels();
@@ -131,6 +161,7 @@ function SessionControl({ sessionId, surface }: { sessionId: string; surface: Su
             {Object.entries(choices[key]).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
           </select>
         </label>)}
+        {open && workId && <WorkPermissions workId={workId} sessionId={sessionId} />}
         {data.generation && <button type="button" className="text-left text-xs text-muted-foreground hover:text-foreground"
           onClick={() => void read.save()}>{labels.end}</button>}
       </fieldset>}

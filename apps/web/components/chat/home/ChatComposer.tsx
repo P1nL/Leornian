@@ -29,6 +29,7 @@ import {
   ChevronRight,
   ClipboardList,
   Database,
+  FolderOpen,
   Loader2,
   MessageSquare,
   Mic,
@@ -45,6 +46,8 @@ import {
   ATTACHMENT_ACCEPT,
 } from "@/lib/doc-attachments";
 import { useTranslation } from "react-i18next";
+import { useWorkDock } from "@/leornian/WorkSurface";
+import { CollaborationControl } from "@/leornian/CollaborationControl";
 
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
@@ -252,8 +255,8 @@ export default memo(function ChatComposer({
   selectedPersona,
   selectedMemoryFiles,
   selectedKnowledgeBases,
-  isStreaming,
-  awaitingUserReply = false,
+  isStreaming: mainStreaming,
+  awaitingUserReply: mainWaiting = false,
   isVisualizeMode,
   capabilityNeedsConfig,
   capabilityConfigConfirmed,
@@ -305,7 +308,7 @@ export default memo(function ChatComposer({
   onPaste,
   onAddFiles,
   onSelectCapability,
-  onCancelStreaming,
+  onCancelStreaming: cancelMain,
   prefillInputRef,
   focusInputRef,
   queueWhileStreaming = false,
@@ -501,7 +504,13 @@ export default memo(function ChatComposer({
   /** A surface's own control at the far end of the tray (who answers). */
   trayEnd?: ReactNode;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const dock = useWorkDock();
+  const work = dock?.bar;
+  const isStreaming = work ? work.streaming : mainStreaming;
+  const awaitingUserReply = work ? false : mainWaiting;
+  const onCancelStreaming = work?.cancel ?? cancelMain;
+  const chinese = i18n.language.startsWith("zh");
   const hosted = !!editor;
   const capabilityLabel = useCapabilityLabel();
   const { value: pageCustomization } = usePageCustomization();
@@ -918,6 +927,7 @@ export default memo(function ChatComposer({
   // every keystroke (no `hasContent` in deps), so the memoized ComposerInput
   // doesn't get re-rendered just because we observed a content-empty toggle.
   const handleInputChange = useCallback((val: string) => {
+    if (work) { work.change(val); return; }
     if (editor) { editor.change(val); return; }
     draftTextRef.current = val;
     const next = !!val.trim();
@@ -931,10 +941,14 @@ export default memo(function ChatComposer({
     }
     draftLocationRef.current = currentWorkspaceDraftLocation();
     scheduleDraftSave();
-  }, [editor, scheduleDraftSave]);
+  }, [editor, scheduleDraftSave, work]);
 
   const doSend = useCallback(
     (content: string) => {
+      if (work) {
+        if (work.ready && !work.streaming && content.trim()) work.send(content);
+        return false;
+      }
       if (editor) {
         if (!editor.disabled && !editor.sendDisabled && content.trim()) onSend(content);
         // The course clears a draft only after it has a receipt.
@@ -972,7 +986,7 @@ export default memo(function ChatComposer({
       focusTextarea();
       return true;
     },
-    [editor, awaitingUserReply, capabilityConfigConfirmed, capabilityNeedsConfig,
+    [editor, work, awaitingUserReply, capabilityConfigConfirmed, capabilityNeedsConfig,
       cancelDraftSave, enqueueDraftWrite, focusTextarea, isStreaming, onRequestConfigConfirm, onSend],
   );
 
@@ -1005,15 +1019,16 @@ export default memo(function ChatComposer({
   // user has to click *Confirm* in the right-side Activity panel first.
   // Clicking the send button while in this state surfaces the config card
   // (via `onRequestConfigConfirm`) instead of silently doing nothing.
-  const isConfigBlocked = capabilityNeedsConfig && !capabilityConfigConfirmed;
-  const hasIntent = editor ? !!editor.value.trim() && !editor.sendDisabled && !editor.disabled : hasContent || hasReferences;
+  const isConfigBlocked = !work && capabilityNeedsConfig && !capabilityConfigConfirmed;
+  const hasIntent = work ? work.ready && !!work.value.trim()
+    : editor ? !!editor.value.trim() && !editor.sendDisabled && !editor.disabled : hasContent || hasReferences;
   // A turn paused on a question is technically still streaming, but the only
   // thing that can move it forward is the user's answer. Locking the composer
   // there made the interactive card the ONLY way to answer — and left the
   // learner with no way out at all if the card failed to render.
   // Where the surface can hold messages for a running turn, a message typed
   // mid-turn is sent (queued) and Stop moves to a button of its own.
-  const queuing = Boolean(queueWhileStreaming) && isStreaming && !awaitingUserReply;
+  const queuing = !work && Boolean(queueWhileStreaming) && isStreaming && !awaitingUserReply;
   const streamingBlocksSend = isStreaming && !awaitingUserReply && !(queuing && hasIntent);
   const canSend = hasIntent && !streamingBlocksSend && !isConfigBlocked;
 
@@ -1358,10 +1373,10 @@ export default memo(function ChatComposer({
               ? "border-[var(--primary)] bg-[var(--primary)]/[0.03]"
               : "border-[var(--border)]/55"
           }`}
-          onDragEnter={onDragEnter}
-          onDragLeave={onDragLeave}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
+          onDragEnter={work ? undefined : onDragEnter}
+          onDragLeave={work ? undefined : onDragLeave}
+          onDragOver={work ? undefined : onDragOver}
+          onDrop={work ? undefined : onDrop}
           data-drag-counter={dragCounter.current}
         >
           {dragging && (
@@ -1390,7 +1405,16 @@ export default memo(function ChatComposer({
             tabIndex={-1}
           />
 
-          {inputHeader}
+          {work && <div className="mx-4 flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground">
+            <FolderOpen size={14} aria-hidden className="shrink-0" />
+            <span className="truncate">{work.title}</span>
+            {work.quote && <>
+              <span className="truncate border-l border-[var(--border)] pl-2">{work.quote}</span>
+              <button type="button" aria-label={chinese ? "解除引用" : "Clear reference"} className="ml-auto"
+                onClick={work.clearQuote}><X size={14} /></button>
+            </>}
+          </div>}
+          {!work && <>{inputHeader}
           {attachments.map((file, index) =>
             isQuoteAttachment(file) ? (
               <QuotedPassage
@@ -1402,17 +1426,18 @@ export default memo(function ChatComposer({
           )}
           <SelectedResources items={contextTreeItems}/>
           <AttachmentProcessingStatus items={attachmentProcessing} />
-          {inputFooter}
+          {inputFooter}</>}
           <ComposerInput
-            editor={editor}
+            editor={work ? undefined : editor}
+            workValue={work?.value}
             ref={inputHandleRef}
             textareaRef={textareaRef}
             isVisualizeMode={isVisualizeMode}
             isStreaming={streamingBlocksSend}
-            canSendEmpty={hasReferences}
+            canSendEmpty={!work && hasReferences}
             onSend={doSend}
             onInputChange={handleInputChange}
-            onPaste={onPaste}
+            onPaste={work ? () => {} : onPaste}
             connectedAgents={connectedAgents}
             selectedAgent={selectedAgent}
             onSelectAgent={onSelectAgent}
@@ -1440,10 +1465,11 @@ export default memo(function ChatComposer({
             replyLanguageDisabled={replyLanguageDisabled}
             onReplyLanguageChange={onReplyLanguageChange}
             languagePickerBelow={!hasMessages && !docked}
-            placeholder={inputPlaceholder ?? (createKindDef ? t(createKindDef.placeholderKey) : undefined)}
-            placeholderCompletion={inputPlaceholderCompletion}
-            minHeight={hasMessages || docked ? 28 : 64}
-            lead={leadTokens}
+            placeholder={work ? (chinese ? "询问 Leo…" : "Ask Leo…")
+              : inputPlaceholder ?? (createKindDef ? t(createKindDef.placeholderKey) : undefined)}
+            placeholderCompletion={work ? undefined : inputPlaceholderCompletion}
+            minHeight={work || hasMessages || docked ? 28 : 64}
+            lead={work ? undefined : leadTokens}
           />
 
           {attachmentError && (
@@ -1464,7 +1490,7 @@ export default memo(function ChatComposer({
           <div className="px-3 pb-2 pt-0.5">
             <div className={styles.toolbar}>
               <div className={styles.context}>
-                {
+                {!work &&
                   <ComposerResources
                     selectedCount={editor?.fileCount ?? contextTreeItems.length}
                     items={resourceItems}
@@ -1473,7 +1499,7 @@ export default memo(function ChatComposer({
                     onBack={() => {}}
                     triggerRef={spaceBtnRef}
                     panelRef={spaceMenuRef}
-                    materials={(
+                    materials={<>
                       <ChatSpaceMenu
                         attachmentsOnly={hosted}
                         attachmentDescription={editor?.fileDescription}
@@ -1495,11 +1521,20 @@ export default memo(function ChatComposer({
                           else if (key === "memory") onSelectMemoryPicker();
                         }}
                       />
-                    )}
+                      {dock && <button type="button"
+                        className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted"
+                        onClick={() => { onSetSpaceMenuOpen(false); dock.open(); }}>
+                        <FolderOpen size={15} strokeWidth={1.7} aria-hidden className="text-muted-foreground" />
+                        {chinese ? "作品" : "Works"}
+                      </button>}
+                    </>}
                   />
                 }
+                {dock && <CollaborationControl workId={work?.workId}
+                  sessionId={work ? work.sessionId : dock.sessionId}
+                  surface={work ? work.course ? "course_work" : "work" : dock.surface} />}
 
-                {showCapabilityChip && !modeInTray && (
+                {!work && showCapabilityChip && !modeInTray && (
                   <div className="relative min-w-0 max-w-full">
                     <Tooltip label={capabilityLabel(activeCap)} suppressed={capMenuOpen} side="top">
                       <button
@@ -1627,7 +1662,7 @@ export default memo(function ChatComposer({
               </div>
 
               <div className={styles.actions}>
-                {editor ? editor.modelControl : <ModelSelector
+                {!work && <>{editor ? editor.modelControl : <ModelSelector
                   options={llmOptions}
                   activeDefault={activeLLMDefault}
                   value={llmSelection}
@@ -1678,7 +1713,7 @@ export default memo(function ChatComposer({
                       <Mic size={16} strokeWidth={1.9} />
                     )}
                   </button>
-                </Tooltip>}
+                </Tooltip>}</>}
 
                 {/* The thing you press is the thing that's working is the
                     thing you press to stop — one element for the whole turn,
@@ -1737,7 +1772,7 @@ export default memo(function ChatComposer({
             </div>
           </div>
         </div>
-        {trayMode || (resourceCatalog && resourceSelection && onResourceSelectionChange) || trayCreate || answerMode || partnerLinks || trayEnd ? (
+        {!work && (trayMode || (resourceCatalog && resourceSelection && onResourceSelectionChange) || trayCreate || answerMode || partnerLinks || trayEnd) ? (
           <ComposerTray
             controls={controls}
             placement={hasMessages || docked ? "up" : "down"}

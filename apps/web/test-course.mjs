@@ -432,13 +432,12 @@ try {
     assert.equal(await routeTab.getAttribute("aria-pressed"), "true");
     assert.equal(await routeOutline.locator("li :is(button, a[href])").count(), 0);
     const portfolioCourse = await routeOutline.getByRole("heading", { level: 2 }).first().innerText();
-    assert.equal(await routeOutline.getByText(/课程作品|学习记录|我的复盘|本节点的 AI 帮助/).count(), 0);
+    assert.equal(await routeOutline.getByText(/学习记录|我的复盘|本节点的 AI 帮助/).count(), 0);
     const portfolioTab = viewer.getByRole("button", { name: "课程作品", exact: true });
-    const portfolio = viewer.getByRole("region", { name: "课程作品", exact: true });
+    const portfolio = page.locator('[role="dialog"][popover="manual"][aria-modal="true"]');
     await portfolioTab.click();
     await portfolio.getByRole("button", { name: "创建作品" }).waitFor();
-    await routeOutline.waitFor({ state: "hidden" });
-    assert.equal(await portfolioTab.getAttribute("aria-pressed"), "true");
+    assert.equal(await viewer.evaluate(el => !!el.closest("[inert]")), true);
     await portfolio.getByRole("button", { name: "创建作品" }).click();
     await portfolio.getByLabel("作品名称").fill("边界条件说明");
     await portfolio.getByLabel("作品正文").fill("### 循环次数\n\n对长度为 $n$ 的列表，遍历每个元素一次。\n\n$$T(n) = n$$\n\n| 输入 | 遍历次数 |\n| --- | --- |\n| 空列表 | 0 |\n| 三个元素 | 3 |");
@@ -447,9 +446,10 @@ try {
     await portfolio.getByRole("cell", { name: "空列表" }).waitFor();
     await portfolio.getByRole("button", { name: "编辑", exact: true }).click();
     await portfolio.getByLabel("作品正文").fill("用普通列表检查筛选结果。");
-    await routeTab.click();
+    await portfolio.getByRole("button", { name: "关闭作品" }).click();
     await portfolio.waitFor({ state: "hidden" });
     await portfolioTab.click();
+    await portfolio.getByText("边界条件说明", { exact: true }).click();
     assert.equal(await portfolio.getByLabel("作品正文").inputValue(), "用普通列表检查筛选结果。");
     const saveVersion = portfolio.getByRole("button", { name: "保存新版本" });
     await saveVersion.click();
@@ -466,6 +466,9 @@ try {
     await portfolio.getByText("补充空列表测试", { exact: true }).waitFor();
     await portfolio.getByRole("combobox", { name: "评阅范围" }).selectOption("course");
     await portfolio.getByRole("button", { name: "提交 AI 评阅" }).waitFor();
+    await portfolio.getByRole("button", { name: "关闭作品" }).click();
+    await portfolio.waitFor({ state: "hidden" });
+    assert.equal(await routeTab.getAttribute("aria-pressed"), "true");
     assert.equal(await page.getByRole("complementary", { name: "课程路线" }).count(), 0);
     assert.equal(await study.getByRole("region", { name: "学习路线与课时" }).count(), 0);
     assert(await queued.isVisible());

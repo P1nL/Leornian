@@ -90,10 +90,10 @@ class PortfolioRuns:
             rows = Execution(connection).portfolio_runs(actor, [version_id])
             return [_result(row) for row in rows]
 
-    def snapshots(self, token, plan_id):
+    def snapshots(self, token, plan_id, work_id=None):
         with self.database.transaction(snapshot=True) as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
-            history = PortfolioService(connection).history(actor, plan_id)
+            history = PortfolioService(connection).history(actor, plan_id, work_id)
             versions = {str(item.id): item.version for item in history.versions}
             return [
                 PortfolioSnapshot(
@@ -151,7 +151,7 @@ class PortfolioRuns:
             raise BusinessError("not_found", "找不到这一份运行数据。")
         run = _result(row)
         source = PortfolioService(connection).get_version(actor, run.version_id)
-        if source.plan_id != work.plan_id:
+        if source.plan_id != work.plan_id or source.work_id != work.work_id:
             raise BusinessError("not_found", "找不到本课程的运行数据。")
         if run.status != "completed" or run.verified is False:
             raise BusinessError("precondition_failed", "请选择运行成功且校验未失败的快照。")

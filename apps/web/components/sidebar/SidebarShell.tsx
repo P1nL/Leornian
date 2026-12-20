@@ -205,6 +205,7 @@ export function SidebarShell({
   const listed = sessions.filter(
     (session) =>
       !session.preferences?.archived &&
+      (!session.preferences?.leornian_work_id || session.message_count > 0) &&
       !session.preferences?.parent_session_id &&
       !isNoteSession(session),
   );

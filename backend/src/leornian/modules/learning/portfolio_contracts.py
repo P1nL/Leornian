@@ -142,7 +142,7 @@ class PortfolioDraftInput(PortfolioSubmission):
     expected_revision: int = Field(default=0, ge=0, strict=True)
 
 
-class PortfolioDraft(PortfolioSubmission):
+class PortfolioDraft(WorkText, WorkNode):
     id: UUID
     plan_id: UUID
     work_id: UUID

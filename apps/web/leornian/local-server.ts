@@ -436,6 +436,7 @@ export async function handleLocal(request: Request, parts: string[]) {
     );
     const out = new Headers({
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
       "X-Accel-Buffering": "no",
       "Content-Type": r.headers.get("content-type") || "application/json",
     });

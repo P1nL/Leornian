@@ -165,7 +165,7 @@ function WorkEditor({ outline, labels, planId, editor, change, cancel, saved }: 
   }, [editor, change, draft, publishVersion]);
 
   useEffect(() => {
-    if (!draft.project || !editor.dirty || pending || savingDraft || error
+    if (!editor.dirty || pending || savingDraft || error
       || !draft.title.trim() || !draft.content.trim()) return;
     const timer = window.setTimeout(() => persistDraft(), 900);
     return () => window.clearTimeout(timer);
@@ -189,7 +189,8 @@ function WorkEditor({ outline, labels, planId, editor, change, cancel, saved }: 
       labels={labels.project} change={project => edit({ project })}
       savedDraft={editor.draftId && editor.revision && editor.draftSaved ? {
         id: editor.draftId, revision: editor.revision, planId, update: value => {
-          const { id, revision, plan_id: plan, ...next } = value;
+          const { id, revision, plan_id: plan, work_id: owner, ...next } = value;
+          if (owner && owner !== planId) return;
           if (plan === planId) change({ draft: next, revision, draftId: id, draftSaved: true });
         },
       } : undefined} />}
@@ -295,8 +296,8 @@ function ResumeDraft({ planId, labels, outline, latest, change }: Pick<Props, "p
   );
   if (error) return <ReadError labels={labels} reload={reload} />;
   if (!data) return null;
-  const { revision, id, plan_id: plan, ...draft } = data;
-  if (plan !== planId) return null;
+  const { revision, id, plan_id: plan, work_id: owner, ...draft } = data;
+  if (plan !== planId || (owner && owner !== planId)) return null;
   const stale = draft.plan_revision !== outline.revision || draft.parent_version_id !== (latest ?? null);
   return <div className="mb-3">
     {stale && <p className={styles.hint}>{labels.project.changed}</p>}

@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { ComposerSlot, NoteDock } from "./NoteDock";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { StudySessionEntry, usePageWaiting } from "./PageStage";
 import { SlidingPane } from "./SlidingPane";
 import { useTranslation } from "react-i18next";
@@ -17,7 +17,7 @@ import { MaterialActivityPanel } from "./CourseMaterialActivity";
 import { FeaturePage, PageHeader } from "@/components/layout/FeaturePage";
 import { PageBarSlot, usePageBarOffers } from "@/components/layout/PageChrome";
 import { RouteTimeline } from "./RouteTimeline";
-import { CoursePortfolio, type PortfolioSession } from "./CoursePortfolio";
+import { WorkSurface, openWork } from "./WorkSurface";
 import { InlineAlert } from "@/shared/ui/InlineAlert";
 import HeaderActionButton from "@/features/chat/components/HeaderActionButton";
 import ChatWelcome from "@/components/chat/home/ChatWelcome";
@@ -75,6 +75,9 @@ function CourseRouteOutline({ frame: frameRef, outline, actorId, conversationId,
           <div role="group" aria-label={labels.details} tabIndex={0}
             className="h-full min-w-0 overflow-y-auto overscroll-contain pt-4 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
             <RouteTimeline outline={outline} labels={labels} />
+            {outline.confirmed && outline.planId && <button type="button"
+              className="mx-5 my-3 text-sm text-muted-foreground hover:text-foreground"
+              onClick={() => openWork({ course: true })}>{labels.portfolio.title}</button>}
           </div>
         </SlidingPane>
       </div>
@@ -167,7 +170,7 @@ function CourseInput({ course, landing, outlineOpen, lesson }: {
           onClick={course.finish}>{course.finishLabel}</button>}
       </div>
     </div>
-    <ComposerSlot><StandaloneComposer
+    <ComposerSlot><WorkSurface course={course}><StandaloneComposer
       editor={{
         ...course.editor, upload:pickFiles, accept: ".pdf,.docx,.epub,.pptx,.xlsx,.bib,.txt,.md,.markdown,.html,.htm,.png,.jpg,.jpeg,.py,.js,.ts,.c,.cpp,.rs,.go,.java",
         fileCount: course.attachments.length, fileDescription: "EPUB、PPTX、XLSX、PDF、DOCX、BibTeX、TXT、Markdown、HTML 或图片",
@@ -207,7 +210,7 @@ function CourseInput({ course, landing, outlineOpen, lesson }: {
         {[course.attachmentError, fileError].filter(Boolean).map((notice) =>
           <p key={notice} role="alert" className="px-4 pt-2 text-xs text-[var(--foreground)]">{notice}</p>)}
       </>}
-    /></ComposerSlot>
+    /></WorkSurface></ComposerSlot>
     {landing && <StarterSuggestions personalAdvice={false} disabled={course.editor.disabled}
       onPick={(text) => prefill.current?.(text)} />}
   </div>;
@@ -298,9 +301,6 @@ export default function StudyWorkspace({ frame, view, children, leaveBank }: {
   const sessionKey = !study || !course ? null : session
     ? `study:${session.actorId}:${course.conversation}` : fresh ? `study:${course.key}` : null;
   const revisionId = course?.outline?.revisionId;
-  const portfolioSession = useMemo<PortfolioSession>(() => ({}), [sessionKey, revisionId]);
-  const confirmed = session && course?.outline?.confirmed && course.outline.points.length
-    ? course.outline : undefined;
   const outlineActor = revisionId ? session?.actorId : undefined;
   const [panel, setPanel] = useState({ sessionKey, outlineActor, instance: 0, open: false, outline: false });
   if (panel.sessionKey !== sessionKey) {
@@ -420,11 +420,6 @@ export default function StudyWorkspace({ frame, view, children, leaveBank }: {
           content: <CourseRouteOutline frame={frame} outline={course.outline} labels={outlineLabels}
             order={course.courses.findIndex(item => item.id === course.conversation)}
             actorId={session?.actorId} conversationId={course.conversation} open={outlineOpen} /> }}
-        studyPortfolio={confirmed?.planId ? {
-          label: outlineLabels.portfolio.title,
-          content: <CoursePortfolio key={confirmed.revisionId} planId={confirmed.planId}
-            outline={confirmed} labels={outlineLabels.portfolio} session={portfolioSession} />,
-        } : undefined}
         activity={session ? { ...emptyActivity, tools: session.tools, isEmpty: session.tools.length === 0 } : emptyActivity}
         configSection={viewerOpen && session && materialId ? <MaterialActivityPanel key={materialId} id={materialId}
           observe={session.observeMaterial} focusRequest={selectedMaterial?.request ?? 0} /> : undefined}

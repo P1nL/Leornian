@@ -277,6 +277,7 @@ interface KnowledgeBase {
 /* ------------------------------------------------------------------ */
 
 import { ComposerSlot, NoteDock } from "@/leornian/NoteDock";
+import { WorkSurface, openWork } from "@/leornian/WorkSurface";
 
 export default function ChatWorkspace() {
   const { router, sessionId: sessionIdParam } = useChatRouteSession();
@@ -863,6 +864,20 @@ export default function ChatWorkspace() {
   const { row: sessionOrganization, apply: applySessionOrganization } =
     useSessionOrganization(state.sessionId, sessionStoreId);
   const sessionArchived = Boolean(sessionOrganization?.preferences?.archived);
+  const reopenedWork = useRef("");
+  useEffect(() => {
+    const workId = sessionOrganization?.preferences?.leornian_work_id;
+    if (!state.sessionId || !workId || sessionOrganization?.session_id !== state.sessionId) {
+      if (state.sessionId !== reopenedWork.current) reopenedWork.current = "";
+      return;
+    }
+    if (reopenedWork.current === state.sessionId) return;
+    const tick = requestAnimationFrame(() => {
+      reopenedWork.current = state.sessionId!;
+      openWork({ id: workId, file: sessionOrganization.preferences?.leornian_work_path });
+    });
+    return () => cancelAnimationFrame(tick);
+  }, [sessionOrganization, state.sessionId]);
   const restoreArchivedSession = useCallback(() => {
     const sid = state.sessionId;
     if (!sid) return;
@@ -2883,7 +2898,7 @@ export default function ChatWorkspace() {
                   </div>
                 </div>
               ) : null}
-              <ComposerSlot><ChatComposer
+              <ComposerSlot><WorkSurface sessionId={state.sessionId}><ChatComposer
                 customizable
                 composerRef={composerRef}
                 capMenuRef={capMenuRef}
@@ -3027,7 +3042,7 @@ export default function ChatWorkspace() {
                 }
                 inputPlaceholder={askHint || undefined}
                 inputPlaceholderCompletion={askHint}
-              /></ComposerSlot>
+              /></WorkSurface></ComposerSlot>
               {/* Starters sit between the composer and the spacer, so they ride
                 up with the composer on the empty screen and disappear the
                 moment the conversation has a first message. Picking one only

@@ -31,6 +31,7 @@ const LEAD_GAP = 4;
 
 interface ComposerInputProps {
   editor?: HostedEditor;
+  workValue?: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   isVisualizeMode: boolean;
   isStreaming?: boolean;
@@ -163,6 +164,7 @@ export const ComposerInput = memo(
   forwardRef<ComposerInputHandle, ComposerInputProps>(function ComposerInput(
     {
       editor,
+      workValue,
       textareaRef,
       isVisualizeMode,
       isStreaming = false,
@@ -255,10 +257,21 @@ export const ComposerInput = memo(
     }, []);
     // Restore the course draft (or clear an accepted one) without treating it
     // as a keystroke or stealing focus from the lesson.
+    const underlying = useRef<string | null>(null);
     const externalValue = editor?.value;
     useLayoutEffect(() => {
+      if (workValue !== undefined) {
+        underlying.current ??= inputRef.current;
+        if (workValue !== inputRef.current) setInputBoth(workValue);
+        return;
+      }
+      if (underlying.current !== null) {
+        setInputBoth(externalValue ?? underlying.current);
+        underlying.current = null;
+        return;
+      }
       if (externalValue !== undefined && externalValue !== inputRef.current) setInputBoth(externalValue);
-    }, [externalValue, setInputBoth]);
+    }, [externalValue, workValue, setInputBoth]);
 
     useImperativeHandle(
       ref,

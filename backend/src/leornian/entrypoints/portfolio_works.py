@@ -58,7 +58,9 @@ def install_work_library(app, database, bearer, settings):
                 if not await store.get_session(thread.session_id):
                     raise
             await store.update_session_preferences(
-                thread.session_id, {"leornian_work_id": str(work_id)},
+                thread.session_id, {
+                    "leornian_work_id": str(work_id), "leornian_work_path": data.path,
+                },
             )
         await ordinary_store(thread.session_id)
         return thread

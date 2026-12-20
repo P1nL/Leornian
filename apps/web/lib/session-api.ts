@@ -149,6 +149,8 @@ export interface SessionPreferences {
   /** The book page whose tutor chat this is, written with the book's own record. */
   book_id?: string;
   book_page_id?: string;
+  leornian_work_id?: string;
+  leornian_work_path?: string;
   pinned?: boolean;
   archived?: boolean;
 }

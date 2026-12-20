@@ -220,6 +220,11 @@ class Works:
 
     def document(self, actor: Actor, work_id: UUID) -> WorkDocument:
         work = self.require(actor, work_id)
+
+        def active_link(row):
+            link = _link(row)
+            return link if link and link in self.catalog(actor, work_id)[0].links else None
+
         draft = self.db.execute(
             "SELECT id,revision,document,plan_id FROM learning.portfolio_drafts WHERE work_id=%s",
             (work_id,),
@@ -228,7 +233,7 @@ class Works:
             text = draft["document"]
             return WorkDocument(
                 work_id=work_id, id=draft["id"], revision=draft["revision"],
-                link=_link({**text, "plan_id": draft["plan_id"]}),
+                link=active_link({**text, "plan_id": draft["plan_id"]}),
                 **{key: text[key] for key in WorkText.model_fields if key in text},
             )
         version = self.db.execute(
@@ -237,7 +242,7 @@ class Works:
         ).fetchone()
         if version:
             return WorkDocument(
-                work_id=work_id, revision=0, id=version["id"], link=_link(version),
+                work_id=work_id, revision=0, id=version["id"], link=active_link(version),
                 parent_version_id=version["id"], title=version["title"],
                 content=version["content"], project=version["project"], sources=version["sources"],
             )
@@ -343,7 +348,7 @@ class Works:
                 raise BusinessError("precondition_failed", "请核对要保留的本地文件。")
         elif local_files is not None or data.local_revisions is not None:
             raise BusinessError("precondition_failed", "内部作品不能提交本地文件引用。")
-        if not data.content.strip() and not (local_files or data.project):
+        if not data.content.strip():
             raise BusinessError("precondition_failed", "请先填写作品内容。")
         version = self.validate_source(work_id, data)
         if not legacy:
