@@ -130,6 +130,34 @@ def test_workspace_stop_and_stream_resume_do_not_redispatch(database, saved_prov
         ).fetchall() == [{"status": "blocked_unknown", "call_status": "unknown"}]
 
 
+def test_opening_workspace_reads_suggestions_without_inference(saved_provider, monkeypatch):
+    from deeptutor.services import chat_hints, suggestions
+    from deeptutor.services.session import get_session_store
+
+    from leornian.entrypoints.workspace_api import workspace_key
+
+    client, _, settings = saved_provider
+    client.headers["X-Leornian-Workspace"] = workspace_key(settings.workspace_home).decode()
+    sid = uuid4().hex
+
+    async def seed():
+        store = get_session_store()
+        await store.create_session(session_id=sid)
+        await store.add_message(sid, "user", "计算均值")
+        await store.add_message(sid, "assistant", "应该除以几？")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Navigation initiated model generation")
+
+    asyncio.run(seed())
+    monkeypatch.setattr(suggestions, "_schedule_probe", unexpected)
+    monkeypatch.setattr(chat_hints, "_call_llm", unexpected)
+    starters = client.get("/api/dashboard/suggestions")
+    assert starters.status_code == 200 and starters.json()["stale"] is False
+    hint = client.get(f"/api/sessions/{sid}/ask-hint")
+    assert hint.status_code == 200 and hint.json()["hint"]
+
+
 def test_ordered_inline_content_is_local_and_typed():
     def fence(data):
         return "```leornian-ui\n" + json.dumps(data) + "\n```\n"

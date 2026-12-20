@@ -23,7 +23,7 @@ page.on("response", response => {
   if (response.status() >= 400 && path.startsWith("/leornian/")) failures.push(`${response.status()} ${path}`);
 });
 page.on("pageerror", error => failures.push(error.message));
-page.setDefaultTimeout(20000);
+page.setDefaultTimeout(40000);
 const drawer = page.locator('[role="dialog"][aria-modal="true"][popover="manual"]');
 const button = name => drawer.getByRole("button", { name, exact: true });
 const file = drawer.getByRole("textbox", { name: "main.py", exact: true });
@@ -33,9 +33,9 @@ const send = async text => {
   await input.fill(text);
   await input.press("Enter");
 };
-const approve = async label => {
-  await drawer.getByText(label, { exact: true }).last().click();
-  await drawer.getByRole("button", { name: /^(提交|Submit)$/ }).last().click();
+const approve = async (label, scope = drawer) => {
+  await scope.getByText(label, { exact: true }).last().click();
+  await scope.getByRole("button", { name: /^(提交|Submit)$/ }).last().click();
 };
 const openProject = async () => {
   await page.locator(".dt-composer-surface").getByRole("button", { name: /^(Resources|资源)$/ }).click();
@@ -43,8 +43,7 @@ const openProject = async () => {
   await drawer.getByText("project", { exact: true }).click();
   await file.waitFor();
 };
-try {
-  await page.goto(`http://127.0.0.1:${port}/chat`, { waitUntil: "domcontentloaded" });
+async function approvals() {
   await openProject();
   const settings = drawer.getByRole("button", { name: /^协作设置/ });
   await settings.click();
@@ -87,6 +86,117 @@ try {
   await button("关闭作品").click();
   await drawer.waitFor({ state: "hidden" });
   console.log("Approval, diff, undo, rejection and adjustment passed on the product socket");
+}
+
+async function selection() {
+  const ask = async (question, expected) => {
+    await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+    await send(question);
+    await drawer.getByText(expected, { exact: true }).waitFor();
+    await drawer.getByRole("button", { name: "重新生成" }).last().waitFor();
+  };
+  await page.locator(".dt-composer-surface").getByRole("button", { name: /^(Resources|资源)$/ }).click();
+  await page.getByRole("button", { name: "作品", exact: true }).click();
+  await drawer.getByText("project", { exact: true }).click();
+  await ask("说明一下项目结构。", "作品级答复。");
+  await drawer.locator("nav").getByText("main.py", { exact: true }).click();
+  await file.waitFor();
+  await ask("本文件的作用是什么？", "文件级答复。");
+  await file.focus();
+  await file.press("Control+Home");
+  await file.press("ArrowDown");
+  await file.press("Shift+End");
+  await button("询问选区").click();
+  await button("解除引用").waitFor();
+  await ask("把所选输出增加一。", "选区答复。");
+  await input.fill("为什么这样改？");
+  await drawer.locator("nav").getByText("other.py", { exact: true }).click();
+  await drawer.getByRole("textbox", { name: "other.py", exact: true }).waitFor();
+  assert.equal(await input.inputValue(), "为什么这样改？");
+  await ask("为什么这样改？", "已接续选区讨论。");
+  assert.deepEqual(context.map(ref => ref.path || ""), ["", "main.py", "main.py", "main.py"]);
+  assert.deepEqual(context[2].selection, { start_offset: 5, before_text: "print(36)" });
+  assert.deepEqual(context[3], context[2]);
+  await drawer.locator("nav").getByText("main.py", { exact: true }).click();
+  await file.waitFor();
+  await drawer.getByRole("button", { name: "对比选区" }).first().click();
+  const applied = page.waitForResponse(r => r.request().method() === "PUT" && r.url().endsWith("/file"));
+  await button("接受修改").click();
+  assert.equal((await applied).status(), 200);
+  assert.equal(readFileSync(disk, "utf8"), "# 🦉\r\nprint(37)\r\n");
+  writeFileSync(disk, "# 🦉\r\nprint(38)\r\n");
+  await button("撤销修改").click();
+  await drawer.getByText(/原文已变化/).waitFor();
+  assert.equal(readFileSync(disk, "utf8"), "# 🦉\r\nprint(38)\r\n");
+  await button("关闭作品").click();
+  await drawer.waitFor({ state: "hidden" });
+  console.log("Scoped conversation, selected file continuity and conflicting undo passed");
+}
+
+async function engineering() {
+  const composer = page.locator(".dt-composer-surface textarea:visible").first();
+  const finish = async (text, scope = drawer) => {
+    await scope.getByText(text, { exact: true }).last().waitFor();
+    await scope.getByRole("button", { name: /^(重新生成|重试)$/ }).last().waitFor();
+  };
+  await page.locator(".dt-composer-surface").getByText("deepseek-flash", { exact: true }).first().waitFor({ state: "attached" });
+  await page.locator(".leornian-startup-owl").waitFor({ state: "hidden" });
+  await composer.fill(`请在 ${env.DT_TEST_PROJECT} 新建本地 Java 记账工程，写入 Main.java 和 .gitignore。`);
+  await page.locator(".dt-composer-surface").getByRole("button", { name: "发送", exact: true }).click();
+  await approve("仅此一次", page);
+  await finish("工程文件已写入。", page);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  const code = drawer.getByRole("textbox", { name: "Main.java", exact: true });
+  await drawer.locator("nav").getByText("Main.java", { exact: true }).click();
+  await code.waitFor();
+  await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  await send("请初始化本地 Git 并把两个文件提交为 Add ledger。");
+  await approve("仅此一次");
+  await drawer.getByText(/提交选定文件/).last().waitFor();
+  await approve("仅此一次");
+  await finish("已读取 Git 回执。");
+  const gitMenu = drawer.locator("summary:has(svg)").filter({ hasText: /^Git\s*$/ });
+  await gitMenu.click();
+  await button("历史").click();
+  await drawer.locator("pre:visible").filter({ hasText: /HEAD.*Add ledger/ }).waitFor();
+  await button("返回文件").click();
+  await send("请用主机 Java 编译运行这个记账程序，给我看实际结果。");
+  await approve("仅此一次");
+  await finish("请对照支出应扣减的规则核对实际输出。");
+  await drawer.locator("summary").filter({ hasText: /执行结果/ }).last().click();
+  await drawer.locator("pre").filter({ hasText: "14545" }).waitFor();
+  await send("14545 错了，支出应扣除。请改为减法，再实际编译运行，应该得到 10145。");
+  await approve("仅此一次");
+  await finish("请检查修订后的输出。");
+  await drawer.locator("summary").filter({ hasText: /执行结果/ }).last().click();
+  await drawer.locator("pre").filter({ hasText: "10145" }).waitFor();
+  await gitMenu.click();
+  await button("差异").click();
+  await drawer.locator("pre:visible").filter({ hasText: "12345 - 2200" }).first().waitFor();
+  await button("返回文件").click();
+  const snapshot = page.waitForResponse(r => r.url().endsWith("/versions") && r.request().method() === "POST");
+  await button("保存已打开文件的快照").click();
+  assert.match((await (await snapshot).json()).local_files["Main.java"], /12345 - 2200/);
+  const retained = drawer.locator("article details").filter({ has: page.locator("summary", { hasText: "Main.java" }) });
+  await retained.locator("summary").click();
+  await retained.locator("pre").filter({ hasText: "12345 - 2200" }).waitFor();
+  await button("历史版本").click();
+  await send("在终端输出 started 后等待 45 秒，我来测试中途取消。");
+  await approve("仅此一次");
+  await button("停止命令").waitFor();
+  await drawer.locator("summary").filter({ hasText: "命令执行中" }).last().click();
+  await drawer.locator("pre:visible").filter({ hasText: "started" }).waitFor();
+  await button("停止命令").click();
+  await finish("已核对停止回执。");
+  await drawer.locator("summary").filter({ hasText: "cancelled" }).waitFor();
+  console.log("Java project, local Git, wrong result, correction, snapshot and cancellation passed");
+}
+
+try {
+  await page.goto(`http://127.0.0.1:${port}/chat`, { waitUntil: "domcontentloaded" });
+  if (env.DT_TEST_ENGINEERING === "1") await engineering();
+  else if (env.DT_TEST_SELECTION === "1") await selection();
+  else await approvals();
 } catch (error) {
   console.error(error, failures, (await page.locator("body").innerText()).slice(-760));
   throw error;

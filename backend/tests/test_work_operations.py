@@ -1,4 +1,6 @@
 import subprocess
+from dataclasses import replace
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -9,6 +11,7 @@ from test_workspace_models import select_course_flash
 from leornian.agent_runtime.collaboration import Collaboration
 from leornian.agent_runtime.dialogue import DialogueTurn
 from leornian.bootstrap.work_actions import WorkActions
+from leornian.bootstrap.work_context import WORK_DATA, WorkTurn, scope_work_history
 from leornian.modules.execution.work_operations import WorkAction, WorkOperations
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
@@ -172,3 +175,60 @@ def test_git_uses_selected_files_and_preserves_other_staged_work(project):
     assert "+value = 22" in diff["output"]
     history = execute(actions, actions.prepare("log", WorkAction(action="git_history")))
     assert "Implement ledger" in history["output"]
+
+
+def test_open_in_original_chat_and_revoke_history_without_replaying_private_tools(project):
+    client, path, actions = project
+    sid = uuid4().hex
+    chat = replace(actions, session=sid, work_id=None)
+    opened = execute(chat, chat.prepare("open", WorkAction(action="open", path=str(path))),
+                     "仅此一次")
+    assert opened["work_id"] == str(actions.work_id)
+    with actions.database.transaction() as conn:
+        assert Collaboration(conn, actions.actor_id).context(sid).work_id == actions.work_id
+    assert client.delete(f"/v1/host/works/{actions.work_id}").status_code == 204
+    with actions.database.transaction() as conn:
+        assert Collaboration(conn, actions.actor_id).context(sid) is None
+    context = SimpleNamespace(
+        runtime=SimpleNamespace(model_history=[
+            {"role": "user", "content": WORK_DATA + "{}", "_context_snapshot": "leornian.work"},
+            {"role": "tool", "name": "local_work", "content": "private text"},
+        ], previous_model_turn={"messages": ["old"]}),
+        conversation_history=[{"role": "assistant", "content": "old answer"}],
+        metadata={"conversation_summary": "protected", "conversation_context_text": "old"},
+    )
+    scope_work_history(context, None)
+    assert context.runtime.model_history == [] and context.runtime.previous_model_turn is None
+    assert not context.conversation_history and not any(context.metadata.values())
+
+
+def test_selective_read_checks_revision_and_reuses_a_small_delta(project, session):
+    import json
+
+    client, path, actions = project
+    with actions.database.transaction() as conn:
+        config = UserModels(conn, actions.settings).resolve_chat(session.actor, actions.binding)
+
+    def bind(text):
+        (path / "main.py").write_text(text)
+        file = client.get(f"/v1/host/works/{actions.work_id}/file?path=main.py").json()
+        response = client.put(f"/v1/collaboration/context/{actions.session}", json={
+            "work_id": str(actions.work_id), "path": "main.py", "revision": file["revision"],
+        })
+        assert response.status_code == 204
+        return WorkTurn.prepare(
+            actions.database, actions.settings, actions.session, model=config.model_name,
+            base_url=config.model_base_url, api_key=config.model_api_key,
+        )
+
+    original = "x = 1\n" * 200 + "value = 21\n"
+    first = bind(original)
+    second = bind(original.replace("21", "42"))
+    update = second.snapshots(first.facts)["leornian.work"]
+    data = json.loads(update.removeprefix(WORK_DATA))
+    assert "excerpt" not in data
+    assert data["delta"]["insert"] == "42" and data["delta"]["delete_chars"] == 2
+    assert second.snapshots(data)["leornian.work"] == update
+    (path / "main.py").write_text("changed by the learner")
+    with actions.database.transaction() as conn, pytest.raises(BusinessError, match="文件已更新"):
+        second.verify(conn)

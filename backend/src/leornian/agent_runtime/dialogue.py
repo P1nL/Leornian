@@ -105,11 +105,24 @@ class DialogueTurn:
     def finish(self, status):
         with self.database.transaction() as connection:
             active = connection.execute(
-                "SELECT id FROM runtime.dialogue_turns WHERE id=%s AND status='running' FOR UPDATE",
+                "SELECT id,session_key,turn_key FROM runtime.dialogue_turns "
+                "WHERE id=%s AND status='running' FOR UPDATE",
                 (self.id,),
             ).fetchone()
             if not active:
                 return
+            if status in {"cancelled", "paused"} and connection.execute(
+                "SELECT 1 FROM runtime.user_waits WHERE session_key=%s AND turn_key=%s "
+                "AND status='suspended' AND request->>'owner_released'='true'",
+                (active["session_key"], active["turn_key"]),
+            ).fetchone():
+                return
+            connection.execute(
+                "UPDATE runtime.user_waits SET status='cancelled',request=request-'continuation' "
+                "WHERE session_key=%s AND turn_key=%s "
+                "AND status IN ('waiting','suspended','answered')",
+                (active["session_key"], active["turn_key"]),
+            )
             connection.execute(
                 "UPDATE runtime.external_calls SET status='unknown',error_code='transport_unknown' "
                 "WHERE dialogue_id=%s AND status='dispatching'", (self.id,),

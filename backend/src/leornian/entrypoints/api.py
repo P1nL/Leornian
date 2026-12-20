@@ -368,7 +368,7 @@ def create_app(settings: Settings | None = None, *, lifespan=None) -> FastAPI:
             async with AsyncExitStack() as stack:
                 if lifespan:
                     await stack.enter_async_context(lifespan(product))
-                await stack.enter_async_context(workspace_lifespan(product, database))
+                await stack.enter_async_context(workspace_lifespan(product, database, settings))
                 yield
 
     app = FastAPI(

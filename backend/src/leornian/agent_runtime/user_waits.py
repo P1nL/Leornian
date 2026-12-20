@@ -19,6 +19,26 @@ class UserWait:
     turn: str
     call: str
 
+    @staticmethod
+    def recoverable(database, actor_id, principal):
+        """Only a completed model step awaiting a learner can be continued."""
+        with database.transaction(snapshot=True) as connection:
+            return connection.execute(
+                "SELECT w.*,d.id AS dialogue_id FROM runtime.user_waits w "
+                "JOIN runtime.collaboration_sessions s ON s.actor_id=w.actor_id "
+                "AND s.session_key=w.session_key AND s.generation=w.generation "
+                "JOIN runtime.dialogue_turns d ON d.session_key=w.session_key "
+                "AND d.turn_key=w.turn_key AND d.principal=%s AND d.status='running' "
+                "JOIN LATERAL (SELECT status FROM runtime.external_calls WHERE dialogue_id=d.id "
+                "ORDER BY step DESC LIMIT 1) c ON c.status='result_recorded' "
+                "WHERE w.actor_id=%s AND w.status IN ('waiting','suspended') "
+                "AND w.request ? 'continuation'", (principal, actor_id),
+            ).fetchall()
+
+    def pending(self):
+        with self.database.transaction() as connection:
+            return self.current(connection)
+
     def start(self, message: str, kind: str, request: dict):
         with self.database.transaction() as connection:
             current = Collaboration(connection, self.actor_id).get(
@@ -35,7 +55,12 @@ class UserWait:
             ).fetchone()
             if row is None:
                 row = self.current(connection)
-                if (row["request"] != request or row["message_key"] != message
+                if row["status"] == "resolved":
+                    request = dict(request)
+                    request.pop("continuation", None)
+                recorded = dict(row["request"])
+                recorded.pop("owner_released", None)
+                if (recorded != request or row["message_key"] != message
                         or row["kind"] != kind):
                     raise BusinessError("idempotency_conflict", "原请求的操作范围已变化。")
             return row
@@ -52,13 +77,14 @@ class UserWait:
             raise BusinessError("resume_not_allowed", "原协作已结束，请查看当前作品。")
         return row
 
-    def suspend(self):
+    def suspend(self, *, shutdown=False):
         with self.database.transaction() as connection:
             row = self.current(connection)
-            connection.execute(
-                "UPDATE runtime.user_waits SET status='suspended' WHERE id=%s "
-                "AND status='waiting'", (row["id"],),
-            )
+            return connection.execute(
+                "UPDATE runtime.user_waits SET status='suspended',"
+                "request=jsonb_set(request,'{owner_released}',to_jsonb(%s::boolean)) "
+                "WHERE id=%s AND status IN ('waiting','suspended')", (shutdown, row["id"]),
+            ).rowcount == 1
 
     def answer(self, answer: dict):
         with self.database.transaction() as connection:
@@ -80,7 +106,8 @@ class UserWait:
             if row["status"] != "answered":
                 raise BusinessError("precondition_failed", "请先完成当前选择。")
             connection.execute(
-                "UPDATE runtime.user_waits SET status='resolved',result=%s WHERE id=%s",
+                "UPDATE runtime.user_waits SET status='resolved',result=%s,"
+                "request=request-'continuation' WHERE id=%s",
                 (Jsonb(result), row["id"]),
             )
             return result

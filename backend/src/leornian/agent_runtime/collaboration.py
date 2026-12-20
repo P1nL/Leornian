@@ -163,7 +163,8 @@ class Collaboration:
             "AND session_key=%s AND generation=%s", (self.actor_id, session, generation),
         )
         self.connection.execute(
-            "UPDATE runtime.user_waits SET status='cancelled' WHERE actor_id=%s AND generation=%s "
+            "UPDATE runtime.user_waits SET status='cancelled',request=request-'continuation' "
+            "WHERE actor_id=%s AND generation=%s "
             "AND status IN ('waiting','suspended','answered')", (self.actor_id, generation),
         )
 

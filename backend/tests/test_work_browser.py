@@ -3,17 +3,24 @@
 import json
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from test_goal_flow import event_id
+from test_item_supply import run_model
+from test_node_teaching_pacing import node_scene as node_scene
+from test_tutor_runtime import setup_tutor as setup_tutor
 from test_web_browser import ROOT, product_shell
 from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 from test_workspace_models import select_course_flash
 
 from leornian.entrypoints.api import create_app
+from leornian.modules.learning.contracts import GoalInput
+from leornian.modules.tutor.contracts import PlanningInput
 from leornian.platform.config import Settings
 
 
@@ -48,36 +55,63 @@ def test_work_drawer(database, workspace_home, session, tmp_path):
     os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
     reason="requires the product build",
 )
-def test_work_approval_browser(
-    database, workspace_home, session, tmp_path, saved_provider, monkeypatch,
-):
-    """Only the model is scripted. Use the actual socket, permissions and host file tools."""
+def test_work_across_courses(workspace_home, session, tmp_path, node_scene, workflow, setup_tutor):
+    client, _, _, first, _, source = node_scene
+    tutor, original, _ = setup_tutor
+    submitted = workflow.submit(session.token, str(uuid4()), GoalInput(title="Reading input"))
+    workflow.process_goal(event_id(tutor.database, submitted.job_id))
+    goal = workflow.job(session.token, submitted.job_id).result_ref
+    second = tutor.conversation(session.token, goal)
+    route = tutor.submit_plan(
+        session.token, second.id, str(uuid4()), PlanningInput(text="Plan", expected_revision=0),
+    )
+    run_model(tutor, original, route.run_id, {
+        "title": "Reading input", "summary": "Practise with the same text.",
+        "assumptions": ["The learner knows basic syntax."],
+        "nodes": [{"key": "read", "title": "Read", "objective": "Read a file.",
+                   "estimated_minutes": 5}],
+    })
+    plan = next(item for item in workflow.snapshot(session.token).plans if item.goal_id == goal)
+    tutor.confirm_plan(session.token, plan.id, 1)
+    settings = replace(
+        source, workspace_home=str(workspace_home),
+        workspace_owner_file=str(tmp_path / "owner/workspace/identity.json"),
+    )
+    original = client.post("/v1/works", headers={"Idempotency-Key": str(uuid4())},
+                           json={"title": "输入边界"}).json()
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-courses.mjs"], cwd=ROOT, check=True, timeout=180,
+            env={**env, "DT_TEST_FIRST": str(first.id), "DT_TEST_SECOND": str(second.id)},
+        )
+    catalog = client.get("/v1/works").json()
+    linked = next(row for row in catalog if row["id"] == original["id"])
+    assert len(linked["links"]) == 3
+    assert len({item["plan_id"] for item in linked["links"]}) == 2
+    assert len(catalog) == 2
+    versions = client.get(f"/v1/works/{linked['id']}/versions").json()
+    assert [row["version"] for row in versions] == [2, 1]
+    assert versions[0]["parent_version_id"] == versions[1]["id"]
+
+
+def scripted_provider(monkeypatch, steps):
     from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
     from openai.types.chat import ChatCompletionChunk
 
-    client, catalog, settings = saved_provider
-    catalog.update(select_course_flash)
-    project = tmp_path / "project"
-    project.mkdir()
-    path = project / "main.py"
-    path.write_text("print(25)\n", encoding="utf8", newline="\n")
     requests = []
 
     async def provider(**kwargs):
         index = len(requests)
-        requests.append(index)
-        if index % 2 == 0:
-            action = {
-                "action": "edit", "path": "main.py", "original": "print(25)",
-                "text": f"print({26 + index // 2})",
-            }
+        requests.append(kwargs["messages"])
+        step = steps[index]
+        if isinstance(step, dict):
             delta = {"role": "assistant", "tool_calls": [{
                 "id": "call_" + uuid4().hex, "index": 0, "type": "function",
-                "function": {"name": "local_work", "arguments": json.dumps(action)},
+                "function": {"name": "local_work", "arguments": json.dumps(step)},
             }]}
             reason = "tool_calls"
         else:
-            delta = {"role": "assistant", "content": f"已核对第 {index // 2 + 1} 次操作的回执。"}
+            delta = {"role": "assistant", "content": step}
             reason = "stop"
 
         async def chunks():
@@ -92,6 +126,30 @@ def test_work_approval_browser(
 
     fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=provider)))
     monkeypatch.setattr(AgenticChatPipeline, "_build_openai_client", lambda self: fake)
+    return requests
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+def test_work_approval_browser(
+    database, workspace_home, session, tmp_path, saved_provider, monkeypatch,
+):
+    """Only the model is scripted. Use the actual socket, permissions and host file tools."""
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "project"
+    project.mkdir()
+    path = project / "main.py"
+    path.write_text("print(25)\n", encoding="utf8", newline="\n")
+    steps = []
+    for i in range(3):
+        steps.extend([{
+            "action": "edit", "path": "main.py", "original": "print(25)",
+            "text": f"print({26 + i})",
+        }, f"已核对第 {i + 1} 次操作的回执。"])
+    requests = scripted_provider(monkeypatch, steps)
     work = client.post("/v1/host/open", json={"path": str(project)}).json()
     wait = os.getenv("LEORNIAN_TEST_LONG_WAIT") == "1"
     with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
@@ -115,3 +173,95 @@ def test_work_approval_browser(
             assert first and first["elapsed"].total_seconds() >= 180
             print("Real approval wait:", first)
     assert [row["status"] for row in rows] == ["completed", "declined", "declined"]
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+def test_work_selection_and_file_context(
+    workspace_home, session, tmp_path, saved_provider, monkeypatch,
+):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "project"
+    project.mkdir()
+    path = project / "main.py"
+    path.write_bytes("# 🦉\r\nprint(36)\r\n".encode())
+    (project / "other.py").write_text("print(40)\n", encoding="utf8")
+    requests = scripted_provider(monkeypatch, [
+        "作品级答复。", "文件级答复。", "选区答复。\n\n```python\nprint(37)\n```",
+        "已接续选区讨论。",
+    ])
+    work = client.post("/v1/host/open", json={"path": str(project)}).json()
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"], cwd=ROOT, check=True, timeout=200,
+            env={**env, "DT_TEST_PROJECT": str(project), "DT_TEST_SELECTION": "1"},
+        )
+    assert len(requests) == 4
+    assert "print(36)" not in json.dumps(requests[0])
+    assert "print(36)" in json.dumps(requests[1])
+    assert "print(40)" not in json.dumps(requests[2])
+    assert "print(37)" in json.dumps(requests[3])
+    assert path.read_bytes() == "# 🦉\r\nprint(38)\r\n".encode()
+    assert client.get("/v1/works").json()[0]["id"] == work["id"]
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_HOST") != "1",
+    reason="requires the product build, a Windows host, Git and a JDK",
+)
+def test_work_java_host(
+    database, workspace_home, session, tmp_path, saved_provider, monkeypatch,
+):
+    _, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "Ledger"
+    source = (
+        "class Main { public static void main(String[] args) { "
+        "System.out.println(12345 + 2200); } }\n"
+    )
+    check = {"action": "terminal", "text": "javac Main.java; java Main"}
+    steps = [
+        {"action": "create", "path": str(project)},
+        {"action": "write", "path": "Main.java", "text": source},
+        {"action": "write", "path": ".gitignore", "text": "*.class\n"},
+        "工程文件已写入。",
+        {"action": "git_init"},
+        {"action": "git_commit", "paths": ["Main.java", ".gitignore"], "text": "Add ledger"},
+        "已读取 Git 回执。",
+        check,
+        "请对照支出应扣减的规则核对实际输出。",
+        {"action": "edit", "path": "Main.java", "original": "12345 + 2200",
+         "text": "12345 - 2200"},
+        check,
+        "请检查修订后的输出。",
+        {"action": "terminal", "text": "Write-Output 'started'; Start-Sleep -Seconds 45"},
+        "已核对停止回执。",
+    ]
+    requests = scripted_provider(monkeypatch, steps)
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"],
+            cwd=ROOT, check=True, timeout=300,
+            env={**env, "DT_TEST_PROJECT": str(project), "DT_TEST_ENGINEERING": "1"},
+        )
+    assert len(requests) == len(steps)
+    file = project / "Main.java"
+    assert "12345 - 2200" in file.read_text(encoding="utf8")
+    assert "12345 + 2200" in subprocess.check_output(
+        ["git", "show", "HEAD:Main.java"], cwd=project, text=True,
+    )
+    with database.transaction(snapshot=True) as connection:
+        rows = connection.execute(
+            "SELECT operation,status,result->>'stdout' AS stdout FROM execution.work_operations "
+            "WHERE actor_id=%s ORDER BY created_at", (session.actor.id,),
+        ).fetchall()
+    assert [row["operation"] for row in rows] == [
+        step["action"] for step in steps if isinstance(step, dict)
+    ]
+    assert [row["status"] for row in rows] == ["completed"] * 8 + ["cancelled"]
+    assert [row["stdout"].strip() for row in rows if row["operation"] == "terminal"] == [
+        "14545", "10145", "started",
+    ]

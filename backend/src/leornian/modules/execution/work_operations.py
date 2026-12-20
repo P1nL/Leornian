@@ -64,6 +64,14 @@ class WorkOperations:
         self.db = conn
         self.actor = actor_id
 
+    def opened_here(self, work_id, session, generation):
+        return self.db.execute(
+            "SELECT 1 FROM execution.work_operations WHERE actor_id=%s AND session_key=%s "
+            "AND generation=%s AND operation IN ('open','create') AND status='completed' "
+            "AND result->>'work_id'=%s LIMIT 1",
+            (self.actor, session, generation, str(work_id)),
+        ).fetchone() is not None
+
     def grants(self, work_id, generation):
         rows = self.db.execute(
             "SELECT id,capability,target,CASE WHEN generation IS NULL THEN 'work' "

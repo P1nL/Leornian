@@ -147,11 +147,13 @@ def install_language_defaults():
         native_profile,
     )
     from leornian.entrypoints.workspace_service_usage import install_service_accounting
+    from leornian.entrypoints.workspace_suggestions import install_workspace_suggestions
     from leornian.platform.model_discovery import channel_model_enabled
     from leornian.platform.workspace_models import language_profile
 
     install_channel_transport()
     install_service_accounting()
+    install_workspace_suggestions()
     active = provider_runtime._active_profile_and_model
 
     def active_profile(catalog, service, service_name):
@@ -340,7 +342,7 @@ def install_workspace(app, settings, database, bearer, tutor):
 
 
 @asynccontextmanager
-async def workspace_lifespan(app, database):
+async def workspace_lifespan(app, database, settings):
     from deeptutor.app.container import close_application_container, get_application_container
     from deeptutor.events.event_bus import get_event_bus
     from deeptutor.modules.catalog import module_enabled
@@ -348,10 +350,12 @@ async def workspace_lifespan(app, database):
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
     from leornian.entrypoints.workspace_dialogue import reconcile_dialogues
+    from leornian.entrypoints.workspace_resume import release_waits, restore_waits
 
     container = get_application_container()
 
     async def recover():
+        await restore_waits(container, database, settings)
         await container.recover_once()
         await reconcile_dialogues(database)
 
@@ -394,7 +398,10 @@ async def workspace_lifespan(app, database):
             renew_interval_seconds=container.settings.renew_interval_seconds,
             recovery_interval_seconds=container.settings.recovery_interval_seconds,
         )
+        # A returning browser may answer a saved card as soon as the app accepts sockets.
+        await restore_waits(container, database, settings)
         await supervisor.start()
         resources.push_async_callback(supervisor.close)
+        resources.push_async_callback(release_waits, container, database, settings)
         logger.info("Native workspace routes are ready")
         yield

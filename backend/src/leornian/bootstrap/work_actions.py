@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from leornian.agent_runtime.collaboration import Collaboration
+from leornian.agent_runtime.collaboration import Collaboration, WorkContext
 from leornian.bootstrap.host import HostWorkflow, require_device
 from leornian.modules.assessment.gates import Gates
 from leornian.modules.execution.local_files import LocalEdit, LocalFiles
@@ -132,6 +132,18 @@ class WorkActions:
             raise BusinessError("precondition_failed", "此工具限本地作品使用。")
         return LocalFiles(conn, self.actor_id, self.work_id, writing=writing, for_model=True)
 
+    def pending(self, operation):
+        with self.database.transaction() as conn:
+            actor = self._owner(conn)
+            row = WorkOperations(conn, self.actor_id).get(operation)
+            if (row["session_key"] != self.session or row["turn_key"] != self.turn
+                    or row["status"] != "pending"):
+                raise BusinessError("resume_not_allowed", "原操作已处理或已失效。")
+            if row["work_id"]:
+                self.work_id = row["work_id"]
+                self._files(conn, actor)
+            return row
+
     def prepare(self, call: str, data: WorkAction):
         with self.database.transaction() as conn:
             actor = self._owner(conn)
@@ -228,9 +240,16 @@ class WorkActions:
                     if cancelled() or not self._active(conn, row):
                         raise BusinessError("resume_not_allowed", "协作已取消或授权已改变。")
                     if data.action in LOCATION:
+                        controls = Collaboration(conn, self.actor_id)
+                        bound = controls.context(self.session)
+                        if bound:
+                            raise BusinessError(
+                                "precondition_failed", "请在普通对话中打开新作品，或使用作品首页。",
+                            )
                         work = HostWorkflow(self.database, self.settings).open_in(
                             conn, actor, data.path, create=data.action == "create",
                         )
+                        controls.bind(self.session, WorkContext(work_id=work.id))
                         result = {"work_id": str(work.id), "title": work.title}
                     else:
                         files = self._files(conn, actor, writing=data.action not in READ_ONLY)

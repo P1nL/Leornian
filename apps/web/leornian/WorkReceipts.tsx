@@ -52,9 +52,12 @@ function WorkReceipt({ item, active, zh }: { item: Receipt; active: boolean; zh:
   const change = id(result?.change_id);
   const running = active && !result && action === "terminal";
   const path = text(result?.path);
-  const output = text(result?.stdout) || text(result?.output) || item.output;
+  const git = action.startsWith("git_");
+  const output = text(result?.stdout) || text(result?.output) || text(result?.summary)
+    || (git && text(result?.status)) || item.output;
   const stderr = text(result?.stderr) || item.error;
-  const status = text(result?.outcome) || text(result?.status);
+  const status = text(result?.outcome) || (git && (result?.summary || result?.existing !== undefined)
+    ? text(result?.commit).slice(0, 10) : text(result?.status));
   const message = text(result?.message) || text(result?.feedback);
   const title = text(result?.title);
   const changeUrl = `v1/host/works/${workId}/changes/${change}`;
@@ -105,7 +108,7 @@ function WorkReceipt({ item, active, zh }: { item: Receipt; active: boolean; zh:
       onClick={() => void request("cancel")}>{zh ? "停止命令" : "Stop command"}</button>}
     {(running || output || stderr || status) && <details>
       <summary className="cursor-pointer text-xs text-muted-foreground">
-        {action.startsWith("git_") ? "Git" : running ? (zh ? "命令执行中" : "Running")
+        {git ? "Git" : running ? (zh ? "命令执行中" : "Running")
           : (zh ? "执行结果" : "Result")}
         {status && ` · ${status}`}
         {typeof result?.exit_code === "number" && ` · ${result.exit_code}`}

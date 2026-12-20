@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextvars import ContextVar
 from uuid import UUID
 
 from deeptutor.agents.loop.loop_host import AgentLoopHost
@@ -19,6 +20,7 @@ from leornian.modules.execution.work_operations import WorkAction
 from leornian.shared_kernel.errors import BusinessError
 
 WORK_TOOL = "local_work"
+recovered_wait = ContextVar("recovered_wait", default=None)
 
 
 def work_schema():
@@ -64,6 +66,75 @@ class WorkspaceLoopHost(AgentLoopHost):
             str(self.context.runtime.turn_id or self.loop.turn.id), call_id,
         )
 
+    def _continuation(self):
+        """Rebuild the allowed history from the original branch when the owner restarts."""
+        work = self.loop.work
+        return {
+            "language": self.context.language,
+            "model": self.pipeline.model,
+            "binding": work.binding,
+            "work": work.context.model_dump(mode="json") if work.context else None,
+            "tools": self.context.enabled_tools,
+            "llm_selection": self.context.metadata.get("llm_selection") or {},
+            "rounds": self.state.rounds,
+            "scope": self.context.active_capability or "chat",
+        }
+
+    async def resume_choice(self, row):
+        """Append the received decision and its single effect before the next model call."""
+        saved = row["request"]["continuation"]
+        current = self._continuation()
+        current["rounds"] = saved["rounds"]
+        if current != saved:
+            raise BusinessError("stale_version", "模型或协作对象已变化，请核对原请求。")
+        call = row["tool_call_id"]
+        wait = self._wait(call)
+        decision = await asyncio.to_thread(wait.pending)
+        if decision["id"] != row["id"] or decision["status"] != "answered":
+            raise BusinessError("resume_not_allowed", "原请求已处理或已失效。")
+        answer = decision["answer"]
+        metadata = {"tool_call_id": call, "call_id": call}
+        await self.stream.progress(
+            "", source=self.loop.source, stage=self.loop.stage,
+            metadata={"trace_kind": "user_reply", "ask_user_resolved": True,
+                      "ask_user_tool_call_id": call, "answers": answer.get("answers") or [],
+                      "reply_preview": (answer.get("text") or "")[:200]},
+        )
+        if row["kind"] == "approval":
+            operation_id = UUID(row["request"]["operation"])
+            operation = await asyncio.to_thread(self.actions.pending, operation_id)
+            metadata.update(tool_name=WORK_TOOL, operation_id=str(operation_id),
+                            action=operation["operation"])
+            if operation["work_id"]:
+                metadata["work_id"] = str(operation["work_id"])
+            result = await self._execute(
+                operation, response_text(answer, operation_id), metadata,
+            )
+            if result.get("work_id"):
+                self.actions.work_id = UUID(result["work_id"])
+            await self.stream.tool_result(
+                tool_name=WORK_TOOL, result=tool_output(result),
+                source=self.loop.source, stage=self.loop.stage,
+                metadata={**metadata, "trace_kind": "tool_result",
+                          "tool_metadata": {"work_result": result}},
+            )
+            name = WORK_TOOL
+            arguments = operation["request"]
+            receipt = {"operation_id": str(operation_id)}
+        else:
+            name = "ask_user"
+            arguments = row["request"].get("ask_user", {})
+            result = answer
+            receipt = {"decision": "received"}
+        self.messages.extend([
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "id": call, "type": "function",
+                "function": {"name": name, "arguments": tool_output(arguments)},
+            }]},
+            {"role": "tool", "name": name, "tool_call_id": call, "content": tool_output(result)},
+        ])
+        await asyncio.to_thread(wait.resolve, receipt)
+
     async def _receive(self, wait, row, dispatch):
         runtime = self.context.runtime
         original = runtime.wait_for_user_reply
@@ -91,7 +162,8 @@ class WorkspaceLoopHost(AgentLoopHost):
 
         wait = self._wait(self.dispatch.pause_tool_call_id)
         row = await asyncio.to_thread(
-            wait.start, wait.turn, "clarify", self.dispatch.pause_payload or {},
+            wait.start, wait.turn, "clarify",
+            {**(self.dispatch.pause_payload or {}), "continuation": self._continuation()},
         )
         resumed, answer = await self._receive(wait, row, self.dispatch)
         if resumed and answer:
@@ -103,7 +175,8 @@ class WorkspaceLoopHost(AgentLoopHost):
     async def _approve(self, operation, call_id, metadata):
         wait = self._wait(call_id)
         card = approval_card(operation)
-        request = {"operation": str(operation["id"]), "ask_user": card}
+        request = {"operation": str(operation["id"]), "ask_user": card,
+                   "continuation": self._continuation()}
         row = await asyncio.to_thread(wait.start, wait.turn, "approval", request)
         await self.stream.tool_result(
             tool_name=WORK_TOOL, result="", source=self.loop.source, stage=self.loop.stage,

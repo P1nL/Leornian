@@ -20,9 +20,9 @@ from deeptutor.services.workspace import get_content_workspace_service
 from leornian.agent_runtime.dialogue import DialogueTurn
 from leornian.agent_runtime.loop import AgentLoop
 from leornian.bootstrap.dialogue import DialogueSupport
-from leornian.bootstrap.work_context import WorkTurn
+from leornian.bootstrap.work_context import WorkTurn, scope_work_history
 from leornian.entrypoints.dialogue import ordinary_store
-from leornian.entrypoints.workspace_actions import WorkspaceLoopHost, work_schema
+from leornian.entrypoints.workspace_actions import WorkspaceLoopHost, recovered_wait, work_schema
 from leornian.entrypoints.workspace_knowledge import (
     install_workspace_knowledge,
     selected_knowledge,
@@ -42,6 +42,7 @@ class WorkspaceEffects(StreamEffects):
         # The SDK client may be pooled across identities. Wrap only this turn's invocation.
         self.client = SimpleNamespace(chat=SimpleNamespace(completions=self))
         self.call_id = None
+        self.initial_request = True
 
     async def run(self):
         # Emit once, after the native adapter has recorded the final model/tool history.
@@ -62,7 +63,7 @@ class WorkspaceEffects(StreamEffects):
         verify_selected_knowledge()
         result = self.support.verify(connection) if self.support else {}
         if self.work:
-            result.update(self.work.verify(connection))
+            result.update(self.work.verify(connection, check_version=self.initial_request))
         return result
 
     async def create(self, **request):
@@ -84,6 +85,7 @@ class WorkspaceEffects(StreamEffects):
             check_context=self.verify_context,
         )
         self.started = monotonic()
+        self.initial_request = False
         try:
             return await self.provider.create(**request)
         except BaseException as exc:
@@ -106,9 +108,15 @@ class WorkspaceEffects(StreamEffects):
 
     async def _run_loop(self, *, messages, state, checkpoint_boundary, scheduler=None):
         host = WorkspaceLoopHost(self, messages, state, checkpoint_boundary)
+        rounds = 0
+        if resume := recovered_wait.get():
+            if self.turn.id != resume["dialogue_id"] or not self.work:
+                raise BusinessError("resume_not_allowed", "原协作已失效。")
+            await host.resume_choice(resume)
+            rounds = resume["request"]["continuation"]["rounds"]
         outcome = await AgentLoop.stream(
             host,
-            max_rounds=max(1, self.pipeline.effective_max_rounds(self.context)),
+            max_rounds=max(1, self.pipeline.effective_max_rounds(self.context) - rounds),
             settlement_limit=MAX_SETTLEMENT_ROUNDS,
             empty_limit=MAX_REASONING_ONLY_RECOVERIES,
         )
@@ -142,7 +150,7 @@ async def _effects(pipeline, context, stream, turn, settings):
             prior = (context.runtime.previous_model_turn or {}).get("tools") or []
             order = {item["function"]["name"]: i for i, item in enumerate(prior)}
             schemas.sort(key=lambda item: order.get(item["function"]["name"], len(order)))
-    support, work = None, None
+    support, work, previous = None, None, None
     ordinary = (context.active_capability in {None, "", "chat"} and context.session_id
             and pipeline._current_user_id() == LOCAL_ADMIN_ID
             and not pipeline._is_partner_turn(context))
@@ -150,8 +158,10 @@ async def _effects(pipeline, context, stream, turn, settings):
         work = await asyncio.to_thread(
             WorkTurn.prepare, turn.database, settings, context.session_id,
             model=pipeline.model, base_url=pipeline.base_url, api_key=pipeline.api_key,
+            selection=context.metadata.get("llm_selection") or None,
         )
-    pipeline.leornian_snapshots = work.snapshots() if work else {}
+        previous = scope_work_history(context, work)
+    pipeline.leornian_snapshots = work.snapshots(previous) if work else {}
     if (work and work.binding and context.allowed_builtin_tools is None
             and pipeline._can_use_native_tool_calling()
             and not work.facts.get("storage") == "internal"):
@@ -201,11 +211,18 @@ def install_dialogue(database, settings):
         return result
 
     async def run(pipeline, context, stream):
-        turn = await asyncio.to_thread(
-            DialogueTurn.start, database, pipeline._current_user_id(),
-            str(context.session_id or "direct"), str(context.runtime.turn_id or uuid4()),
-            str(context.active_capability or "chat"),
-        )
+        resume = recovered_wait.get()
+        if resume:
+            if (str(context.session_id) != resume["session_key"]
+                    or str(context.runtime.turn_id) != resume["turn_key"]):
+                raise BusinessError("resume_not_allowed", "当前回合与原请求不匹配。")
+            turn = DialogueTurn(database, resume["dialogue_id"])
+        else:
+            turn = await asyncio.to_thread(
+                DialogueTurn.start, database, pipeline._current_user_id(),
+                str(context.session_id or "direct"), str(context.runtime.turn_id or uuid4()),
+                str(context.active_capability or "chat"),
+            )
         status = "failed"
         try:
             effects = await _effects(pipeline, context, stream, turn, settings)
