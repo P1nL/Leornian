@@ -9,10 +9,11 @@ from leornian.shared_kernel.errors import BusinessError
 
 
 class LearningProfiles:
-    def __init__(self, connection, sources_current, failed_checks):
+    def __init__(self, connection, sources_current, failed_checks, covered_checks):
         self.connection = connection
         self.sources_current = sources_current
         self.failed_checks = failed_checks
+        self.covered_checks = covered_checks
 
     def confirmed(self, actor, revision_id, *, editing=False):
         row = self.connection.execute(
@@ -116,21 +117,7 @@ class LearningProfiles:
                 return {}
         return preferences
 
-    def prior_evidence(self, actor, revision_id, curriculum, nodes):
-        """Match the current rubric, never copy a grade or an old course's private content."""
-        targets = defaultdict(list)
-        for node in nodes:
-            for skill in node.get("competencies", []):
-                identity = skill.get("definition_id")
-                if not identity:
-                    targets[("name", skill["name"])].append((node, skill))
-                    continue
-                definition = DEFINITIONS.get((identity, skill["definition_version"]))
-                if definition:
-                    for key in (identity, *definition.related):
-                        targets[("id", key)].append((node, skill))
-        if not targets:
-            return {}
+    def _checks(self, actor, revision_id):
         failures = self.failed_checks(actor)
         fields = ("plan_id", "plan_revision", "node_key", "id", "completed_at", "dimension")
         columns = [[failure[key] for failure in failures] for key in fields]
@@ -153,11 +140,76 @@ class LearningProfiles:
             "CROSS JOIN LATERAL jsonb_array_elements(r.document->'nodes') AS n(node) "
             "LEFT JOIN learning.review_cards rc ON rc.actor_id=p.actor_id "
             "AND rc.source_receipt=e.receipt "
-            "WHERE (r.id<>%s OR NOT e.passed) "
+            "WHERE (r.id IS DISTINCT FROM %s OR NOT e.passed) "
             "AND n.node->>'key'=e.node_key AND n.node ? 'competencies' "
             "ORDER BY e.completed_at DESC,e.receipt",
             (actor.id, actor.id, *columns, actor.id, revision_id),
         )
+        rows = rows.fetchall()
+        receipts = [
+            row["receipt"] for row in rows
+            if any((item.get("task") or {}).get("verification")
+                   for item in row["node"]["competencies"])
+        ]
+        coverage = self.covered_checks(actor, receipts) if receipts else {}
+        return rows, coverage
+
+    def planning_evidence(self, actor, names):
+        """Before the rubric is agreed, expose only explicitly relevant catalog references."""
+        if not names:
+            return []
+        rows, coverage = self._checks(actor, None)
+        if not rows:
+            return []
+        disputed = {
+            row["receipt"] for row in self.connection.execute(
+                "SELECT unnest(disputed_prior) AS receipt FROM ("
+                "SELECT DISTINCT ON (p.plan_id,p.plan_revision,p.node_key) p.disputed_prior "
+                "FROM learning.node_profile_revisions p JOIN learning.plans l ON l.id=p.plan_id "
+                "JOIN learning.goals g ON g.id=l.goal_id AND g.deleted_at IS NULL "
+                "WHERE p.actor_id=%s ORDER BY p.plan_id,p.plan_revision,p.node_key,p.version DESC"
+                ") AS current_profiles", (actor.id,),
+            )
+        }
+        selected = {}
+        for row in rows:
+            node = row["node"]
+            for skill in node["competencies"]:
+                identity = skill.get("definition_id")
+                if identity not in names or identity in selected:
+                    continue
+                version = skill.get("definition_version")
+                if (identity, version) not in DEFINITIONS:
+                    continue
+                if skill["name"] not in coverage.get(row["receipt"], ()):
+                    continue
+                if (row["receipt"] in disputed
+                        or not self.sources_current(actor, row["goal_id"], node)):
+                    selected[identity] = None
+                    continue
+                selected[identity] = {
+                    "definition_id": identity, "version": version, "dimension": row["dimension"],
+                    "status": "needs_recheck" if row["due"] or not row["passed"] else "prior_pass",
+                    "receipt": str(row["receipt"]),
+                }
+        return [item for item in selected.values() if item][:6]
+
+    def prior_evidence(self, actor, revision_id, curriculum, nodes):
+        """Match the current rubric, never copy a grade or an old course's private content."""
+        targets = defaultdict(list)
+        for node in nodes:
+            for skill in node.get("competencies", []):
+                identity = skill.get("definition_id")
+                if not identity:
+                    targets[("name", skill["name"])].append((node, skill))
+                    continue
+                definition = DEFINITIONS.get((identity, skill["definition_version"]))
+                if definition:
+                    for key in (identity, *definition.related):
+                        targets[("id", key)].append((node, skill))
+        if not targets:
+            return {}
+        rows, coverage = self._checks(actor, revision_id)
         matches = defaultdict(dict)
         conflicts = set()
         for row in rows:
@@ -178,6 +230,9 @@ class LearningProfiles:
             for previous, node, skill in candidates:
                 key = (skill["name"], row["dimension"])
                 target = (node["key"], *key)
+                verification = (previous.get("task") or {}).get("verification")
+                if verification and previous["name"] not in coverage.get(row["receipt"], ()):
+                    continue
                 if not row["passed"]:
                     if previous.get("definition_id") == skill.get("definition_id"):
                         conflicts.add(target)
@@ -217,7 +272,7 @@ def _recheck_reason(curriculum, node, skill, row, previous):
         return "技术或版本有变化"
     if row["due"]:
         return "需要新的复习证据"
-    if len(old["competencies"]) != 1:
+    if len(old["competencies"]) != 1 and not (previous.get("task") or {}).get("verification"):
         return "原考核涉及多项能力"
     if ((node.get("source_refs") or skill.get("definition_id"))
             and node.get("source_refs", []) != old.get("source_refs", [])

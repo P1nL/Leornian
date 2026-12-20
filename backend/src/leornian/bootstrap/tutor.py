@@ -1998,7 +1998,15 @@ class TutorWorkflow:
             if not call or call.id != call_id or call.status != "prepared":
                 return False
             skill = call.context_manifest.get("teaching_skill") or {}
-            if skill.get("handbook") or skill.get("prior_evidence"):
+            if frozen_checks := call.context_manifest.get("planning_checks"):
+                actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
+                try:
+                    CourseMemory.require_planning_checks(connection, actor, frozen_checks)
+                except BusinessError as exc:
+                    Runs(connection).skip_prepared(call.id)
+                    self._finish(connection, row, "failed", exc.code)
+                    return False
+            if any(skill.get(key) for key in ("handbook", "prior_evidence", "portfolio_review")):
                 actor = Identity(PgIdentityStore(connection)).get_actor(row["actor_id"])
                 delivery = Deliveries(connection).for_run(row["id"])
                 focus = TeachingFocus(**delivery["focus"])
@@ -2008,6 +2016,9 @@ class TutorWorkflow:
                         memory.require_frozen(skill["handbook"])
                     if skill.get("prior_evidence"):
                         memory.require_prior(focus, skill["prior_evidence"])
+                    if (skill.get("portfolio_review")
+                            and memory.work_suggestion(focus) != skill["portfolio_review"]):
+                        raise BusinessError("source_not_current", "作品或评阅已变更，请重新核对。")
                 except BusinessError as exc:
                     Runs(connection).skip_prepared(call.id)
                     self._finish(connection, row, "failed", exc.code)

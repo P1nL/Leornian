@@ -206,11 +206,14 @@ class ReviewDocument(SupplyStageOutput):
     items: list[ItemReview] = Field(min_length=5, max_length=5)
     assessment_independence: IndependenceVerdict
     relationship_reason: str = Field(min_length=1, max_length=900)
+    covered_targets: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def full_coverage(self):
         if {item.slot for item in self.items} != set(SLOTS):
             raise ValueError("Review must cover every actual item.")
+        if len(self.covered_targets) != len(set(self.covered_targets)):
+            raise ValueError("A review must list each covered decision at most once.")
         return self
 
     @property

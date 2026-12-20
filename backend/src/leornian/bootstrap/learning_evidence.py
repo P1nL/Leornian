@@ -18,6 +18,7 @@ from leornian.modules.learning.profile import LearningProfiles
 from leornian.modules.learning.profile_contracts import LearningProfile
 from leornian.modules.learning.profile_evidence import project_node_profile
 from leornian.modules.learning.progress import Progress
+from leornian.modules.learning.target_results import course_acceptance
 from leornian.modules.tutor.deliveries import Deliveries
 from leornian.modules.tutor.infrastructure import PgTutorStore
 from leornian.shared_kernel.errors import BusinessError
@@ -41,19 +42,27 @@ def profiles_in(connection):
         return True
 
     assessment = AssessmentEvidence(connection, EvidenceContext(connection))
-    return LearningProfiles(connection, sources_current, assessment.failed_checks)
-
-
-def portfolio_suggestion(connection, actor, focus):
-    versions = PortfolioService(connection).contributions(
-        actor, focus.plan_id, focus.expected_plan_revision, latest_only=True,
+    return LearningProfiles(
+        connection, sources_current, assessment.failed_checks, assessment.covered_checks,
     )
-    if not versions:
-        return None
-    latest = versions[0]
-    advice = PortfolioReviews(connection).last_suggestion(actor, latest["id"])
-    if advice:
-        return {"version": latest["version"], "next_step": advice}
+
+
+def portfolio_suggestion(connection, actor, focus, prerequisites=()):
+    versions = PortfolioService(connection).contributions(
+        actor, focus.plan_id, focus.expected_plan_revision,
+    )
+    current = {}
+    for version in versions:
+        current.setdefault(version["work_id"], version)
+    candidates = [
+        v for v in current.values()
+        if v["active"] and (v["node_key"] == focus.node_key or v["node_key"] in prerequisites)
+    ]
+    if candidates:
+        latest = min(candidates, key=lambda v: v["node_key"] != focus.node_key)
+        advice = PortfolioReviews(connection).last_suggestion(actor, latest["id"])
+        if advice:
+            return {"version": latest["version"], "next_step": advice}
     return None
 
 
@@ -128,7 +137,11 @@ class LearningEvidenceWorkflow:
         results = defaultdict(list)
         for receipt in assessment.course_activity(*scope):
             results[receipt["node_key"]].append(receipt)
-        versions = PortfolioService(connection).contributions(*scope)
+        portfolio = PortfolioService(connection)
+        versions = portfolio.contributions(*scope)
+        decisions = defaultdict(list)
+        for decision in portfolio.edit_decisions(*scope):
+            decisions[decision["node_key"]].append(decision)
         PortfolioRuns.evidence_in(connection, actor, versions)
         contributions = defaultdict(list)
         evaluations = defaultdict(list)
@@ -138,10 +151,11 @@ class LearningEvidenceWorkflow:
             contributions[version["node_key"]].append((version, evaluations[version["id"]]))
         return LearningProfile(
             revision_id=course["id"], plan_id=course["plan_id"], revision=course["revision"],
+            acceptance=course_acceptance(document, results, versions, evaluations),
             nodes=[
                 project_node_profile(
                     key, history[key], teaching[key], results[key], prior.get(key, []),
-                    contributions[key],
+                    contributions[key], decisions[key],
                 )
                 for key in (node["key"] for node in nodes)
             ],

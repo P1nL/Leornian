@@ -26,6 +26,13 @@ const courses = [
   { ...course, plan_id: "draft", revision_id: "draft-r1", title: "课程草稿", confirmed: false },
 ];
 const record = {
+  acceptance: {
+    status: "pending",
+    criteria: [{
+      node_key: "filter", competency: "筛选条件", verification: "outcome", status: "met",
+      criterion: "边界样本筛选正确", detail: "作品第 2 版已通过整课评阅。", receipt_id: "review",
+    }],
+  },
   revision_id: "r2", nodes: [
     { node_key: "filter", dimensions: [
       { dimension: "progress", summary: "已完成两次讨论", evidence: [] },
@@ -63,6 +70,10 @@ it("reads just the chosen course and switches steps without editing the historic
   expect(api).toHaveBeenCalledOnce();
   fireEvent.click(view.getByRole("button", { name: "学习记录" }));
   expect(await view.findByText("已完成两次讨论")).toBeVisible();
+  fireEvent.click(view.getByText("课程目标验收 · 待验证"));
+  expect(view.getByText("筛选条件 · 已通过")).toBeVisible();
+  expect(view.getByText("筛选 · 整课作品评阅")).toBeVisible();
+  expect(view.getByText("边界样本筛选正确")).toBeVisible();
   expect(view.getByText("获得过提示")).toBeVisible();
   fireEvent.click(view.getByText("独立验证了边界值"));
   expect(view.getByText("我检查了等于阈值的情况")).toBeVisible();
@@ -93,6 +104,7 @@ it("keeps mismatched revision evidence hidden and retries only the selected cour
   fireEvent.click(view.getByRole("button", { name: "学习记录" }));
   expect(await view.findByRole("alert")).toBeVisible();
   expect(view.queryByText("已完成两次讨论")).toBeNull();
+  expect(view.queryByText("课程目标验收 · 待验证")).toBeNull();
   fireEvent.click(view.getByText("重新读取"));
   expect(await view.findByText("已完成两次讨论")).toBeVisible();
   expect(api.mock.calls[2][0]).toBe("/leornian/v1/plan-revisions/r2/learning-profile");

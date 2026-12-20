@@ -16,6 +16,18 @@ class EvidenceContext:
             )
         }
 
+    def gate_targets(self, actor, pack_ids):
+        return {
+            row["id"]: row["covered_targets"] for row in self.connection.execute(
+                "SELECT p.id,s.result->'covered_targets' AS covered_targets "
+                "FROM item_bank.packs p JOIN item_bank.stages s ON s.pack_id=p.id "
+                "WHERE p.actor_id=%s AND p.id=ANY(%s) "
+                "AND p.status='published' AND s.role='curriculum' "
+                "AND s.result ? 'covered_targets'",
+                (actor.id, pack_ids),
+            )
+        }
+
     def for_pack(self, actor, pack_id):
         row = self.connection.execute(
             "SELECT id,revision,plan_id,plan_revision,node_key,sources,material_context "

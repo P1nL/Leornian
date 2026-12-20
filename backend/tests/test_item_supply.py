@@ -251,7 +251,7 @@ def stages(database, pack_id):
         ).fetchall()
 
 
-def finish(database, setup, accepted, fail_role=None, observe=None):
+def finish(database, setup, accepted, fail_role=None, observe=None, *, covered_targets=None):
     _, tutor, settings, _, source = setup
     for _ in range(8):
         pending = [s for s in stages(database, accepted.pack_id) if s["result"] is None]
@@ -263,6 +263,8 @@ def finish(database, setup, accepted, fail_role=None, observe=None):
             if stage["role"] == "author"
             else (blind() if stage["role"] == "blind" else review(stage["role"] != fail_role))
         )
+        if stage["role"] == "curriculum" and covered_targets is not None:
+            value["covered_targets"] = covered_targets
         run_model(
             tutor,
             settings,

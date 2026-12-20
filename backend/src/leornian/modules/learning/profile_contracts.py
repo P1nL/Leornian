@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, model_validator
 
+from leornian.modules.learning.contracts import Responsibility, Verification
 from leornian.shared_kernel.contracts import Contract
 
 HelpLevel = Literal["A0", "A1", "A2", "A3", "A4", "A5"]
@@ -69,8 +70,29 @@ class NodeLearningProfile(Contract):
     use_prior: bool = True
 
 
+class TargetResult(Contract):
+    node_key: str
+    competency: str
+    responsibility: Responsibility
+    criterion: str
+    verification: Verification | None
+    status: Literal["met", "pending", "needs_review"]
+    detail: str
+    receipt_id: UUID | None = None
+    work_id: UUID | None = None
+    version_id: UUID | None = None
+
+
+class CourseAcceptance(Contract):
+    status: Literal["complete", "pending", "needs_review"]
+    criteria: list[TargetResult]
+
+
 class LearningProfile(Contract):
     revision_id: UUID
     plan_id: UUID
     revision: int
     nodes: list[NodeLearningProfile]
+    acceptance: CourseAcceptance | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )

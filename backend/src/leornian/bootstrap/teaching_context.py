@@ -676,8 +676,17 @@ class TeachingContext:
             role = ArtifactWorkflow.role(connection, row, context, manifest)
         elif task["kind"] == "planning":
             if task["context_manifest"].get("route_discussion") == 1:
+                from leornian.bootstrap.handbook import CourseMemory
                 from leornian.bootstrap.route_discussion import RouteDiscussion
 
+                goal = context["goal"]
+                text = "\n".join((goal["title"], goal.get("motivation", ""), turn.user_text))
+                if prior := CourseMemory.planning_checks(connection, actor, text):
+                    manifest["planning_checks"] = prior
+                    context["planning_checks"] = [
+                        {key: value for key, value in check.items() if key != "receipt"}
+                        for check in prior
+                    ]
                 role = RouteDiscussion.role(connection, conversation, context, turn, manifest)
                 manifest["plan_base_revision"] = turn.plan_base_revision
                 history_pairs = role.optional_history

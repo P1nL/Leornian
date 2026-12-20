@@ -87,6 +87,22 @@ ROLE_INSTRUCTIONS = {
 }
 
 
+def verification_targets(node, kind):
+    """A reviewed, fresh Gate can attest only to the designated decisions it covers."""
+    if kind == "response":
+        return {}
+    dimension = "concept" if kind == "choice" else "execution"
+    return {
+        skill.name: skill.task.model_dump(mode="json") for skill in node.competencies
+        if skill.task and skill.task.verification in {dimension, "transfer"}
+        and not (
+            dimension == "concept" and skill.responsibility == "independent"
+            and skill.definition_id in {"engineering.algorithm", "engineering.implementation"}
+        )
+        and skill.priority != "optional"
+    }
+
+
 def author_gate_context(context, field, feedback):
     """Reference identical evidence in the author's input, keeping the stored report intact."""
     reviewed = feedback["reviewed_context"]
@@ -491,6 +507,14 @@ class ItemSupply:
         if role != "blind":
             context["requested_item_kind"] = pack["kind"]
             context["learner_instruction"] = pack["instruction"]
+            if targets := verification_targets(node, pack["kind"]):
+                context["verification_targets"] = targets
+                common += (
+                    "For relevant verification_targets, exercise the learner's own decision "
+                    "in the assessment slots. Use a genuinely changed situation for transfer. "
+                    "Respect the practice request. Exclude delegated implementation details "
+                    "from individual checks unless implementation itself is being verified. "
+                )
             context["delivered_learning_context"] = {
                 "confirmed_plan": _plan.active.model_dump(mode="json"),
                 "saved_lessons": Lessons(connection).gate_context(actor, plan_id=_plan.id),
@@ -1098,6 +1122,19 @@ class ItemSupply:
                 output_schema = author_schema(schema)
         else:
             output_schema = schema.model_json_schema()
+        if role in REVIEW_ROLES:
+            if role == "curriculum" and context.get("verification_targets"):
+                instruction += (
+                    " In covered_targets list only the exact names from verification_targets "
+                    "whose full learner decision is checked by assessment_1 and/or assessment_2. "
+                    "For transfer require new conditions. Exclude work observed only in practice "
+                    "and anything the question gives away. Return [] if none."
+                )
+                output_schema["properties"]["covered_targets"]["items"]["enum"] = list(
+                    context["verification_targets"]
+                )
+            else:
+                output_schema["properties"].pop("covered_targets")
         if design_pack and role in REVIEW_ROLES:
             output_schema["$defs"]["ItemReview"]["properties"].pop("related_slots", None)
         if pack["author_scope"]:
@@ -1180,7 +1217,7 @@ class ItemSupply:
     def apply(connection, actor, pack, stage, content):
         ItemSupply.require_stage_current(pack, stage)
         packs = Packs(connection)
-        ItemSupply.current(connection, actor, pack)
+        _, node, _ = ItemSupply.current(connection, actor, pack)
         role = stage["role"]
         schema = (
             Packs.document_schema(pack["kind"])
@@ -1252,6 +1289,13 @@ class ItemSupply:
             except ValueError:
                 raise ModelProtocolError("invalid_item_output") from None
         if role in REVIEW_ROLES:
+            if document.covered_targets and (
+                role != "curriculum"
+                or not set(document.covered_targets).issubset(
+                    verification_targets(node, pack["kind"]),
+                )
+            ):
+                raise ModelProtocolError("invalid_item_output")
             packs.record_review(pack, stage["run_id"], document)
         else:
             packs.record_stage(stage["run_id"], document.model_dump(mode="json"))

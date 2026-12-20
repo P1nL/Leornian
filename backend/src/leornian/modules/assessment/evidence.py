@@ -8,6 +8,15 @@ class AssessmentEvidence:
         self.connection = connection
         self.item_context = item_context
 
+    def covered_checks(self, actor, receipts):
+        gates = self.connection.execute(
+            "SELECT id,pack_id FROM assessment.concept_gates "
+            "WHERE actor_id=%s AND id=ANY(%s) AND status IN ('passed','not_passed')",
+            (actor.id, receipts),
+        ).fetchall()
+        coverage = self.item_context.gate_targets(actor, [gate["pack_id"] for gate in gates])
+        return {gate["id"]: coverage.get(gate["pack_id"], []) for gate in gates}
+
     def failed_checks(self, actor):
         """Only finalized independent checks can contradict a previous formal pass."""
         return self.connection.execute(
@@ -151,6 +160,7 @@ class AssessmentEvidence:
         if not packs:
             return []
         ids = list(packs)
+        covered = self.item_context.gate_targets(actor, ids)
         assistance = self.connection.execute(
             "SELECT id,pack_id,slot,assistance_kind,created_at,level "
             "FROM assessment.practice_hints "
@@ -179,6 +189,8 @@ class AssessmentEvidence:
                 "occurred_at": row.get("completed_at") or row["created_at"],
                 "outcome": self._outcome(row), "dimension": dimension,
                 "independent": formal and (help_at is None or help_at > started),
+                **({"covered_targets": covered[pack_id]}
+                   if kind == "concept_gate" and pack_id in covered else {}),
             })
         return receipts
 

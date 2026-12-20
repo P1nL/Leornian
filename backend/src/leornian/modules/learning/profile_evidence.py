@@ -94,7 +94,8 @@ def _work_records(contributions, progress, collaboration, outcomes):
             ))
 
 
-def project_node_profile(node_key, history, teaching, results, prior, contributions=()):
+def project_node_profile(node_key, history, teaching, results, prior, contributions=(),
+                         edit_decisions=()):
     latest = history[-1] if history else {}
     reflection = latest.get("reflection")
     progress, independent, outcomes = [], [], []
@@ -125,6 +126,12 @@ def project_node_profile(node_key, history, teaching, results, prior, contributi
             independent.append(fact)
 
     _work_records(contributions, progress, collaboration, outcomes)
+    for decision in edit_decisions:
+        action = "接受" if decision["accepted"] else "拒绝"
+        collaboration.append(ProfileEvidence(
+            source="portfolio", receipt_id=decision["id"], occurred_at=decision["decided_at"],
+            detail=f"已{action}作品草稿的 AI 修改建议。判断依据与最终效果需结合后续验证。",
+        ))
     if any(row["kind"] == "finish" for row in teaching):
         progress_summary = "已确认结束本节点"
     elif contributions:
@@ -146,6 +153,8 @@ def project_node_profile(node_key, history, teaching, results, prior, contributi
     collaboration_summary = "尚缺协作过程证据"
     if reflection and (reflection["decision"] or reflection["assistance"]):
         collaboration_summary = "已有学员复盘，关键判断待核对"
+    elif edit_decisions:
+        collaboration_summary = f"已审查 {len(edit_decisions)} 条修改建议，结果需单独验证"
     elif contributions:
         collaboration_summary = "已记录作品版本，协作与独立判断需分别核对"
     elif assistance:

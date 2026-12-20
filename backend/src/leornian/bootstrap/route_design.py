@@ -58,6 +58,8 @@ class DesignReply(Contract):
 OUTCOME_DESIGN_RULES = (
     "Work backwards from the learner's intended use. In learning_design give an observable "
     "outcome, mode and primary framework. Add supporting_frameworks only for needed methods. "
+    "Use planning_checks only to shorten repetition or propose a fresh check. Never waive "
+    "a required target or assume transfer to a changed situation. "
     "Honor explicit lesson counts: for 一节课 use one node with internal steps unless the "
     "learner specified a different breakdown. Put duration in minutes and summary. "
     "Exclude study time and completion speed "
@@ -252,6 +254,15 @@ def numbered_books(sources):
 
 def assemble_route(design, manifest):
     draft = RouteDesign.model_validate_json(json.dumps(design), strict=True)
+    checked = any(
+        skill.task and skill.task.verification
+        for node in draft.nodes for skill in node.competencies if skill.priority != "optional"
+    )
+    if checked and any(
+        skill.priority == "core" and not (skill.task and skill.task.verification)
+        for node in draft.nodes for skill in node.competencies
+    ):
+        raise ValueError("Specify task.verification for every core target in a checked course")
     citations = manifest.get("material_context_citations", [])
     sources = manifest.get("rag_batches", {}).get("curriculum_sources", [])
     chapters = {

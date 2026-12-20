@@ -39,6 +39,23 @@ def observe_in(connection, actor, session_digest, *, plan_id, revision, node_key
 
 
 class CourseMemory:
+    @staticmethod
+    def planning_checks(connection, actor, text):
+        from leornian.modules.learning.contracts import competency_catalog
+
+        names = {
+            definition.id for definition in competency_catalog()
+            if definition.id in text or definition.title in text
+        }
+        return profiles_in(connection).planning_evidence(actor, names)
+
+    @staticmethod
+    def require_planning_checks(connection, actor, frozen):
+        names = {item["definition_id"] for item in frozen}
+        current = profiles_in(connection).planning_evidence(actor, names)
+        if any(item not in current for item in frozen):
+            raise BusinessError("source_not_current", "规划使用的历史证据已变更，请重新核对。")
+
     def __init__(self, connection, actor, course):
         self.db, self.actor, self.course = connection, actor, course
         self.book = Handbooks(connection, actor, course)
@@ -57,11 +74,15 @@ class CourseMemory:
         preferences = profiles_in(self.db).teaching_preferences(
             self.actor, focus.plan_id, focus.expected_plan_revision, focus.node_key,
         )
-        if suggestion := portfolio_suggestion(self.db, self.actor, focus):
+        if suggestion := self.work_suggestion(focus):
             preferences["portfolio_review"] = suggestion
         if handbook := self.teaching_context(focus.node_key):
             preferences["handbook"] = handbook
         return preferences
+
+    def work_suggestion(self, focus):
+        prerequisites = self.nodes[focus.node_key].get("prerequisite_keys", [])
+        return portfolio_suggestion(self.db, self.actor, focus, prerequisites)
 
     def require_prior(self, focus, frozen):
         live = profiles_in(self.db).teaching_preferences(

@@ -68,6 +68,7 @@ function ProfileContent({ plan, labels }: ProfileProps) {
   const [failed, setFailed] = useState<Schema["LearningProfile"]>();
   const node = data?.revision_id === plan.revision_id
     ? data.nodes.find(item => item.node_key === selected) : undefined;
+  const acceptance = node && data?.acceptance;
   async function save(edit: Preferences) {
     if (!node || !data || busy || failed === data) return;
     setBusy(true);
@@ -89,6 +90,22 @@ function ProfileContent({ plan, labels }: ProfileProps) {
     }
   }
   return <div className="space-y-3 pb-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+    {acceptance && <details>
+      <summary className="cursor-pointer font-medium">
+        {labels.acceptance} · {labels.statuses[acceptance.status]}
+      </summary>
+      {acceptance.criteria.map(item => <div key={`${item.node_key}:${item.competency}`}
+        className="mt-2 border-s border-[var(--border)] ps-3">
+        <p>{item.competency} · {labels.statuses[item.status]}</p>
+        <p className="text-xs text-muted-foreground">
+          {plan.nodes.find(entry => entry.key === item.node_key)?.title}
+          {item.verification && ` · ${labels.checks[item.verification]}`}
+        </p>
+        <p className="whitespace-pre-line">{item.criterion}</p>
+        <p className="text-xs text-muted-foreground">{item.detail}</p>
+        {item.receipt_id && <p className="text-xs text-muted-foreground">{labels.receipt} · {item.receipt_id}</p>}
+      </div>)}
+    </details>}
     <label className="block">{labels.selectNode}
       <select className={`${selectClass} mt-1`} value={selected} onChange={event => setSelected(event.currentTarget.value)}>
         {plan.nodes.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
