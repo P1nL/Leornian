@@ -19,6 +19,6 @@ class Database:
     def ready(self) -> bool:
         with self.transaction() as connection:
             return connection.execute(
-                "SELECT EXISTS(SELECT 1 FROM platform.schema_migrations "
-                    "WHERE version = '0072') AS ok"
+                "SELECT count(*) = 7 AS ok FROM platform.schema_migrations "
+                "WHERE version BETWEEN '0101' AND '0107'"
             ).fetchone()["ok"]

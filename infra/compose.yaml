@@ -5,11 +5,37 @@ x-backend: &backend
     context: ..
     dockerfile: backend/Dockerfile
   image: leornian-backend:dev
-  environment:
+  logging:
+    driver: local
+    options:
+      max-size: "${LEORNIAN_LOG_MAX_SIZE:-20m}"
+      max-file: "${LEORNIAN_LOG_MAX_FILES:-5}"
+  environment: &backend-environment
+    LEORNIAN_LOG_LEVEL: ${LEORNIAN_LOG_LEVEL:-INFO}
     LEORNIAN_DATABASE_URL: postgresql://leornian:${LEORNIAN_POSTGRES_PASSWORD:?Set LEORNIAN_POSTGRES_PASSWORD in .env}@postgres:5432/leornian
     LEORNIAN_BROKER_URL: redis://redis:6379/0
     LEORNIAN_MODEL_ENABLED: ${LEORNIAN_MODEL_ENABLED:-false}
     LEORNIAN_MODEL_CONFIGURATION_MODE: ${LEORNIAN_MODEL_CONFIGURATION_MODE:-user}
+    LEORNIAN_COURSE_CONTEXT_ENABLED: ${LEORNIAN_COURSE_CONTEXT_ENABLED:-true}
+    LEORNIAN_COURSE_CONTEXT_IDLE_MINUTES: ${LEORNIAN_COURSE_CONTEXT_IDLE_MINUTES:-30}
+    LEORNIAN_COURSE_CONTEXT_PREWARM: ${LEORNIAN_COURSE_CONTEXT_PREWARM:-false}
+    LEORNIAN_PLANNING_EVIDENCE_WINDOW: ${LEORNIAN_PLANNING_EVIDENCE_WINDOW:-false}
+    LEORNIAN_PLANNING_ORDERED_WINDOW: ${LEORNIAN_PLANNING_ORDERED_WINDOW:-false}
+    LEORNIAN_COURSE_STABLE_FACTS: ${LEORNIAN_COURSE_STABLE_FACTS:-false}
+    LEORNIAN_PLANNING_FOCUSED_REVIEW: ${LEORNIAN_PLANNING_FOCUSED_REVIEW:-false}
+    LEORNIAN_COURSE_FOCUSED_REVIEW: ${LEORNIAN_COURSE_FOCUSED_REVIEW:-false}
+    LEORNIAN_PLANNING_SHARED_REVIEW: ${LEORNIAN_PLANNING_SHARED_REVIEW:-false}
+    LEORNIAN_COURSE_SPLIT_EXCERPTS: ${LEORNIAN_COURSE_SPLIT_EXCERPTS:-false}
+    LEORNIAN_PLANNING_ALIGNED_REVIEW: ${LEORNIAN_PLANNING_ALIGNED_REVIEW:-false}
+    LEORNIAN_COURSE_FACT_REVIEW: ${LEORNIAN_COURSE_FACT_REVIEW:-false}
+    LEORNIAN_PLANNING_REVIEW_ASSIGNMENT: ${LEORNIAN_PLANNING_REVIEW_ASSIGNMENT:-false}
+    LEORNIAN_COURSE_VERIFIED_TURN: ${LEORNIAN_COURSE_VERIFIED_TURN:-false}
+    LEORNIAN_PLANNING_REVIEW_ROWS: ${LEORNIAN_PLANNING_REVIEW_ROWS:-false}
+    LEORNIAN_COURSE_COMPACT_SELECTION: ${LEORNIAN_COURSE_COMPACT_SELECTION:-false}
+    LEORNIAN_PLANNING_REVIEW_FRAME: ${LEORNIAN_PLANNING_REVIEW_FRAME:-false}
+    LEORNIAN_COURSE_DRAFT_FACTS: ${LEORNIAN_COURSE_DRAFT_FACTS:-false}
+    LEORNIAN_PLANNING_REVIEW_ENVELOPE: ${LEORNIAN_PLANNING_REVIEW_ENVELOPE:-false}
+    LEORNIAN_COURSE_CLAIM_SCOPE: ${LEORNIAN_COURSE_CLAIM_SCOPE:-false}
     LEORNIAN_CREDENTIAL_MASTER_FILE: /run/leornian-model-keys/master.key
     LEORNIAN_MATERIAL_STORAGE_DIR: /var/lib/leornian/materials
     LEORNIAN_MODEL_BASE_URL: ${LEORNIAN_MODEL_BASE_URL:-}
@@ -27,7 +53,8 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:15
+    # Existing environments without an explicit selection keep the original image.
+    image: ${LEORNIAN_POSTGRES_IMAGE:-postgres:15}
     restart: unless-stopped
     environment:
       POSTGRES_USER: leornian
@@ -71,6 +98,22 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      DEEPTUTOR_HOME: /var/lib/leornian/workspace
+      DEEPTUTOR_FETCH_BACKEND: ${DEEPTUTOR_FETCH_BACKEND:-}
+      DEEPSEEK_FETCH_API_KEY: ${DEEPSEEK_FETCH_API_KEY:-}
+      LEORNIAN_WORKSPACE_OWNER_FILE: /run/leornian-workspace-owner/identity.json
+      AUTH_ENABLED: "false"
+      BACKEND_PORT: "8088"
+      FRONTEND_PORT: "5184"
+      NEXT_PUBLIC_API_BASE: http://127.0.0.1:8088
+      DEEPTUTOR_SANDBOX_ALLOW_SUBPROCESS: "false"
+    volumes:
+      - model-keys:/run/leornian-model-keys:ro
+      - material-originals:/var/lib/leornian/materials
+      - ../.local/deeptutor-runtime:/var/lib/leornian/workspace
+      - ../.local/deeptutor-owner/workspace:/run/leornian-workspace-owner:ro
     ports:
       - "127.0.0.1:8088:8088"
     depends_on:
@@ -86,6 +129,16 @@ services:
 
   worker:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      DEEPTUTOR_HOME: /var/lib/leornian/workspace
+      LEORNIAN_WORKSPACE_OWNER_FILE: /run/leornian-workspace-owner/identity.json
+      AUTH_ENABLED: "false"
+    volumes:
+      - model-keys:/run/leornian-model-keys:ro
+      - material-originals:/var/lib/leornian/materials
+      - ../.local/deeptutor-runtime:/var/lib/leornian/workspace:ro
+      - ../.local/deeptutor-owner/workspace:/run/leornian-workspace-owner:ro
     command: ["celery", "-A", "leornian.entrypoints.worker:app", "worker", "--loglevel=INFO", "--concurrency=2", "--queues=leornian.foreground"]
     stop_grace_period: 650s
     depends_on:
@@ -98,6 +151,17 @@ services:
 
   material-worker:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      LEORNIAN_LOG_SERVICE: material-worker
+      DEEPTUTOR_HOME: /var/lib/leornian/workspace
+      LEORNIAN_WORKSPACE_OWNER_FILE: /run/leornian-workspace-owner/identity.json
+      AUTH_ENABLED: "false"
+    volumes:
+      - model-keys:/run/leornian-model-keys:ro
+      - material-originals:/var/lib/leornian/materials
+      - ../.local/deeptutor-runtime:/var/lib/leornian/workspace
+      - ../.local/deeptutor-owner/workspace:/run/leornian-workspace-owner:ro
     # Old crawl wakeups stay off the new foreground queue without purging Redis.
     command: ["celery", "-A", "leornian.entrypoints.worker:app", "worker", "--loglevel=INFO", "--concurrency=2", "--queues=leornian.materials,leornian"]
     stop_grace_period: 650s
