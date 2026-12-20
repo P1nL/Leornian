@@ -21,7 +21,7 @@ from leornian.bootstrap.teaching_memory import TeachingMemory
 from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.modules.learning.contracts import GoalMaterialScope
 from leornian.modules.tutor.contracts import TeachingFocus, TurnInput
-from leornian.platform.model_contracts import ModelPresetInput
+from leornian.platform.model_contracts import ModelConnectionInput, ModelPresetInput
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -34,7 +34,16 @@ def test_public_lookup_stays_in_its_turn(database, session, consumer, outcome):
     tutor.confirm_plan(session.token, plan.id, 1)
     settings = replace(settings, model_configuration_mode="user")
     models = ModelConfigurationWorkflow(database, settings)
+    # Provider-native search is available on the saved Chat Completions channel.
+    connection = models.create_connection(
+        session.token, str(uuid4()), ModelConnectionInput(
+            label="DeepSeek lookup fixture", protocol="chat_completions",
+            base_url="https://api.deepseek.com", region="global", enabled=True,
+            api_key="offline-lookup",
+        ),
+    )
     models.apply_preset(session.token, str(uuid4()), "deepseek", ModelPresetInput(
+        connection_id=connection.id, expected_connection_revision=connection.revision,
         api_key="offline-lookup", allow_private_material=True, group="teaching",
         expected_mapping_revisions={item.role: item.revision
                                     for item in models.configuration(session.token).mappings},
