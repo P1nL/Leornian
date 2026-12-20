@@ -1,6 +1,6 @@
 # 第四阶段 Spec：合同、数据归属与运行规则
 
-设计日期：2026-11-03。文档版本：1.2。状态：技术合同基线；第四阶段实施中，进度已核对至 2026-11-12，见 [IMP 第 6 节](imp.md#6-状态维护)和[仓库说明](../../README.md#第四阶段进度核对2026-11-12)。
+设计日期：2026-11-03。文档版本：1.2。状态：技术合同基线；第四阶段实施中，进度已核对至 2026-11-12，见 [IMP 第 6 节](imp.md#6-状态维护)和[仓库说明](../../docs/history/v3.1.md#第四阶段进度核对2026-11-12)。
 
 以下日期条目保留对应切片的实现与部署事实；当前范围及未完成项由上述进度维护，合同目标不因局部验收通过而缩减。
 
@@ -52,7 +52,7 @@
 2026-11-03 用户补充决定：后续前端以 LibreChat 前端源码为基础，先独立固定来源及基础适配，再逐步迁移，不能直接覆盖或退役 `apps/desktop`。
 
 - 本次来源固定为官方仓库 `https://github.com/LibreChat-AI/LibreChat.git` 的提交 `f4154b649efa37e1345ccc517a4d8d1ed2178c82`（提交日期 2026-10-31）；本机独立、被忽略的只读来源在 `.local/upstream/LibreChat-f4154b6`。包元数据为 `v0.8.9-rc1`，不是稳定版或“最新版本”结论；后续引入实际使用部分时保留来源、原始许可及版权通知。
-- 当前已核对来源及部分依赖/组件，并将最小 ChatPane/视图选择结构适配到独立 `/chat.html`，由现有 App/Tutor 提供业务槽位；后续按用户明确安装要求，完整 client 及三个前端配套包已在独立 checkout 按 lock 安装并构建。`apps/librechat/preview.mjs` 在本机 5180 托管原版完整构建，提供明示的只读 UI 启动夹具，不连接业务后台、模型或保存凭据；模型列表为空、全部业务写入拒绝、未知 API 明确不支持、同源 CSP 且不注册 Service Worker。这不等于完整客户端与 Leornian 身份/消息/任务/导航的业务迁移。`@librechat/chat` 声明 `private: true`，不是可直接安装的独立公开组件方案；其组件/状态还依赖 `@librechat/client`、`librechat-data-provider` 等。上游 client 使用 React 18，chat/client 配套包的 peer 范围包含 React 19；逐项验证适配，不为整仓构建盲目降级 Leornian React 19 或引入其完整工作区。
+- 当前已核对来源及部分依赖/组件，并将最小 ChatPane/视图选择结构适配到独立 `/chat.html`，由现有 App/Tutor 提供业务槽位；后续按用户明确安装要求，完整 client 及三个前端配套包已在独立 checkout 按 lock 安装并构建。`archive/librechat/preview.mjs` 在本机 5180 托管原版完整构建，提供明示的只读 UI 启动夹具，不连接业务后台、模型或保存凭据；模型列表为空、全部业务写入拒绝、未知 API 明确不支持、同源 CSP 且不注册 Service Worker。这不等于完整客户端与 Leornian 身份/消息/任务/导航的业务迁移。`@librechat/chat` 声明 `private: true`，不是可直接安装的独立公开组件方案；其组件/状态还依赖 `@librechat/client`、`librechat-data-provider` 等。上游 client 使用 React 18，chat/client 配套包的 peer 范围包含 React 19；逐项验证适配，不为整仓构建盲目降级 Leornian React 19 或引入其完整工作区。
 - 可复用聊天布局、导航、消息展示与输入体验；身份、HTTP、任务、公开回复、快照/SSE、历史分页、取消与刷新恢复仍以 Leornian 当前合同为准。不能把上游 `ChatEvent`/generation 协议当作 Leornian 公开事件，也不能用上游 optimistic/final 状态替代 accepted 交付、业务评分或 UNKNOWN 判定。
 - 不接上游 API、MongoDB/搜索等后台、Agent Runtime、MCP 工具执行或代码执行系统，不保留远程 Runner。模型凭据继续由本人配置并经 Leornian 后端隔离保管，不在 UI 中直连模型提供方。
 - 通用聊天基础适配可以先行；正式 `learning_artifact`、闭合 renderer、`allowed_actions`、CAS/幂等及原所有者动作仍按 S09—S10 与 WP05/06 实施。上游普通 Artifact 不是本项目 Learning Artifact。
@@ -185,7 +185,7 @@ API Key 只在组件内存中接收，提交立即清空；切换身份重建编
 
 ### S05.4 DeepSeek 与千问快捷配置
 
-快捷界面按需适配复用 CCS 的提供方选择器、Key 输入与模型选择组件，保留原 LibreChat 外壳。先选择类别与提供方，再填写 API Key 并“保存并启用”；默认选择该类别全部预设模型，也可在可取消的模型草稿中调整。按钮前保留简短的对话/材料外发与账号计费确认；服务端要求 `allow_private_material=true`，同事务保存本人连接、所选启用 Profile 和相应用途映射。固定来源、具体改动及 MIT 分发声明见 [CCS-UPSTREAM.md](../../apps/librechat/CCS-UPSTREAM.md)。
+快捷界面按需适配复用 CCS 的提供方选择器、Key 输入与模型选择组件，保留原 LibreChat 外壳。先选择类别与提供方，再填写 API Key 并“保存并启用”；默认选择该类别全部预设模型，也可在可取消的模型草稿中调整。按钮前保留简短的对话/材料外发与账号计费确认；服务端要求 `allow_private_material=true`，同事务保存本人连接、所选启用 Profile 和相应用途映射。固定来源、具体改动及 MIT 分发声明见 [CCS-UPSTREAM.md](../../archive/librechat/CCS-UPSTREAM.md)。
 
 | 预设 | 连接与模型 | 用途规则 |
 |---|---|---|

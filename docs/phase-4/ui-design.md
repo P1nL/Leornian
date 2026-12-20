@@ -268,13 +268,13 @@ spec S09–S11 的呈现类型是以下 **8 类**，不是只有代码和 SQL。
 
 | 文件 | 负责范围 |
 |---|---|
-| `apps/librechat/learning-demo.css` | 工件外框、字号、标题、按钮、编辑器、工作台、结果和阅读面板 |
-| `apps/librechat/learning-motion.css` | 按钮动效外观、标签页、单选/复选与减少动态效果 |
-| `apps/librechat/DemoUI.tsx` | 共享外框、图标按钮、对话框、代码编辑器 |
-| `apps/librechat/PracticeWorkbench.tsx` | Python/SQL 三分区、拖动分隔、功能标签与整体放大 |
-| `apps/librechat/LearningArtifacts.tsx` | 各工件及配套交互内容 |
-| `apps/librechat/artifact-catalog.mjs` | 分组名称、组件和选择器说明；工件样例自动取自现有数据 |
-| `apps/librechat/ArtifactGallery.tsx`、`apps/librechat/artifact-gallery.css` | 仅一览页的目录、筛选和源码说明，不覆盖工件样式 |
+| `archive/librechat/learning-demo.css` | 工件外框、字号、标题、按钮、编辑器、工作台、结果和阅读面板 |
+| `archive/librechat/learning-motion.css` | 按钮动效外观、标签页、单选/复选与减少动态效果 |
+| `archive/librechat/DemoUI.tsx` | 共享外框、图标按钮、对话框、代码编辑器 |
+| `archive/librechat/PracticeWorkbench.tsx` | Python/SQL 三分区、拖动分隔、功能标签与整体放大 |
+| `archive/librechat/LearningArtifacts.tsx` | 各工件及配套交互内容 |
+| `archive/librechat/artifact-catalog.mjs` | 分组名称、组件和选择器说明；工件样例自动取自现有数据 |
+| `archive/librechat/ArtifactGallery.tsx`、`archive/librechat/artifact-gallery.css` | 仅一览页的目录、筛选和源码说明，不覆盖工件样式 |
 
 ### 8.2 可拼接组件
 
@@ -291,7 +291,7 @@ spec S09–S11 的呈现类型是以下 **8 类**，不是只有代码和 SQL。
 | 反馈与评审 | `AnswerFeedback`、`ResultFeedback`、`ReviewFinding` | 作答反馈、结果/历史、代码评审 |
 | 动作与确认 | `ArtifactAction`、`ActionGroup` | 工件操作、提交与演示确认 |
 
-组件统一从 `apps/librechat/LearningComponents.tsx` 导出。`CodeEditor`、`ArtifactAction` 和通用动效已移至纯展示层 `LearningUI.tsx`；`DemoUI.tsx` 仅保留演示状态 hook 并兼容重导出，不复制实现。新增图形、参数与差异组件实现位于 `LearningVisuals.tsx`，样式位于 `learning-visuals.css`，纯差异/参数逻辑位于 `component-utils.mjs`。工件、组件样例共用样式；`ComponentGallery.tsx` 只负责可操作样例，`component-catalog.mjs` 负责分组、接口提示、选择器与原工件关联。未接完整工件的样例不显示虚假的跳转链接。自由拖拽连线题、通用自动图布局和数值图表未实现。
+组件统一从 `archive/librechat/LearningComponents.tsx` 导出。`CodeEditor`、`ArtifactAction` 和通用动效已移至纯展示层 `LearningUI.tsx`；`DemoUI.tsx` 仅保留演示状态 hook 并兼容重导出，不复制实现。新增图形、参数与差异组件实现位于 `LearningVisuals.tsx`，样式位于 `learning-visuals.css`，纯差异/参数逻辑位于 `component-utils.mjs`。工件、组件样例共用样式；`ComponentGallery.tsx` 只负责可操作样例，`component-catalog.mjs` 负责分组、接口提示、选择器与原工件关联。未接完整工件的样例不显示虚假的跳转链接。自由拖拽连线题、通用自动图布局和数值图表未实现。
 
 新增交互：树按目录展开并选择文件；关系图按传入坐标展示有向边，点击节点突出直接关联；时序图由参与方与调用步骤组成，支持点击步骤、下一步和播放。图示均为本地教学样例，不是实际运行轨迹。参数控件参考用户提供的 nights stepper：圆形减/加按钮、居中滚动数字、细刻度轨道与弹性滑动端点，支持拖动、键盘与点击数字直接输入；边界禁用加减，保留减少动态效果支持。循环样例允许改变次数/增量并显示每一步累加值，零次与负增量也可观察，不执行编辑器中的代码。
 
@@ -301,7 +301,7 @@ spec S09–S11 的呈现类型是以下 **8 类**，不是只有代码和 SQL。
 
 实现与样式分别为 `AlgorithmVisuals.tsx`、`algorithm-visuals.css`；教学步骤在 `algorithm-demos.mjs`，样例拼接在 `AlgorithmExamples.tsx`。二分查找提供左侧、右侧、中点和未命中输入，括号匹配提供成功/失败输入；其他样例使用明确固定数据。组件接口、样式和数据位置可在一览中展开查看。此阶段不含通用算法执行器、任意代码转动画、自动图布局或完整算法题库，也不新增移动适配。
 
-算法步骤与现有预览的离线回归命令：`node --test apps/librechat/algorithm-demos.test.mjs apps/librechat/demo-state.test.mjs apps/librechat/preview.test.mjs`。离线结果不替代浏览器播放、暂停、回退和样式验收。
+算法步骤与现有预览的离线回归命令：`node --test archive/librechat/algorithm-demos.test.mjs archive/librechat/demo-state.test.mjs archive/librechat/preview.test.mjs`。离线结果不替代浏览器播放、暂停、回退和样式验收。
 
 `CodeDiff` 的图标开关位于底部；Python 工作台放在载入修正版/错误版旁，与运行按钮同一操作栏，不在语言行下另占一行。参考用户提供的 code-review 动画，在同一 CodeMirror 文档视图中按位置插入只读旧行，左侧多出原行号列，新行原位标绿、旧行标红，并保留加/减号。开启 diff 后当前代码仍可编辑，旧行只是装饰，不写进草稿或执行输入；关闭移除装饰，不替换编辑器、清空撤销栈或重置选择。实现位于 `InlineCodeEditor.tsx`，复用已固定上游中的 CodeMirror 依赖，没有新增安装；不复制参考包的自动演示脚本或引入 GSAP。基准是明确传入的 `before`，Python 工作台使用题目初始代码，不随开关或运行重置。短代码使用行级最长公共子序列，超大变更段使用精确但非最小的删除/新增展示，避免阻塞编辑器。
 
@@ -340,7 +340,7 @@ V1 权威配置合同位于 Tutor 的 `composition_contracts.py`，组合指南�
 - Python 单文件、SQLite 与 Python 多文件代码工作台已分别交付，保留各自原题、公开样例、编辑与明确运行入口。额度恢复后沿原失败审核完成多文件六审，各修订版完整经过作者、盲解、资格和六审，v5 发布后经独立教学检查交付；累计 45 项资格、135 组隔离用例通过。本轮完整原提交评审仍待真实提交；静态差异与 HTML/CSS 编辑器不计入这些工作台。
 - 三类真实代码工件现复用原 `PracticeWorkbench`，恢复题目/辅助/历史标签、右侧编辑器及底部测试/运行结果、文件标签、差异切换和放大视图；按真实 owner、state 和动作目标装配，不重复编辑器，不新增执行权限。76 项组件测试、严格类型、connected 构建和独立合成题桌面/390px 检查通过，原会话页面需重启前端加载新入口。
 - 前两组自然教学各 8 个请求无工件的记录保留；第三组八个普通请求形成四件自动交付、一件明确格式澄清后沿原 Run 交付及三轮正文。指定类型覆盖、自然选择及人工修复分别记录。
-- 最终原会话为 240 条唯一历史、29 ready + 4 历史 cancelled，33 份工件详情全部可读，三类代码工作台均有正文。31/31 是已发布定义覆盖，逐件实际提交和页面互动继续验收。最终工作台构建为 `index.DhqTqe9y.js`，已同步最新原生资源包；5180 当前仍缓存旧入口，需要重启前端。两张闲置网络清理后独立随包后台已就绪，原生窗口与课程旅程继续验收。下表保留此前各入口的分层证据，当前工作包与运行状态见 [IMP 第 6 节](imp.md#6-状态维护)及 [README 最新代码交付](../../README.md#runner-接入与代码工作台交付2026-11-12)。
+- 最终原会话为 240 条唯一历史、29 ready + 4 历史 cancelled，33 份工件详情全部可读，三类代码工作台均有正文。31/31 是已发布定义覆盖，逐件实际提交和页面互动继续验收。最终工作台构建为 `index.DhqTqe9y.js`，已同步最新原生资源包；5180 当前仍缓存旧入口，需要重启前端。两张闲置网络清理后独立随包后台已就绪，原生窗口与课程旅程继续验收。下表保留此前各入口的分层证据，当前工作包与运行状态见 [IMP 第 6 节](imp.md#6-状态维护)及 [README 最新代码交付](../../docs/history/v3.1.md#runner-接入与代码工作台交付2026-11-12)。
 
 2026-11-05 用户确认：交付范围是 **8 类、31 个组件的受约束动态组合与完整互动**，不是只完成三种配方。`composition_catalog.py` 是组件、属性、状态种类与输出端口的单一目录；`LearningCompositionV2` 通过有类型的共享状态、输入和 timeline/动作目标组合，不允许模型提供脚本、表达式、URL 回调、权限、分数或执行结果。长篇解释仍放消息正文，`Explanation` 限于当前交互的短说明。
 
@@ -448,14 +448,14 @@ pnpm librechat:components
 
 | 修改对象 | 位置 |
 |---|---|
-| 欢迎、登录和输入框外观 | `apps/librechat/LearningChrome.tsx` |
-| 学习路线文件夹、节点 | `apps/librechat/LearningNavigation.tsx`，业务动作在 `BaselineRoutes.tsx` |
-| 附件外观与状态 | `apps/librechat/LearningAttachments.tsx`，上传接线在 `BaselineAttachments.tsx` |
-| 来源原文、页码和权限提示 | `apps/librechat/LearningSourceReader.tsx`，侧栏与权限读取在 `NativeLearning.tsx` |
-| 学习菜单中的各个面板 | `apps/librechat/BaselinePanels.tsx` 及各 `Native*.tsx` 组件 |
-| 页面外框、导航、最近会话、消息和设置 | `apps/librechat/ui/` 内的 37 个可编辑 LibreChat 界面文件 |
+| 欢迎、登录和输入框外观 | `archive/librechat/LearningChrome.tsx` |
+| 学习路线文件夹、节点 | `archive/librechat/LearningNavigation.tsx`，业务动作在 `BaselineRoutes.tsx` |
+| 附件外观与状态 | `archive/librechat/LearningAttachments.tsx`，上传接线在 `BaselineAttachments.tsx` |
+| 来源原文、页码和权限提示 | `archive/librechat/LearningSourceReader.tsx`，侧栏与权限读取在 `NativeLearning.tsx` |
+| 学习菜单中的各个面板 | `archive/librechat/BaselinePanels.tsx` 及各 `Native*.tsx` 组件 |
+| 页面外框、导航、最近会话、消息和设置 | `archive/librechat/ui/` 内的 37 个可编辑 LibreChat 界面文件 |
 | 工件、按钮、标签页、编辑器和可视化 | 现有 `LearningUI.tsx`、`LearningComponents.tsx`、`PracticeWorkbench.tsx`、`LearningVisuals.tsx`、`AlgorithmVisuals.tsx` |
-| 预览目录与状态 | `apps/librechat/workbench-catalog.mjs`；样例数据和本地响应在 `workbench-data.mjs`、`workbench-fixtures.mjs` |
+| 预览目录与状态 | `archive/librechat/workbench-catalog.mjs`；样例数据和本地响应在 `workbench-data.mjs`、`workbench-fixtures.mjs` |
 
 产品构建和工作台共用 `pinned-client.mjs` 的模块解析与业务接线。`editable-ui.mjs` 指定本地界面文件，保持原模块的相对导入上下文；固定上游目录继续提供依赖和来源参考。组件目录中的文件路径可直接用于修改。带有业务插入点的上游组件仍经过现有 connected/native/settings 接线检查。
 

@@ -53,11 +53,11 @@ pnpm --dir apps/desktop exec tauri build --config $config --bundles nsis
 pnpm librechat:preview
 ```
 
-打开 `http://127.0.0.1:5182/c/demo-python-learning` 查看样例，`/c/new` 仍保留；仅绑定 127.0.0.1，可显式传入空闲端口。2026-11-07 接线后默认演示端口改为 5182，5180 用于真实基准入口。前台终端停止后服务即停止，不安装后台/开机服务。宿主位于 `apps/librechat/preview.mjs`，托管 `.local/librechat-preview/dist` 中基于完整上游客户端的演示构建，没有引入上游 API/数据库/Runtime。
+打开 `http://127.0.0.1:5182/c/demo-python-learning` 查看样例，`/c/new` 仍保留；仅绑定 127.0.0.1，可显式传入空闲端口。2026-11-07 接线后默认演示端口改为 5182，5180 用于真实基准入口。前台终端停止后服务即停止，不安装后台/开机服务。宿主位于 `archive/librechat/preview.mjs`，托管 `.local/librechat-preview/dist` 中基于完整上游客户端的演示构建，没有引入上游 API/数据库/Runtime。
 
 **这是前端交互演示，而非 Leornian 功能入口。** 启动配置、显示身份、七段对话与两份 Markdown 材料均为明示的样例，真实业务仍在原入口。左侧可体验 Python 路线/代码、SQL、六种知识检查、演示与 HTML/CSS 预览、多文件项目、考试与复习；对应 spec 的八类工件均在消息内，不另建业务页面。菜单、任务、文件详情和附件中有配套交互。草稿、回答和演示历史只保存在当前标签页的 `sessionStorage`；刷新保留，不自动重发未知操作，也不产生真实运行、评分、复习日程或学习进度。完整入口见 [界面方案](../../docs/phase-4/ui-design.md#8-当前可体验的前端)。
 
-集中调整样式可打开 `http://127.0.0.1:5182/__preview/artifacts`，或使用顶部学习菜单的“学习工件一览”。独立开发页列出八类/15 个工件样例和五项周边交互，支持筛选、目录定位及组件/选择器说明，直接复用原组件。主要修改 `apps/librechat/learning-demo.css`、`DemoUI.tsx`、`PracticeWorkbench.tsx` 和 `LearningArtifacts.tsx`；一览页本身的布局单独放在 `artifact-gallery.css`。修改后按下文命令重建预览、重启预览进程并刷新，不用重新安装依赖。
+集中调整样式可打开 `http://127.0.0.1:5182/__preview/artifacts`，或使用顶部学习菜单的“学习工件一览”。独立开发页列出八类/15 个工件样例和五项周边交互，支持筛选、目录定位及组件/选择器说明，直接复用原组件。主要修改 `archive/librechat/learning-demo.css`、`DemoUI.tsx`、`PracticeWorkbench.tsx` 和 `LearningArtifacts.tsx`；一览页本身的布局单独放在 `artifact-gallery.css`。修改后按下文命令重建预览、重启预览进程并刷新，不用重新安装依赖。
 
 **头像 → 设置 → 模型配置**展示提供方、API 地址、API Key 位置与教学模型；材料模型、私有材料外发选项和高级参数按需展开，复用原设置样式、搜索与窄屏容器。API Key 输入仍禁用，只允许示例凭据占位、非秘密字段保存和经明确确认的前端测试模拟；成功/失败/未知均明示为样例，不代表真实连通。轮换/撤销保留历史。后续真实凭据、用途授权与计费测试接 WP02 合同。“本机执行”标签可体验一次引擎准备及单独的课程依赖授权，不安装系统组件或修改全局 SDK。
 
@@ -79,9 +79,9 @@ pnpm librechat:build-preview
 pnpm librechat:preview
 ```
 
-本机已有上游依赖时，只需在根目录执行 `pnpm librechat:build-preview` 更新演示构建，再重启自己启动的预览进程，不需重复安装。`apps/librechat/preview-overlay.mjs` 在构建时将版本受约束的局部增量加入上游模块；`LearningArtifacts.tsx`、`DemoChrome.tsx` 和 `ModelConfigurationPreview.tsx` 为演示内容，`demo-state.mjs` 仅管理标签页内的样例状态。不写入固定上游源码，也不覆盖原始 `client/dist`。
+本机已有上游依赖时，只需在根目录执行 `pnpm librechat:build-preview` 更新演示构建，再重启自己启动的预览进程，不需重复安装。`archive/librechat/preview-overlay.mjs` 在构建时将版本受约束的局部增量加入上游模块；`LearningArtifacts.tsx`、`DemoChrome.tsx` 和 `ModelConfigurationPreview.tsx` 为演示内容，`demo-state.mjs` 仅管理标签页内的样例状态。不写入固定上游源码，也不覆盖原始 `client/dist`。
 
-依赖和构建产物留在被忽略的 `.local`，不作为全局工具或 Leornian 工作区依赖；这些命令不自动克隆来源、升级 npm 或安装系统组件。本次无新增安装。宿主、覆盖层及演示状态验证：`node --test apps/librechat/preview.test.mjs apps/librechat/demo-state.test.mjs`，26 项通过。浏览器页面交互检查覆盖八类工件的主要流程、现有设置/任务/文件/菜单、390px 布局和预览隔离；整套浏览器脚本因工具访问根限制未运行，不将页面检查冒充整套 E2E。此前原客户端的主题、刷新、侧栏验证保持原边界，详情见 [根 README](../../README.md#librechat-学习与模型配置演示2026-11-03)。正式业务权威、持久状态和原生验收仍按 WP06 继续，不用该演示替代。
+依赖和构建产物留在被忽略的 `.local`，不作为全局工具或 Leornian 工作区依赖；这些命令不自动克隆来源、升级 npm 或安装系统组件。本次无新增安装。宿主、覆盖层及演示状态验证：`node --test archive/librechat/preview.test.mjs archive/librechat/demo-state.test.mjs`，26 项通过。浏览器页面交互检查覆盖八类工件的主要流程、现有设置/任务/文件/菜单、390px 布局和预览隔离；整套浏览器脚本因工具访问根限制未运行，不将页面检查冒充整套 E2E。此前原客户端的主题、刷新、侧栏验证保持原边界，详情见 [根 README](../../docs/history/v3.1.md#librechat-学习与模型配置演示2026-11-03)。正式业务权威、持久状态和原生验收仍按 WP06 继续，不用该演示替代。
 
 ### 连接真实后台的完整前端
 
@@ -99,11 +99,11 @@ pnpm librechat:connected
 
 仅需恢复已有构建时运行第二条。真实基准宿主默认绑定 127.0.0.1:5180，构建目录为 `.local/librechat-connected/dist`；`LEORNIAN_API_URL` 可指定本机 HTTP API。工程宿主默认 5181，演示默认 5182。旧界面在 `apps/desktop` 目录执行 `node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 5178 --strictPort` 托管已有构建；修改旧界面时改用根目录 `pnpm dev`，先停止自己占用 5178 的预览进程。
 
-教学前先在本人模型设置中配置连接、Profile 与职责映射；宿主可使用已有 Leornian 会话令牌恢复同一身份，新身份不继承其他身份配置。未配置时，新目标保存后保留首条问题草稿，不调用模型。前端与 Runner 通过常驻进程运行，关闭宿主后按上述命令及 Runner 文档重启。实际安装/HTTP/消息链记录见 [根 README](../../README.md#基准界面业务接线2026-11-07)。
+教学前先在本人模型设置中配置连接、Profile 与职责映射；宿主可使用已有 Leornian 会话令牌恢复同一身份，新身份不继承其他身份配置。未配置时，新目标保存后保留首条问题草稿，不调用模型。前端与 Runner 通过常驻进程运行，关闭宿主后按上述命令及 Runner 文档重启。实际安装/HTTP/消息链记录见 [根 README](../../docs/history/v3.1.md#基准界面业务接线2026-11-07)。
 
 ### 真实模型设置接线（2026-11-07）
 
-`apps/librechat/NativeModels.tsx` 与 `native-models.css` 沿原设置位置提供“连接与模型 / 用途分配 / 连接测试”，保留完整 LibreChat 外壳和原共享工件 renderer/CSS。配置分为三层：提供方连接保管凭据，一个连接可以保存多个模型 Profile，教学或材料用途再分别选择模型。
+`archive/librechat/NativeModels.tsx` 与 `native-models.css` 沿原设置位置提供“连接与模型 / 用途分配 / 连接测试”，保留完整 LibreChat 外壳和原共享工件 renderer/CSS。配置分为三层：提供方连接保管凭据，一个连接可以保存多个模型 Profile，教学或材料用途再分别选择模型。
 
 1. 在“连接与模型”选择兼容 Chat Completions、自定义 DashScope 或已有区域预设，填写本人根地址、区域和 API Key。列表显示启停与凭据状态；已有连接支持改名称、启停、轮换密钥和删除，地址/协议变更需新增连接。
 2. 在连接下添加模型，选择聊天、OCR、Embedding 或 Rerank，填写模型标识及对应参数。聊天模型声明当前通道的真实上下文和输出容量，高级参数包含思考开关和超时；Embedding 声明向量维度。保存模型和允许用途不会改变当前职责映射。
@@ -133,7 +133,7 @@ pnpm librechat:connected
 
 `NativeMaterialUpdates.tsx` 同时放入基准界面的材料入口与工程学习菜单。通知详情显示旧/新版本、差异摘要、实际路线/课时依赖和重新准备代价；打开详情仅读取提案及标记已读。用户明确选择本轮保留、稍后或接受，才提交原决定接口。
 
-丢失回应时，宿主保存原命令身份，仅通过精确决定 GET 核对，UNKNOWN 未核清前不另起决定。接受返回后继绑定及 `requires_reprepare`，页面读取该决定的原路线/课时重新准备任务，展示准备、等待依赖、等待明确确认、原任务未知及完成状态。原计划、课时和成绩保留，新路线候选明确确认后才准备对应节点课时；读取进度不会补造新任务。该交互已有数据库/API 与 DOM 测试，完整提案接受的实际浏览器操作待继续联验；分层结果见 [根 README](../../README.md#模型设置与教材更新决定2026-11-07)。
+丢失回应时，宿主保存原命令身份，仅通过精确决定 GET 核对，UNKNOWN 未核清前不另起决定。接受返回后继绑定及 `requires_reprepare`，页面读取该决定的原路线/课时重新准备任务，展示准备、等待依赖、等待明确确认、原任务未知及完成状态。原计划、课时和成绩保留，新路线候选明确确认后才准备对应节点课时；读取进度不会补造新任务。该交互已有数据库/API 与 DOM 测试，完整提案接受的实际浏览器操作待继续联验；分层结果见 [根 README](../../docs/history/v3.1.md#模型设置与教材更新决定2026-11-07)。
 
 ## 本机产品形态与分发
 
@@ -183,8 +183,8 @@ pnpm librechat:connected
 
 `pnpm desktop:dev` 用于实际启动桌面开发窗口；需要 Rust/MSVC/WebView2 和未占用的 5178 端口。若网页开发服务已在运行，先结束它再启动 Tauri，以免 beforeDevCommand 发生端口冲突。
 
-Windows 桌面图标 `src-tauri/icons/icon.ico` 由 Tauri CLI 使用与产品界面共用的[透明猫头鹰图标](../deeptutor/web/public/brand/leornian-owl-icon.png)生成。
+Windows 桌面图标 `src-tauri/icons/icon.ico` 由 Tauri CLI 使用与产品界面共用的[透明猫头鹰图标](../web/public/brand/leornian-owl-icon.png)生成。
 
-上述 Rust 和首次浏览器目标提交检查来自前一切片。2026-11-03 材料/用户模型切片的 32 项前端测试已通过；首个窗格适配后最终 **36 项测试**、类型检查与双入口构建通过，新增两种呈现的补充信息/UNKNOWN/合格交付/脚本转义和空会话视图回归，机械 UI 检测为空。独立测试身份、匹配当前源码的临时 API/Vite 网页自动化此前覆盖模型设置与 HTML 上传/解析/下载，本次核对新入口的排队/取消/刷新、旧入口同一数据与功能入口保留；1280/390 截图已检查，无横向溢出，控制台无 error/warning。临时服务/会话和假凭据已收束，没有真实模型请求。静态测试、网页自动化、内置浏览器手动检查和 Tauri 原生验收分开，本轮没有新增内置浏览器手动或原生窗口/安装包验收。详细分层结果见 [前端基础适配](../../README.md#第四阶段前端基础适配2026-11-03) 与 [材料/模型切片](../../README.md#第四阶段首批实施2026-11-03)。
+上述 Rust 和首次浏览器目标提交检查来自前一切片。2026-11-03 材料/用户模型切片的 32 项前端测试已通过；首个窗格适配后最终 **36 项测试**、类型检查与双入口构建通过，新增两种呈现的补充信息/UNKNOWN/合格交付/脚本转义和空会话视图回归，机械 UI 检测为空。独立测试身份、匹配当前源码的临时 API/Vite 网页自动化此前覆盖模型设置与 HTML 上传/解析/下载，本次核对新入口的排队/取消/刷新、旧入口同一数据与功能入口保留；1280/390 截图已检查，无横向溢出，控制台无 error/warning。临时服务/会话和假凭据已收束，没有真实模型请求。静态测试、网页自动化、内置浏览器手动检查和 Tauri 原生验收分开，本轮没有新增内置浏览器手动或原生窗口/安装包验收。详细分层结果见 [前端基础适配](../../docs/history/v3.1.md#第四阶段前端基础适配2026-11-03) 与 [材料/模型切片](../../docs/history/v3.1.md#第四阶段首批实施2026-11-03)。
 
 会话令牌保存在 localStorage，当前不提供正式注册、账号恢复或跨设备登录；本地身份与目标只属于新 Leornian 库。

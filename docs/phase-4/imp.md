@@ -128,7 +128,7 @@ WP11 的本机引擎引导、环境安装授权和一键准备是首次实操产
 | BA11 | 幂等、CAS、原回执核对 | 原 Turn/工件回执继续复用；补只读 goal-requests 接收回执，真实主环境验证同一 job，未知结果不重发 |
 | BA12 | 历史与刷新恢复 | 90 项 Node、92 项组件与 9 项独立库测试通过；实际浏览器验证目标/唯一会话/草稿/任务弹层，390px clientWidth 与 scrollWidth 相等 |
 
-核心接线代码为 `connected-overlay.mjs`、`BaselineLearning.tsx`、`LearningChrome.tsx`、`native-intake.mjs`；启动使用 `pnpm librechat:build-connected` / `pnpm librechat:connected`。该表保留首次接线证据，后续文件上传、完整路线确认、模型/材料及工件挂载已继续接入；当前运行、页面加载和剩余验收见第 6 节及 [README 本轮核对](../../README.md#第四阶段进度核对2026-11-12)。
+核心接线代码为 `connected-overlay.mjs`、`BaselineLearning.tsx`、`LearningChrome.tsx`、`native-intake.mjs`；启动使用 `pnpm librechat:build-connected` / `pnpm librechat:connected`。该表保留首次接线证据，后续文件上传、完整路线确认、模型/材料及工件挂载已继续接入；当前运行、页面加载和剩余验收见第 6 节及 [README 本轮核对](../../docs/history/v3.1.md#第四阶段进度核对2026-11-12)。
 
 **前置基础适配（可在 WP05 前推进，不等于正式包退出）：**
 
@@ -339,20 +339,20 @@ pnpm build
 
 - 2026-11-17 模型主导制定：新路线不自动等待整课程材料，`model_knowledge` 主线保存技术、项目与约定；实际引文和指定材料仍核对。关键外部疑点才创建定向 RAG，草案保留在原交付任务，补证后续接。116 项主回归通过，协议/环境补充验证分批通过，合同、类型、Ruff、构建通过。首轮真实请求协议失败正常取消；修复外层 JSON 层级及审核范围后，第二轮作者与审核各 2 次，23 节完整路线通过并保存为未确认 revision 1，无新材料检查或搜索，未缓存输入 57,564、总 tokens 146,540。Vue/Vite 与配套库仍有环境配方缺项。四服务已加载，最终活动 Run/派发中调用均为 0，历史 UNKNOWN 3、新增 0；两轮完整证据见 `.runtime/rag-model-first-20261117/result.md`。
 
-- 详细案例、测试批次及阻塞见 [README 本轮核对](../../README.md#第四阶段进度核对2026-11-12)，组件维度见[界面方案 8.4](ui-design.md#84-全量动态组合实施覆盖)。本地原始回执保存在被忽略的 `.runtime/artifact-single-acceptance-20261110/`，不重跑旧收尾脚本或取消新工件。
+- 详细案例、测试批次及阻塞见 [README 本轮核对](../../docs/history/v3.1.md#第四阶段进度核对2026-11-12)，组件维度见[界面方案 8.4](ui-design.md#84-全量动态组合实施覆盖)。本地原始回执保存在被忽略的 `.runtime/artifact-single-acceptance-20261110/`，不重跑旧收尾脚本或取消新工件。
 - 主库实际末版与源码 readiness 均为 0066；API readiness 为 200，API、教学 Worker、资料 Worker 和 Relay 均运行。历史 0058/0065 部署与停止状态不再作为当前运行结论。
 - 原会话最新公开列表为 28 ready、2 completed、4 历史 cancelled，241 条历史回合无重复身份，34 份详情全部可读。三类代码题包的完整质量链及 45 项资格、135 组用例通过记录保留；本次原提交评审沿用 Python 的 1/3 Attempt，不重新提交、改评分或确认已读。plan revision 3 和正式节点/执行进度仍为 0。
 - `LocalServices.start()` 与开发 `start.ps1` 均已管理控制器，开发脚本的 Ctrl+C 走原停止信号，`-SkipRunner` 不接管手动进程。用户已通过该脚本真实接入 Runner。本轮此前将资料 Worker 纳入原生打包、启停和就绪判断，并补齐随包正文状态模块；Tauri verbatim 路径的 Node EISDIR 已复现并修复。原包前端真实起停证据保留，最新资源包的独立后台与控制器现已启动，完整窗口旅程待验。
 - 主产品 5180 与控制器已通过原 `start.ps1` 恢复，随包 5202 保持运行，两个 HTML 入口均为 200；构建仍为既有 `index.BqLwfLYg.js`。此前工作台布局记录保留，本批遵照用户要求停止视觉验证，只做隔离环境功能烟测、原 release/作用域核对及非视觉 HTTP 检查。
 - 工件续修的多文件 v5 与旧 HTTP 402 保留。材料消费者原 ambiguity Run 已按用户授权取消，调用 `ecb60e70-23e0-4c08-8d6d-cdbbb5421ec6` 仍为 UNKNOWN，未重发。自动根任务 `a21d4eb6-423b-490d-abb7-9a15c36be2c3` 的 v1—v4 完成真实审核与修订，v5 在末项审核前被冻结六引用缺少初始化拦下，随后正常取消。新路线 R3、完整课时已 accepted；新题包 v2 `a1f4d78a-f7ee-4de6-a7e9-4b889911952d` 经完整八阶段自动发布，单选工件 `a6a4c22d-36fe-400e-a1ae-bd516467df3f` ready。原提交评审及工件保持。
 - 最新 `.local/native-package-restored-20261112/` 已同步源码、镜像与 connected 前端；主/随包后台均加载 `314ded7bd2d16b6f6f8b86a7c21c095423567a266c3c0cae2ef4f153af4fbd41`，8088/8122 为 200。首次地址池耗尽与两张闲置网络清理记录保留；随包 5202 保持运行，主 5180 与控制器已通过开发脚本恢复。先前 42 项供题/更新及三项角色隔离回归保留；本次 19 项绑定恢复与 43 项路线/回复回归通过，批次重叠不相加。
-- 2026-11-13 本次安装按用户明确授权，通过原需求/决定/准备流程发布 11 个环境：六语言、HTML/CSS、三 SQL 和 Flask。九个需求为本人此设备作用域；SQLite 沿用原需求、Flask 新需求绑定原 Python 计划 revision 3。11 个精确 release 使用资格及原节点的 11 个可用环境均回读通过，依赖仅进入应用专用镜像。各语言编译/运行、三 SQL 实际查询、Flask 测试客户端和无网络浏览器功能烟测均通过；详细版本及记录见 [README 安装结果](../../README.md#语言基座与依赖安装2026-11-13) 和 `.runtime/environment-install-20261113/`。主 5180 已恢复，原生随包控制器当前停止，本轮未启动该独立实例的控制器或迁移安装授权。
-- 后续按用户确认的交互补齐路线环境清单及一次同意：基础工具链自动准备，额外框架在确认路线的按钮气泡中批量决定；安装位置由应用管理，技术详情默认折叠。原 owner 记录自动/本人/同范围继承的准确授权依据，确认携带完整展示快照并原子提交。103 项后端（含独立数据库集成）、33 项 DOM、5 项 Node、合同/类型/Ruff 及 connected 构建通过。Docker 恢复后避开在途材料任务，将新策略加载到两套后台，主 5180 与随包 5202 均使用 `index.DWLFjdHN.js`，两个 API ready；随包源码及镜像归档已同步。没有重跑真实模型或题包，视觉验证继续停止，见 [README](../../README.md#路线环境与一次授权2026-11-13)。
+- 2026-11-13 本次安装按用户明确授权，通过原需求/决定/准备流程发布 11 个环境：六语言、HTML/CSS、三 SQL 和 Flask。九个需求为本人此设备作用域；SQLite 沿用原需求、Flask 新需求绑定原 Python 计划 revision 3。11 个精确 release 使用资格及原节点的 11 个可用环境均回读通过，依赖仅进入应用专用镜像。各语言编译/运行、三 SQL 实际查询、Flask 测试客户端和无网络浏览器功能烟测均通过；详细版本及记录见 [README 安装结果](../../docs/history/v3.1.md#语言基座与依赖安装2026-11-13) 和 `.runtime/environment-install-20261113/`。主 5180 已恢复，原生随包控制器当前停止，本轮未启动该独立实例的控制器或迁移安装授权。
+- 后续按用户确认的交互补齐路线环境清单及一次同意：基础工具链自动准备，额外框架在确认路线的按钮气泡中批量决定；安装位置由应用管理，技术详情默认折叠。原 owner 记录自动/本人/同范围继承的准确授权依据，确认携带完整展示快照并原子提交。103 项后端（含独立数据库集成）、33 项 DOM、5 项 Node、合同/类型/Ruff 及 connected 构建通过。Docker 恢复后避开在途材料任务，将新策略加载到两套后台，主 5180 与随包 5202 均使用 `index.DWLFjdHN.js`，两个 API ready；随包源码及镜像归档已同步。没有重跑真实模型或题包，视觉验证继续停止，见 [README](../../docs/history/v3.1.md#路线环境与一次授权2026-11-13)。
 - Java 用户式真实请求已交付待确认路线 `d140ba05-4335-4531-a952-891ca2a11bc9` revision 1：40 节点、9330 分钟，包含 Java 基础、Maven/JUnit、MySQL/JDBC、Spring/Spring Boot 与综合项目。首次因缺少获准来源失败，补充官方来源后“修复并继续”仍报无可执行策略；新的明确继续请求经正常资料准备和独立检查成功。两个规划 Run 分别 2/8 次调用，均 result_recorded，材料操作另计。实际环境清单仅 Java 和 MySQL 只读配方，额外同意清单为空；Spring Boot/Maven 运行及项目可写 MySQL 尚缺，不能把这份完整草案计作 Java 框架安装或课程全链完成。模型正文还存在草案保存状态和缺失配方可自动准备的表述错误，原回复保留供用户验收。未确认路线、安装或开始教学，详见 `.runtime/java-route-20261113/{state.json,result.md}`。
 - 本批官方材料、补页、原复核/引用失败、向量复用及测试 reference 接受保存在 `.runtime/material-live-20261112/{state,metrics}.json`；续接的路线/课时、题包三审/UNKNOWN、原评审与新增 42 次调用见同目录 `consumer-metrics.json` 和评审公开详情。新测试目标 `73e7aecb-e25c-4f89-b787-e169422e5697` 的路线经工程协议澄清后 accepted，确认与原 Python 路线分开，课时已 accepted；原精确绑定保持。PNG 窄条带已修复，同一原图追加 revision 3，经正常后台自动形成 revision 4，一个区域、14 块；新 hybrid 引用全部指向新精确版本，旧四区与正文不变。新增四次调用及公开回读见 state 的 `ocr_page_v2` 与 `ocr-page-v2-public.json`。
 - 2026-11-14 RAG 自动恢复续修：实时 `NativeReplyParts` 接入原消息附件区，补齐修复按钮；修复动作只恢复原任务，不追加“资料已补充”或新的制定计划消息。官方目录按材料目标组合 Java、Maven、JUnit、MySQL、Spring、Spring Boot，保留精确版本限制；已知无效搜索、失败提取自动转已授权原站。资料就绪能唤醒原诊断阻塞的规划，正常已交付回复与旧请求不自动续行。定向 DOM、数据库、类型及独立 connected 构建通过；新镜像已构建，服务切换被工具策略拒绝，旧 Worker/Relay 已恢复。产品更新和无人工来源的 Java 真实全流程仍待原脚本重启后执行，不计为新增真实验收通过。
 - 2026-11-14 资料目录补充：首批五轮、33 次 Exa 检索后，又进行多轮、48 次定向检索，新增 410 个入口，合计 556 个去重候选；项目官方 429、第三方作者 115、社区译文 12。六语言、HTML/CSS、三 SQL 方言的主流生态按 Web/全栈、数据访问、测试、工具链、科学计算/AI、桌面/移动及国内框架核对；114 个中文入口区分项目中文、作者原创和独立译文，补齐中文教材、原理解析、实战源码、Notebook 和练习。543 个入口 GET 成功，13 个保留实际 403/404 或网络错误，迁站保留旧观察；历史教程和译文更新范围单独注明。`catalog_resources` 补齐 Next.js、Socket.IO、scikit-learn 等查询别名，正文仍按需解析，查询不触发抓取、索引或安装。原官方注册及授权合同保持，第三方自动准入和材料任务消费未在本轮接入。95 项目录/来源网络/模块边界测试及 Ruff 通过，运行服务未重启。见[资料目录](source-catalog.md)。
-- 后台代码入口包括 `bootstrap/{planning_materials,material_processing,material_sources,material_change_reviews,material_updates,teaching_delivery,learning_artifacts,proactive_teaching,execution_environments,local_services}.py`，FSRS 在 `modules/learning/fsrs_schedule.py`；工件及预览接线在 `apps/librechat/{native-overlay.mjs,NativeMessageExtras.tsx,LearningCompositionV2.tsx}`。
+- 后台代码入口包括 `bootstrap/{planning_materials,material_processing,material_sources,material_change_reviews,material_updates,teaching_delivery,learning_artifacts,proactive_teaching,execution_environments,local_services}.py`，FSRS 在 `modules/learning/fsrs_schedule.py`；工件及预览接线在 `archive/librechat/{native-overlay.mjs,NativeMessageExtras.tsx,LearningCompositionV2.tsx}`。
 - 2026-11-15 通用 RAG 减调用：完整目标检查跳过不参与证据范围的查询 Embedding/Rerank，普通查询保留；规划批次只推进最新需求，同阶段已检查回执复用，无消费者的来源准备暂缓并允许新选择复用原文。按缺口选择生态入口，每入口最多三个资源、八次目录读取后优先补搜，总计十二个读取、两轮搜索不变。自动 HTML 处理失败回传父发现任务换源；耗尽文案依据真实回执，任务公开阻塞原因，取消子作业同步观察。179 个不同用例分批通过：11 文件回归 174 项通过，缺口过滤失败修复后定向 14 项通过；新真实复验发现旧公开候选压住新缺口补搜，再补先红后绿回归，最终选材与搜索两文件 48 项全部通过。不同用例去重计数，不累加重复运行。Ruff、后台构建通过；无在途模型调用、既有来源检查正常结束后，将 API、两 Worker、Relay 统一加载最终镜像，8088 ready、5180 入口 200。
 - 同日自然 Java 复验七条用户消息，94 次真实调用全部 result_recorded：规划作者 12、交付检查 12、正文 Embedding 27、材料检查 42、搜索 1；reported total tokens 815618。目标完整覆盖的查询 Embedding/Rerank 均为 0，旧已取消流程分别为 84/84。五个批次中四个被后续需求替代，最后一批达到额度后以 material_discovery_exhausted 停止，required_input=[]、can_resume=false；完整路线仍未交付，缺口为 JUnit、日志及其在增删改查中的使用。旧候选补搜修复在该轮终止后加载，未重开原批次。验收记录位于被忽略的 `.runtime/java-dialogue-20261115/result.md`，原已取消 Java 流程保持取消。
 - 2026-11-15 补搜优先修复复验：原对话以新的普通制定请求创建 delivery `eff8568a-d75c-4cd5-bc45-4b1053d29da6`，原七轮需求及停止记录保留。新批次完成一次定向搜索并取得 HTTP 200；37 次调用全部有回执，分别为作者 1、交付检查 1、材料检查 19、正文 Embedding 15、搜索 1，reported total tokens 234748，查询向量与重排为 0。选中十二个资源后以 `material_discovery_exhausted` 停止，完整路线仍未交付，当前无在途 Run。保存的响应证实存在 GitHub 外壳提取、正文区域误选和图文完整性整页阻塞；读取预算未使用的第二轮搜索机会也随耗尽结束。自动预算续配与上述提取问题继续修复，不计为全流程验收通过。证据保存在原验收目录的 `verification/`，本次没有修改模型提示、RAG 策略或原判定。
@@ -376,7 +376,7 @@ pnpm build
 
 以下按当时发生顺序保留；新迁移只按执行时实际末尾追加，不沿用历史的“下一号”。
 
-首批 0023—0026 在当时独立测试库安装并冻结。2026-11-07 主库升级至 0050；0051—0058 随后在所属 5459 验证，0057 为独立材料 Run 保留真实 search/part 外键，0058 保存用户目标科目与官方来源许可。2026-11-08 备份主库并应用至 0058，接通 5180 connected。2026-11-09—11 继续通过原迁移链接入 0059—0066。2026-11-14 迁移备份后经原 Compose 迁移服务应用 0067，主库回读为 0067；历史已安装文件不回改。0058 备份与 relay 修复见 [README 当次同步](../../README.md#主库-0058-与基准前端同步2026-11-08)。
+首批 0023—0026 在当时独立测试库安装并冻结。2026-11-07 主库升级至 0050；0051—0058 随后在所属 5459 验证，0057 为独立材料 Run 保留真实 search/part 外键，0058 保存用户目标科目与官方来源许可。2026-11-08 备份主库并应用至 0058，接通 5180 connected。2026-11-09—11 继续通过原迁移链接入 0059—0066。2026-11-14 迁移备份后经原 Compose 迁移服务应用 0067，主库回读为 0067；历史已安装文件不回改。0058 备份与 relay 修复见 [README 当次同步](../../docs/history/v3.1.md#主库-0058-与基准前端同步2026-11-08)。
 
 2026-11-04 并行后端切片新增 0027—0029，只在本轮 `127.0.0.1:5451/leornian_test` 临时专用库执行，已应用文件不再回改。0029 单独补齐新事件的数据库闭合约束，不改写已应用的 0028。该切片当时要求 0029；未升级既有开发/测试库或 API/Worker/relay，未接管前端样式/组件工作。
 
@@ -424,7 +424,7 @@ pnpm build
 
 - 用户已明确允许本轮使用当前仓库 key。独立验收身份保持 `user` 模式，DPAPI 保管凭据，配置四个 Profile 和 13 项聊天映射；三项专用职责仍未分配，原 whole_source job 继续等待 Embedding。没有配置到其他用户或启动通用 Worker/relay。
 - 原身份在浏览器显式创建测试 `43706029-d840-4866-975a-026e16889943`，按 exact ID 独立执行一次。原 call `b8744521-1452-4482-bd04-3dacf1d7b82c` 为 HTTP 200 / result_recorded / applied=false，保存的最终内容 `{"ok":package.json}` 不是合法 JSON，测试保持 `failed / invalid_probe_response`。本次 38/6/44 reported tokens、1.212712 秒，无 UNKNOWN；浏览器已回读失败历史。聊天探针补严布尔 true 判断，合法 JSON、本次非法 JSON、数值 1 及撤销/UNKNOWN、脱敏、未分配模型合成测试共 6 项通过；两文件 Ruff 及空白检查通过。原测试未重发或改写。
-- 原 255 字符材料的真实 partial 结论保留；新补充材料与原文合计 33 refs，经显式词法检索及完整原 Runtime 检查形成 sufficient。原 search `3df567c4-7b94-4cc8-acbe-c0f3da322830`、discovery `e25b469a-a7df-4130-aa6c-ef07cf15f7d6` 已 ready，selection `3c207f30-f1b5-4644-a2ae-5d67f1190cc8`。22 笔实际调用、107,797 reported total tokens；其合成材料范围、完整账本和原短材料调用分别见 [README](../../README.md#第四阶段浏览器与仓库模型联验2026-11-07)。
+- 原 255 字符材料的真实 partial 结论保留；新补充材料与原文合计 33 refs，经显式词法检索及完整原 Runtime 检查形成 sufficient。原 search `3df567c4-7b94-4cc8-acbe-c0f3da322830`、discovery `e25b469a-a7df-4130-aa6c-ef07cf15f7d6` 已 ready，selection `3c207f30-f1b5-4644-a2ae-5d67f1190cc8`。22 笔实际调用、107,797 reported total tokens；其合成材料范围、完整账本和原短材料调用分别见 [README](../../docs/history/v3.1.md#第四阶段浏览器与仓库模型联验2026-11-07)。
 - 内部摘要限制修正为与公开 synopsis 共用既有 4000 容量；正常 owner 重验权限、refs/children 后沿同 Run 恢复。完全合法的未消费完整回执不新发送，非法输出使用具体诊断修复，原 wire/私有推理不进入新 prompt；旧已消费非法结果保持原记录。14 个不同定向用例及四文件 Ruff 通过，原公开上限不变，无新迁移。
 - 浏览器已在同一 Edge 配置恢复原身份并回读原测试；代理按提交、执行、回读有界接力，已结束空等待。原第三条规划 turn `80e2732b-f188-4941-9be0-3a7b828923af` / Run `fa9ee3f0-449a-470e-b7fc-2914fd82beeb` 仍 failed/material_pending；2026-11-07 22:07:02（UTC+8）新增同文案第四条 turn `7b67b7c0-73a9-4cc6-b52c-d3af514dd5cb` / Run `b92dc953-25bb-4240-a359-b6eca1bb82dc` 为 queued、当前 active，两者均 0 次调用。来源待用户确认，不恢复旧请求与 active 冲突，不取消或另建替代请求。
 - 后续在核清该输入后仅推进明确选择的原规划。若选恢复第三条，复用既有 `TutorWorkflow._resume_delivery_digest` 精确 task 入口与原 AgentLoop，不调用全局 reconcile；新增第四条亦保留其原身份和材料需求，不将第三条 selection 强行改向。真实草稿经浏览器明确确认后再申请课时；原 SQLite UNKNOWN、旧 partial 和历史调用均保留。API 8112 已加载本次修复，5204 前端构建不变，当前 portable/后端镜像尚未包含此修复，按用户要求不继续原生工作。
@@ -436,27 +436,27 @@ pnpm build
 - 明确接受按双 CAS 追加后继；通知已读、关闭、稍后或本轮保留均不迁移。同内容跨版本复用原 offer，真正新内容可另行通知。实际计划/课时依赖、重准备标记和明确 successor 的未来消费已接，原计划、课时、Attempt、成绩保持不变。
 - 教材更新组件放入基准材料入口和工程学习菜单；丢失决定回应时只读原命令回执，未核清前不另起决定。保留截止清理 review、自动查询/需求 facets、selection 覆盖及外调正文，保留通知/决定/后继和已发生调用的非正文事实。
 - 所属测试环境继续为 `leornian-material-quality-test-20261106`、5459/schema0052，已安装迁移冻结。独立 API 8110、connected UI 5198 使用单独 Cookie，仅占位凭据；未启动该环境的 Worker/relay、未新增真实供应商调用。主库/常驻后台仍 0050，5180/5181/5182 保持原构建。
-- 当前验证及构建目录见 [README 模型设置与教材更新决定](../../README.md#模型设置与教材更新决定2026-11-07)。自动来源续检、大输入拆批、完整内容重准备及本人千问专用模型质量是后续材料主线；现有千问费用/私有材料授权继续有效。
+- 当前验证及构建目录见 [README 模型设置与教材更新决定](../../docs/history/v3.1.md#模型设置与教材更新决定2026-11-07)。自动来源续检、大输入拆批、完整内容重准备及本人千问专用模型质量是后续材料主线；现有千问费用/私有材料授权继续有效。
 
 #### 此前选区与定向复核记录
 
 - 2026-11-07 已完成 5180 基准界面核心接线并安装到主 8088；入口职责、BA01—BA12 和分层验收见 WP06 与根 README。后续改真实壳优先 `BaselineLearning/LearningChrome` 和 connected overlay，工件业务继续复用 Native 适配。演示/一览在 5182，`pnpm librechat:preview` 默认也改为 5182，不能再用它启动日常真实入口。
 - 接线补 `GET /v1/goal-requests/{request_key}`，无新迁移；主库仍 0050，API/Worker/relay 已重建，本机 Runner 与 5178/5180/5181/5182 已恢复。临时 5462 测试库在验收后清理，专属主库验收目标保留，未新增模型 Run/调用/执行。下一步可先补基准界面的材料上传、完整路线/课时/复习/模型编辑，再与以下材料质量主线联调。
-- 最新材料切片见 [README 精确选区与定向复核](../../README.md#材料精确选区与定向变更复核2026-11-07)。已修复精确子范围被整块包含条件排除的问题：按绑定与父 chunk 交集保存切片、引用和内容身份，同块分离范围分别保留，词法按切片排序。混合召回使用原父向量并记录 `indexed-parent-chunk.v1`，重排/实际消费者只见精确切片。
+- 最新材料切片见 [README 精确选区与定向复核](../../docs/history/v3.1.md#材料精确选区与定向变更复核2026-11-07)。已修复精确子范围被整块包含条件排除的问题：按绑定与父 chunk 交集保存切片、引用和内容身份，同块分离范围分别保留，词法按切片排序。混合召回使用原父向量并记录 `indexed-parent-chunk.v1`，重排/实际消费者只见精确切片。
 - 千问授权继续有效；当前主用户模型连接为 0，千问连接和 OCR/Embedding/Rerank Profile 仍缺。补本人配置后走原材料任务，不重跑旧真实组合验收或借用聊天通道冒充专用通道。
 - WP04 新显式 uncertain compare 唯一登记 `material_review.v1` 持久复核，原键回放不追溯登记。入口为 `bootstrap/material_change_reviews.py` 与 `modules/knowledge/change_reviews.py`，复用原 Runtime operation 账本和 Chat Gateway/BYOK，不创建 Tutor Run；Worker/relay、GET 状态、取消、逐 ref 完整性、UNKNOWN、迟到回执和保留清理均已接。
 - 复核单独保存 `editorial_equivalent/semantic_change/uncertain` 结果，原确定性比较和绑定保持原样。下一切片从实际结果与精确依赖继续候选合格准备、去重通知及明确用户决定后的 successor；自动来源续检和大输入拆批仍待接入，复核 reviewed 不直接生成提案或迁移。
 - 本轮所属环境为 `leornian-material-quality-test-20261106`，标签 `leornian.task=material-quality-20261106`，5459/schema0051，0051 已安装冻结。主库/常驻 API/Worker/relay 仍为 0050；5180 真实基准、5181 工程联调、5182 独立演示，本轮没有升级/重建服务或界面。
 - 定向入口新增 `test_material_bound_ranges.py`、`test_material_change_reviews.py`，保留原增量/比较/材料消费者、题库用途/盲解、文件和再索引回归。旧真实本地材料会话与原文继续保存在 `.runtime/material-quality-local-session.json` / `.runtime/material-quality-files`，不重复执行创建脚本。
 - 本轮最终 **167 项不同定向后端测试通过，227.34 秒**，含本轮选区 4 项和复核 10 项；Ruff `src tests`、合同生成、模型设置 3 项、`pnpm check` 和原生固定上游 TypeScript 5.9.3 的严格类型检查通过。复核模型为离线 HTTP，新增真实供应商调用为 0；共享 renderer/CSS/动效/示例和 5180 保持原状。
-- 2026-11-06 的真实文件上传/解析、三项首位命中和一项实际缺口、精确规划/课时/教学消费及 99 项定向测试保留为[历史切片记录](../../README.md#第四阶段真实文件与增量比较2026-11-06)，不与本轮交叠批次相加。
+- 2026-11-06 的真实文件上传/解析、三项首位命中和一项实际缺口、精确规划/课时/教学消费及 99 项定向测试保留为[历史切片记录](../../docs/history/v3.1.md#第四阶段真实文件与增量比较2026-11-06)，不与本轮交叠批次相加。
 
 ### 接手基线
 
 - 执行目录为 `D:\works\Leornian`。本次交接核对分支为 `codex/bootstrap`，HEAD 为 `5ad153c`；第四阶段实现大量保存在当前未提交与未跟踪文件中。新会话使用同一本地工作目录，先核对 Git 状态并保留已有改动，不切换到只含 HEAD 的新检出。
 - 2026-11-06 交接里程碑为 **8 类 31 组件的受约束动态组合与原动作链完成本轮覆盖核对**；其后 WP04、WP09/10 均已继续实施，当前范围见第 6 节。原 Python 独立验收仍缺代码工作台和自然教学主动选用，WP12 退出条件未满足。
 - 实现、离线 HTTP、真实数据库/Runner、真实模型、实际浏览器与部署分别记录。较早条目是对应切片的历史；当前能力以根 README 最新状态、状态表和逐组件覆盖表共同核对。
-- 接手先读 `AGENTS.md`、根 README、本节、对应 PRD/spec，以及 `ui-design.md` 第 8.4 节。用户继续调整前端；保护 `apps/librechat` 的共享 renderer、CSS、动效、示例及 5180 真实基准入口，独立演示/一览在 5182。确需宿主接线时先核对文件协作范围，保留原视觉体系。
+- 接手先读 `AGENTS.md`、根 README、本节、对应 PRD/spec，以及 `ui-design.md` 第 8.4 节。第四阶段的基准界面和组件快照现存于 `archive/librechat`。正式产品的宿主、课程组件和样式分别在 `apps/web` 与 `packages/course-ui` 维护。
 
 ### 执行顺序
 
@@ -474,14 +474,14 @@ pnpm build
 | 检索、固定引用与角色消费 | `bootstrap/{material_search,material_consumers,teaching_context,item_supply}.py`、`modules/knowledge/{retrieval,retrieval_contracts}.py`、`modules/learning/material_contracts.py` |
 | 累计比较与定向复核 | `bootstrap/{material_changes,material_change_reviews}.py`、`modules/knowledge/{changes,change_reviews,change_contracts}.py`、`platform/{models,relay}.py`；角色 `material_review.v1` |
 | 更新准备、通知与明确决定 | `bootstrap/material_updates.py`、`modules/knowledge/{updates,update_contracts}.py`、`modules/learning/{material_updates,material_update_contracts}.py`、`delivery/{notifications,notification_contracts}.py`、`test_material_updates.py` |
-| 模型独立保存与用途设置 | `platform/{models,model_contracts}.py`、`bootstrap/{model_configuration,model_tests}.py`、`test_model_assignments.py`、`apps/librechat/{NativeModels,NativeMaterialUpdates}.tsx` |
-| 精确来源与工件原动作 | `bootstrap/{compositions,learning_artifacts,review_completion}.py`、`modules/tutor/{composition_catalog,composition_v2_contracts,composition_guidance}.py`、`apps/librechat/COMPOSITIONS.md` |
+| 模型独立保存与用途设置 | `platform/{models,model_contracts}.py`、`bootstrap/{model_configuration,model_tests}.py`、`test_model_assignments.py`、`archive/librechat/{NativeModels,NativeMaterialUpdates}.tsx` |
+| 精确来源与工件原动作 | `bootstrap/{compositions,learning_artifacts,review_completion}.py`、`modules/tutor/{composition_catalog,composition_v2_contracts,composition_guidance}.py`、`archive/librechat/COMPOSITIONS.md` |
 | 材料定向回归 | `backend/tests/test_material_bound_ranges.py`、`test_material_change_reviews.py`、`test_material_processing_retrieval.py`、`test_material_consumers.py`、`test_material_reindex.py`、`test_item_material_consumers.py`、`test_item_material_contracts.py` |
 | 最近组件交付回归 | `backend/tests/test_composition_reply_framing.py`、`test_composition_directory.py`、`test_composition_delivery_guidance.py`、`test_boundaries.py` |
 
 最近已完成的证据可直接承接，输入与实现未变时不为交接重复调用：
 
-- [七算法与树图真实模型验收](../../README.md#第四阶段七算法与树图真实模型验收2026-11-06)及[五型响应与真实完整评审](../../README.md#第四阶段五型响应与真实完整评审2026-11-06)：三组共 27 次真实组合生成/独立检查调用，2,371,361 reported total_tokens，HTTP 200、完整回执已记录应用、无 UNKNOWN，费用未对账；实际浏览器/SSE 已验刷新、取消和原命令回放。
+- [七算法与树图真实模型验收](../../docs/history/v3.1.md#第四阶段七算法与树图真实模型验收2026-11-06)及[五型响应与真实完整评审](../../docs/history/v3.1.md#第四阶段五型响应与真实完整评审2026-11-06)：三组共 27 次真实组合生成/独立检查调用，2,371,361 reported total_tokens，HTTP 200、完整回执已记录应用、无 UNKNOWN，费用未对账；实际浏览器/SSE 已验刷新、取消和原命令回放。
 - 上述场景的路线/课时准备、五型题包作者/盲解/六审仍为离线 HTTP 夹具；完整提交评审复用既有真实 Attempt/Runner 结果。最近一轮新增 Runner 执行为 0，正式进度和教学意图保持原记录。
 - 最终 framing/目录/指南/边界共 37 项不同后端测试及 Ruff 通过；各历史批次交叠不相加。新变更只运行对应行为、权限边界和直接相关回归，公开合同变化再同步生成类型与调用端。
 - 三份最终截图在被忽略的 `.runtime/native-response-mixed-results.png`、`.runtime/native-full-review-real-completed.png`、`.runtime/native-seven-algorithms-completed.png`。页面隐藏暂停仍只有已有 DOM 证据，演示浏览报告不证明可见时长或掌握程度。
@@ -504,6 +504,6 @@ pnpm build
 - 原主库 0022 已完整备份至 `.runtime/backups/leornian-pre-phase4-20261107.dump`，原后端镜像保留为 `leornian-backend:pre-phase4-20261107`。恢复原 PostgreSQL/Redis 后，原迁移入口成功应用至 0050，共 50 份迁移；0001—0050 冻结，下次需要迁移时先核对实际末尾。
 - 当前 `leornian-backend:dev` 已按锁文件重建并加载至 API/Worker/relay。8088 健康检查为 200，原 299 个成功 Run、371 份记录完成的调用和 81 份执行结果保留；没有未知调用重发或为升级重跑原练习。
 - 首次安装时完整原生、演示预览、旧界面均重建成功，入口分别为 5181、5180、5178。随后基准界面接线已调整为 5180 真实主入口、5181 工程联调、5182 独立演示/一览，均保留原共享 renderer/CSS/动效/示例源码；本轮材料续接没有重建界面。
-- 真实原生身份、确定性目标任务、Outbox/Redis/Worker 及 SSE 已验通；新建一条隔离验收身份的目标，未新建教学 Turn 或模型调用。新增的主环境消息链验证与第 6 节原离线/真实模型/Runner 证据分别承接，完整记录见 [README](../../README.md#主环境恢复与第四阶段安装2026-11-07)。
+- 真实原生身份、确定性目标任务、Outbox/Redis/Worker 及 SSE 已验通；新建一条隔离验收身份的目标，未新建教学 Turn 或模型调用。新增的主环境消息链验证与第 6 节原离线/真实模型/Runner 证据分别承接，完整记录见 [README](../../docs/history/v3.1.md#主环境恢复与第四阶段安装2026-11-07)。
 - 本机 Runner 已用原独立凭据启动；用户模型模式保持 `user`，受保护凭据存储可用，主库用户模型连接仍为 0，真实教学和 OCR/Embedding/Rerank 比较需先配置本人连接/Profile。
 - 前端和 Runner 当前由常驻工具会话运行；没有新增 Windows 开机服务或 Tauri 安装包。WP11 首次安装旅程、完整 WP06/Tauri 和 WP12 阶段退出继续按原依赖推进，第四阶段整体仍实施中。

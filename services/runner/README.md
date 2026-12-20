@@ -60,7 +60,7 @@ HTTP 工作台要求读者声明 `learning_programs.v2`；旧 `learning_programs
 
 HTML/CSS 使用只含 Chromium headless shell 的可信窄配方，来源为官方 Python 镜像、PyPI、Playwright CDN 与 Debian 软件源。配方只准备当前声明的浏览器；公开依赖下载不自动开通付费服务。
 
-2026-11-13 已在主实例按用户明确授权完成上述 11 个环境的正常准备与 release 发布，版本与表中一致；Java 的完整观测版本为 25.0.5.0.2，release 规范版本为 25.0.5.0。每个环境都由原控制器实际隔离烟测，Flask、浏览器和 SQL 客户端依赖锁已核对，TypeScript 另核对 `@types/node` 22.19.0 / `undici-types` 6.21.0。九个基础环境为本人此设备作用域，SQLite 与 Flask 绑定原 Python 确认路线 revision 3；原教学节点可用环境为 11。安装记录与具体版本见[语言基座与依赖安装](../../README.md#语言基座与依赖安装2026-11-13)。
+2026-11-13 已在主实例按用户明确授权完成上述 11 个环境的正常准备与 release 发布，版本与表中一致；Java 的完整观测版本为 25.0.5.0.2，release 规范版本为 25.0.5.0。每个环境都由原控制器实际隔离烟测，Flask、浏览器和 SQL 客户端依赖锁已核对，TypeScript 另核对 `@types/node` 22.19.0 / `undici-types` 6.21.0。九个基础环境为本人此设备作用域，SQLite 与 Flask 绑定原 Python 确认路线 revision 3；原教学节点可用环境为 11。安装记录与具体版本见[语言基座与依赖安装](../../docs/history/v3.1.md#语言基座与依赖安装2026-11-13)。
 
 ## 开发控制器启动
 

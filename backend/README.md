@@ -12,13 +12,13 @@ API 与 Worker 共用 `leornian` 业务包，通过各自入口和 composition r
 
 2026-11-08 主库再次备份后已应用 0059，API/Worker 使用新构建并重启，API readiness 200、Worker ping 成功。备份为 `.local/backups/leornian-before-navigation-0059-20261108.dump`。92 项定向后端回归通过；原接收中断的外部调用记录保留。
 
-完整目标覆盖与公开 `MaterialCoverage.synopsis` 共用既有 4000 字符容量，schema、提示词和接受校验一致。正常 search tick 重验原权限、引用和模型绑定后，当前合法的完整未消费回执可恢复同一 Run，由 AgentLoop 原样接受而不新发送；非法结果沿 `Runs.repair` 追加同 Run 格式修复。原回执和合格部分保留，修复只带最终 JSON 及具体诊断，不传递 wire 或私有推理。摘要超限按实际长度判断进展；UNKNOWN 不重发，取消或权限失效不启动修复。该变更 14 个不同定向用例及四文件 Ruff 已通过，无新迁移；实际完整目标/33 refs 已形成 sufficient，规划与当前 active 请求状态见[根 README](../README.md#第四阶段浏览器与仓库模型联验2026-11-07)。
+完整目标覆盖与公开 `MaterialCoverage.synopsis` 共用既有 4000 字符容量，schema、提示词和接受校验一致。正常 search tick 重验原权限、引用和模型绑定后，当前合法的完整未消费回执可恢复同一 Run，由 AgentLoop 原样接受而不新发送；非法结果沿 `Runs.repair` 追加同 Run 格式修复。原回执和合格部分保留，修复只带最终 JSON 及具体诊断，不传递 wire 或私有推理。摘要超限按实际长度判断进展；UNKNOWN 不重发，取消或权限失效不启动修复。该变更 14 个不同定向用例及四文件 Ruff 已通过，无新迁移；实际完整目标/33 refs 已形成 sufficient，规划与当前 active 请求状态见[根 README](../docs/history/v3.1.md#第四阶段浏览器与仓库模型联验2026-11-07)。
 
 获准来源在原始响应和原文已保存后遇到存储错误，可沿原观察续行，复用同一响应而不重新获取；没有完整响应或已清理的原文不进入此续行。`html-main-text.v2` 优先唯一 main 内的唯一 article，避免页面控件、侧栏和贡献者头像污染正文；多篇 article 保留完整 main，正文中的图形/公式继续等待处理。旧 HTML 提取可经 `html-main.v2` 正常修复链派生新版本，原版本不改写。2026-11-08 已用真实 TypeScript Handbook 原文完成 rev1 partial → rev2 parsed 与词法索引，原整份任务等待 Embedding，浏览器回读原来源版本与等待配置状态；15 项不同定向用例和五文件 Ruff 通过，详细回执见根 README。
 
 材料增量接口（0050）：`POST /v1/material-change-checks` 用幂等键、精确 `binding_id/expected_binding_revision`、`document_id/candidate_revision` 比较当前绑定与后续版本；`GET /v1/material-change-checks/{id}` 读取同一报告并复核当前权限。返回完整块变化、未变映射、实际引用/章节上下文影响和精确范围搬移。正文变化保持 `uncertain/change_review_required`，报告不切换绑定。向量构建只复用同文档、同空间、当前获准的精确输入；检索不重复返回同一版本的相同范围。0050 先在所属 5459 测试库验证，2026-11-07 已按明确授权应用到原主库；该次源码当时要求 0050。
 
-2026-11-08 主 API 8088、Worker、relay 和原 PostgreSQL/Redis 已恢复；`/health/ready` 返回 200，产品网页使用 5180 connected 基准宿主。relay 的环境过期调用已对齐原单数据库构造合同，新增单周期回归与 Ruff 通过，修复后的实际协调进程未再报错。旧学习/调用/执行事实保留，主库尚无用户模型连接，教学前需配置本人连接和职责 Profile。备份和验证见 [根 README](../README.md#主库-0058-与基准前端同步2026-11-08)。
+2026-11-08 主 API 8088、Worker、relay 和原 PostgreSQL/Redis 已恢复；`/health/ready` 返回 200，产品网页使用 5180 connected 基准宿主。relay 的环境过期调用已对齐原单数据库构造合同，新增单周期回归与 Ruff 通过，修复后的实际协调进程未再报错。旧学习/调用/执行事实保留，主库尚无用户模型连接，教学前需配置本人连接和职责 Profile。备份和验证见 [根 README](../docs/history/v3.1.md#主库-0058-与基准前端同步2026-11-08)。
 
 1. `POST /v1/local-sessions` 创建本地开发身份及会话；数据库只保存令牌摘要。`POST /v1/local-sessions/refresh` 仅将当前有效、未撤销且身份启用的 Bearer 会话续期七天，不缩短已有更长期限，也不更换令牌。`DELETE /v1/local-sessions/current` 幂等撤销当前令牌。过期会话不能续期；明确授权的本机维护可沿 Identity owner 为指定原身份另签新会话，不提供按 actor ID 选择身份的公开恢复端点。
 2. `POST /v1/goals` 使用 Bearer 令牌和 `Idempotency-Key`；同键同内容返回原 job_id，不同内容返回 409。可选 `material_scope` 使用 `goal-material-scope.v1`，须有 `authorized_official_sources=true`。`language=null` 表示自动发现内置官方目录中匹配讨论主题的候选来源；显式语言及版本仍按精确元信息匹配，语言版本须有语言，框架须有语言，框架版本须有框架。完整 scope 参与原键冲突判断。5180 的新目标默认提交自动范围，省略时保持旧目标合同，不推断联网许可。`GET /v1/goal-requests/{request_key}` 只读本人原任务接收回执，供丢失 HTTP 回应后的核对；未知键或其他身份返回 404，不产生目标、任务或事件。
@@ -299,7 +299,7 @@ Runner 的 stdout/exit_code 只作为 execution 事实。assessment 按服务端
 - `GET /v1/model-configuration` 聚合当前身份的安全配置；`GET/POST /v1/model-connections`、`PATCH/DELETE /v1/model-connections/{id}` 管连接/轮换/撤销；`GET/POST /v1/model-profiles`、`PATCH /v1/model-profiles/{id}` 管非秘密配置和角色映射。更新/删除检查 expected_revision，不返回密钥。验证错误移除输入回显。
 - 产品默认 `LEORNIAN_MODEL_CONFIGURATION_MODE=user`。缺失 Profile、禁用或未同意对应材料外发时，教学交付等待配置，不回落到环境共享 key。只在开发者明确设置 `development` 时使用旧环境通道；旧 Run 的 legacy_development 范围保留，不追认为其他用户授权。
 - 原生 Windows 使用 DPAPI。Linux 使用独立主密钥文件（`LEORNIAN_CREDENTIAL_MASTER_FILE`），必须属于本机进程用户且无组/其他用户访问位。`python -m leornian.platform.credentials --initialize` 首次生成，绝不覆盖已有 key；Compose 配方用独立 `model-keys` 卷初始化，再只读挂载给本机后台。数据库备份不含根 key；不要删除/重建该卷，丢失主密钥不能恢复已有密文。该配方未部署，不等于桌面安装旅程完成。
-- `POST /v1/model-connections/{id}/tests` 以 allow_billable=true、精确连接 revision、profile_id 和幂等键接收显式固定样例测试，返回 202。聊天要求单个完整、无工具调用的 assistant 回复，正文为精确 `{"ok": true}` 的合法 JSON，`ok` 必须为布尔 true，数值 1 不通过；向量/排序用两条非教材文本检查完整索引及声明维度/返回范围；OCR 用自带 PNG 检查固定文字，使用官方支持的多模态兼容接口但不发送思考/工具参数。专用职责不套聊天生成 policy。`GET /v1/model-connection-tests` / `/{id}` 只读恢复状态。真实用量未知时保持 null，共享原 external_calls 回执/unknown 事实，失联不重发。一次真实 DeepSeek 聊天探针收到 HTTP 200 后，非法 JSON 被正确拒绝，原失败及用量见[根 README](../README.md#第四阶段浏览器与仓库模型联验2026-11-07)；本次 6 项定向离线回归通过。千问实际通道及材料质量仍待配置后验收，既有费用/地域许可保持。
+- `POST /v1/model-connections/{id}/tests` 以 allow_billable=true、精确连接 revision、profile_id 和幂等键接收显式固定样例测试，返回 202。聊天要求单个完整、无工具调用的 assistant 回复，正文为精确 `{"ok": true}` 的合法 JSON，`ok` 必须为布尔 true，数值 1 不通过；向量/排序用两条非教材文本检查完整索引及声明维度/返回范围；OCR 用自带 PNG 检查固定文字，使用官方支持的多模态兼容接口但不发送思考/工具参数。专用职责不套聊天生成 policy。`GET /v1/model-connection-tests` / `/{id}` 只读恢复状态。真实用量未知时保持 null，共享原 external_calls 回执/unknown 事实，失联不重发。一次真实 DeepSeek 聊天探针收到 HTTP 200 后，非法 JSON 被正确拒绝，原失败及用量见[根 README](../docs/history/v3.1.md#第四阶段浏览器与仓库模型联验2026-11-07)；本次 6 项定向离线回归通过。千问实际通道及材料质量仍待配置后验收，既有费用/地域许可保持。
 - 新请求冻结 profile/connection/mapping/credential revision，事务外调用；派发前重新核验当前授权。新步骤可在明确承接后绑定新配置，已有 prepared/request/receipt 不覆盖，已 dispatching/unknown 的旧调用不会被换 key 重发。
 
 ### 模型设置与显式用途分配（2026-11-08）
@@ -318,7 +318,7 @@ Runner 的 stdout/exit_code 只作为 execution 事实。assessment 按服务端
 - `GET /v1/model-configuration` 的 `protocols` 列出课程支持的连接协议及各自用途。Chat Completions、Responses、Anthropic Messages、Azure OpenAI v1 和 DashScope 可用于语言模型；OCR 另外要求模型支持图像。嵌入支持 OpenAI 兼容接口、Azure OpenAI v1、DashScope、Cohere v2、Gemini、Jina、NVIDIA NIM 和 Ollama；重排使用 DashScope 或 Cohere v2。可给显式回环地址上的 Ollama 嵌入连接留空 Key。更换协议、地址或区域需创建新连接；现有连接可改名称、启停和轮换密钥。
 - 课程在本机复用 DT 的协议转换代码，由 Leornian 保管 Key、校验授权、直接访问提供商，并记录每次调用。Responses 与 Anthropic 的多轮工具状态随原回执保存，只用于原任务内续接。DT 的账户登录不作为课程凭据。迁移 0088 扩充连接协议，原连接和任务分配按原值保留。
 
-模型配置解耦、类别预设和自定义原子配置均复用 0024 的现有表，无新增模型迁移。本轮 76 项定向后端模型用例、23 项模型面板 DOM 用例及 14 项 connected 宿主/设置用例通过，严格 TypeScript 与 Ruff 通过。保存行为测试禁止访问供应商 HTTP，不使用真实 Key 或付费请求。部署及用户验收状态见[根 README](../README.md#模型设置精简与分类2026-11-08)，CCS 来源及构建许可见 [CCS-UPSTREAM.md](../apps/librechat/CCS-UPSTREAM.md)。
+模型配置解耦、类别预设和自定义原子配置均复用 0024 的现有表，无新增模型迁移。本轮 76 项定向后端模型用例、23 项模型面板 DOM 用例及 14 项 connected 宿主/设置用例通过，严格 TypeScript 与 Ruff 通过。保存行为测试禁止访问供应商 HTTP，不使用真实 Key 或付费请求。部署及用户验收状态见[根 README](../docs/history/v3.1.md#模型设置精简与分类2026-11-08)，CCS 来源及构建许可见 [CCS-UPSTREAM.md](../archive/librechat/CCS-UPSTREAM.md)。
 
 ### 材料更新准备、通知与明确决定（2026-11-07）
 

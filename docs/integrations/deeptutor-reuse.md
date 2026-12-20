@@ -1,12 +1,12 @@
 # DeepTutor 在编程课程中的复用
 
-课程入口为 `http://127.0.0.1:5184/programming/study`。上游固定为 HKUDS/DeepTutor `122cd9846e692fe8e5637815a626e906d4f7dc9c`。界面使用本机单人 DT 工作区；课程、教材授权、教学偏好、正式考核和调用回执由 Leornian 保存。
+课程入口为 `http://127.0.0.1:5184/programming/study`。前端源码基于 HKUDS/DeepTutor `122cd9846e692fe8e5637815a626e906d4f7dc9c`，现由 `apps/web` 和 `packages/course-ui` 直接维护。工作区后端通过 Leornian API 装配锁定的 Python 依赖。课程、教材授权、教学偏好、正式考核和调用回执由 Leornian 保存。
 
 「主页 → 新建学习」直接打开学习对话，「全部学习」列出已有学习会话。「工作台」提供沉浸式阅读和教材更新。课程教材由输入栏上传，默认允许本课全部用途；导师回复中的引用在对话中展开原文。在「用量统计」查看模型用量，在「数据迁移」导出已发布对话。
 
 在「设置 → 知识与文档 → 课程教材解析与检索」选择引擎。解析器适用于之后的新上传；检索引擎适用于新发起的排序检索和路线规划取样。进行中的任务沿用开始时的配置，已有教材和已保存的精确引文不重新解析。
 
-设置页沿用 DT 的阅读、记忆、工具目录、语音与多模态交互，这些接口统一由 Leornian API 提供。课程沿用 Leornian 的路线、考核、教学偏好、模型回执和教材权限。各教学用途默认继承语言模型，也可独立指定已保存的渠道模型。语音与图片／视频需要用户选用对应服务，正式考核只接受课程考核流程形成的证据。[工作区说明](../../apps/deeptutor/README.md)
+设置页沿用 DT 的阅读、记忆、工具目录、语音与多模态交互，这些接口统一由 Leornian API 提供。课程沿用 Leornian 的路线、考核、教学偏好、模型回执和教材权限。各教学用途默认继承语言模型，也可独立指定已保存的渠道模型。语音与图片／视频需要用户选用对应服务，正式考核只接受课程考核流程形成的证据。[工作区说明](../../apps/web/README.md)
 
 ## 50 个编号及其落点
 
@@ -21,7 +21,7 @@
 | A03 | 原样收录 [11 个合成记忆案例](../../backend/evaluations/dt_memory_cases.jsonl)，分别评估更正、干扰、无证据和时间截断。 |
 | A04 | 教材上传接受 `.bib`，将条目转换为可读、可索引的书目；书目本身不证明论文结论。 |
 | A05 | EPUB、PPTX、工作簿解析产物携带引擎/版本/选项标识，文档修订和块引用另行保存。 |
-| A06 | 保留[独立教材阅读器组件](../../apps/deeptutor/pane/MaterialReader.tsx)，按源文件名选语法高亮；原文与选区保留真实字符。 |
+| A06 | [教材阅读器组件](../../packages/course-ui/pane/MaterialReader.tsx)按源文件名选语法高亮，原文与选区保留真实字符。 |
 | A07 | 讲解和笔记排版复用 DT 数学规范化；原始代码、提交和教材选区保留字面值。 |
 | A08 | 保留 PDF 原页像素预览及 DT 裁边实现。 |
 | A09 | DT 原生输入栏和个人练习答案框识别输入法选词回车，避免误提交。 |
@@ -60,12 +60,12 @@
 | B36 | Python 课堂示例写到 `/exports` 的文本/CSV/JSON/Markdown 和小 PNG 可在对应运行结果中预览。数量、体积和图像尺寸有界；不跟随链接。正式评分仍按原评测用例。 |
 | B37 | 会话大纲、追问分支和完整已发布会话导出；外部聊天导出的 Markdown/文本可作为个人笔记或上传为只读教材原件。 |
 | B38 | 沿用课程快照、事件流、草稿和原请求查询；练习断线后可查原次作答，重连不会重新请求模型。 |
-| B39 | `pnpm deeptutor:doctor` 检查 Leornian API、API 内的工作区接口、前端、容器引擎和产品构建，列出日志位置。 |
+| B39 | `pnpm web:doctor` 检查 Leornian API、API 内的工作区接口、前端、容器引擎和产品构建，列出日志位置。 |
 | B40 | 教学接口可接收精确选区，在提交及调用模型前复核权限和原文；单问该选段无需等待另一次整课搜集。 |
 | B41 | 候选索引从自身可查询的数据中取样、实际检索并核对返回原文摘要后才变为可用。同空间相同输入可复用旧向量；旧课程引用不自动切换。 |
 | B42 | 课程保留路线澄清和选择，增加会话内的项目清单、待确认输入草稿及勾选状态；不修改正式学习进度。 |
 | C09 | 调用账本可按原操作核对。对支持的 OpenAI Chat Completions，持久保存流中已确认的完成 ID；有原 ID、本人连接仍有效时，可只读查询供应商已留存的记录。404、未确认、没有 ID 都不推断原调用失败，不重发，不自动启用供应商存储。 |
-| C15 | OpenAPI 同步到前端类型，沿用模块边界测试；`pnpm deeptutor:check-web` 检查 DT 语言包、课程中英文导航字段和三个产品入口的实际脚本大小。 |
+| C15 | 前端直接使用公开合同包。`pnpm web:check` 检查语言包、课程中英文导航字段和三个产品入口的实际脚本大小。 |
 
 课程协议代码在 [`model_wire.py`](../../backend/src/leornian/vendor/deeptutor/model_wire.py) 和 [`embedding_wire.py`](../../backend/src/leornian/vendor/deeptutor/embedding_wire.py)。来源是上述固定提交的 `services/llm/provider_core`、`services/llm/reasoning_params.py`、`services/embedding/adapters` 和 `services/config/embedding_endpoint.py`，沿用 [Apache-2.0 许可证](../../backend/src/leornian/vendor/deeptutor/LICENSE)。这些转换由 Leornian 的 HTTP 客户端调用；教材联网搜索由材料 Worker 读取工作区的默认引擎，并沿用原请求回执。
 
@@ -73,7 +73,7 @@
 
 ## 在本机使用外部材料
 
-DT 安装与工作区启动见[前端说明](../../apps/deeptutor/README.md)。有原件的资料可下载后从本课输入栏的「＋ → 上传附件」上传。只有检索结果时，搜索片段不作原件。
+工作区启动见[前端说明](../../apps/web/README.md)。有原件的资料可下载后从本课输入栏的「＋ → 上传附件」上传。只有检索结果时，搜索片段不作原件。
 
 以下命令从仓库根目录运行。需要操作课程的命令读取本人的 `LEORNIAN_STUDY_TOKEN`，并要求指定学习目标及用途。示例中的尖括号需替换为实际值：
 
@@ -148,7 +148,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 - [个人学习接口测试](../../backend/tests/test_personal_study.py)：隔离 PostgreSQL、真实业务接口和隔离文件解析器，覆盖权限、原文、版本冲突、下载和个人作答。
 - [适配测试](../../backend/tests/test_dt_adapters.py)：检索金标准、记忆时间截断、工作簿、远端协议及供应商只读查询。远端身份、断流和错误响应使用受控传输样例，不需要付费账号。
 - [课程教材](../../backend/tests/test_course_material_engines.py)与[笔记建议](../../backend/tests/test_note_suggestions.py)：使用真实 PDF、DOCX、PPTX 文件和隔离数据库，核对来源及引擎冻结；导师用受控回执验证选段、旧版本、未知结果及重复请求。
-- [DT 浏览器流程](../../backend/tests/test_deeptutor_browser.py)：实际生产构建、独立学员和数据库，通过课程界面操作；教学模型返回用离线样例。浏览器读取真实下载的 DOCX 和 ICS 内容。
+- [DT 浏览器流程](../../backend/tests/test_web_browser.py)：实际生产构建、独立学员和数据库，通过课程界面操作；教学模型返回用离线样例。浏览器读取真实下载的 DOCX 和 ICS 内容。
 - [本机 Runner](../../services/runner/runner_runtime/stdio.py)：课堂程序容器退出后由只读收集进程提取产物。本机 Docker 复测读回了程序写出的 CSV、真实 PNG 和截断后的文本，符号链接未进入结果。
 
 外部知识库、供应商重排和真实记忆准确率是不同的验收对象。当前没有用真实 IMA 账号、真实用户 ZIM 或付费模型证明这些来源的接通率、检索收益或用户习惯覆盖率。
