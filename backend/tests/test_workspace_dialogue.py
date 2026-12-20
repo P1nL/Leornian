@@ -155,6 +155,14 @@ def test_ordered_inline_content_is_local_and_typed():
     with pytest.raises(ValueError):
         message_blocks(fence({"v": 1, "id": "a", "kind": "study", "title": "课程",
                               "goal": "开启课程"}))
+    linked = {**second, "link": ["a"], "group": "curves"}
+    peer = {**linked, "id": "c", "coefficients": [1, 0, -1]}
+    assert message_blocks(fence(linked) + fence(peer))[2].link == ["a"]
+    for invalid in ({"link": ["b"]}, {"group": "elsewhere"}, {"coefficients": [2, 0, 0]}):
+        with pytest.raises(ValueError):
+            message_blocks(fence(linked) + fence({**peer, **invalid}))
+    with pytest.raises(ValueError):
+        message_blocks(fence(linked) + "另一个问题\n" + fence(peer))
 
 
 def test_simulation_labels_only_bound_local_outputs():

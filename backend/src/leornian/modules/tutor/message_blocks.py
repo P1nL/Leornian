@@ -29,6 +29,7 @@ class InlineBlock(Contract):
     title: Label
     revision: int = Field(default=1, ge=1, le=100000)
     group: str | None = Field(default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")
+    link: list[Variable] | None = Field(default=None, min_length=1, max_length=6)
 
 
 class SliceBlock(InlineBlock):
@@ -128,6 +129,43 @@ _WIDGET = TypeAdapter(Widget)
 _FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})([^\n]*)$", re.M)
 
 
+def _controls(block):
+    if isinstance(block, SimulationBlock):
+        return {p.key: ("number", p.low, p.high, p.value) for p in block.parameters}
+    if isinstance(block, CurveBlock):
+        return {k: ("number", -10, 10, v) for k, v in zip("abc", block.coefficients, strict=True)}
+    if isinstance(block, AlgorithmBlock):
+        return {"frame": ("step", len(block.frames))}
+    if isinstance(block, SourceBlock):
+        if block.kind == "timeline":
+            return {"frame": ("step", len(block.rows))}
+        return {"term": "text"}
+    if isinstance(block, SliceBlock):
+        return dict.fromkeys(("start", "stop", "step"), "index")
+    return {}
+
+
+def _validate_links(blocks):
+    pending = None
+    for block in blocks:
+        if isinstance(block, MarkdownBlock) and not block.text.strip():
+            continue
+        if pending is not None:
+            if (not isinstance(block, InlineBlock) or block.group != pending.group
+                    or block.link != pending.link):
+                raise ValueError("Linked controls need an adjacent peer in the same group.")
+            first, second = _controls(pending), _controls(block)
+            if any(k not in first or first[k] != second.get(k) for k in pending.link):
+                raise ValueError("Linked controls must share input type, range and initial value.")
+            pending = None
+        elif isinstance(block, InlineBlock) and block.link:
+            if not block.group or len(set(block.link)) != len(block.link):
+                raise ValueError("Linked controls need a group and unique keys.")
+            pending = block
+    if pending is not None:
+        raise ValueError("Missing linked component.")
+
+
 def _inline_ranges(text: str):
     """Match the chat renderer's top-level Markdown fences, including longer examples."""
     opening = None
@@ -161,6 +199,7 @@ def message_blocks(text: str, *, study=False) -> list[MessageBlock]:
         offset = end
     if offset < len(text):
         blocks.append(MarkdownBlock(text=text[offset:]))
+    _validate_links(blocks)
     return blocks
 
 
@@ -206,7 +245,10 @@ DEMO_INSTRUCTION = (
     "optional source and language, code with language and source. Languages: python, java, "
     "javascript, typescript, go, csharp, c, cpp, rust, bash. Java entry class: Main. "
     "Same group on adjacent blocks "
-    "pairs their layout. "
+    "pairs their layout. For live synchronization give both adjacent blocks an identical "
+    'link array, e.g. "link":["a"] for two quadratic plots with the same initial a. '
+    "Allowed keys: quadratic a,b,c; simulation parameter keys (matching ranges and values); "
+    "timeline/algorithm frame (same length); slice start,stop,step; compare term. "
     "Local demonstrations only. No HTML, commands, grades, invented sources or claims of execution."
 )
 SIMULATION_INSTRUCTION = (

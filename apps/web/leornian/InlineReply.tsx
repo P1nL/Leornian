@@ -7,7 +7,8 @@ import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { useOpenCourseLocation } from "./course-navigation";
 import { studyConversationHref } from "./programming-pages";
 import { expandInline } from "./InlineViewer";
-import { codeProject, sliceIndices, splitReply, type LocalValues, type Widget } from "./message-blocks";
+import { codeProject, linkedControls, sliceIndices, splitReply, type LocalValues, type Widget } from "./message-blocks";
+import InlineWorkSave from "./InlineWorkSave";
 import SimulationPlot from "./SimulationPlot";
 import { displayValue, simulationResult } from "./simulation";
 import type { components } from "@leornian/api-contracts";
@@ -201,10 +202,51 @@ function EnterCourse({ block, context }: { block: Schema["StudyBlock"]; context:
     {problem && <p role="status">{problem}</p>}</>;
 }
 
-function WidgetView({ block, context, identity, streaming }: {
-  block: Widget; context: ReplyContext; identity: string; streaming: boolean;
+type WidgetProps = { block: Widget; context: ReplyContext; identity: string; streaming: boolean };
+
+function pairedIdentity(left: Widget, right: Widget) {
+  return `${left.id}:${left.revision}:${right.id}:${right.revision}`;
+}
+
+function LinkedPair({ left, right, context, streaming }: {
+  left: Widget; right: Widget; context: ReplyContext; streaming: boolean;
 }) {
-  const [state, setState] = useState<LocalValues>(() => readValues(identity));
+  const bindings = linkedControls(left, right);
+  const key = `leornian.link.v1:${context.scope}:${pairedIdentity(left, right)}`;
+  const [shared, setShared] = useState(() => readValues(key));
+  const permanent = !context.surface && !context.course && context.sessionId &&
+    context.messageId && context.messageId > 0
+    ? `leornian.link.v1:chat:${context.sessionId}:${context.messageId}:${pairedIdentity(left, right)}` : null;
+  useEffect(() => {
+    if (!bindings.length || !Object.keys(shared).length) return;
+    try {
+      const json = JSON.stringify(shared);
+      sessionStorage.setItem(key, json);
+      if (permanent && permanent !== key) sessionStorage.setItem(permanent, json);
+    } catch { /* Current controls remain available in memory. */ }
+  }, [bindings.length, key, permanent, shared]);
+  return <div className={styles.compare}>{[left, right].map((block, side) => {
+    const values: LocalValues = {};
+    bindings.forEach((pair, i) => {
+      if (shared[i] !== undefined) values[pair[side]] = shared[i];
+    });
+    const identity = `leornian.inline.v1:${context.scope}:${block.id}:${block.revision}`;
+    return <WidgetView key={identity} identity={identity} context={context} block={block}
+      streaming={streaming} linked={values} peer={bindings.length ? (side ? left : right) : undefined}
+      sync={(key, value) => {
+        const index = bindings.findIndex(pair => pair[side] === key);
+        if (index < 0) return false;
+        setShared(previous => ({ ...previous, [index]: value }));
+        return true;
+      }} />;
+  })}</div>;
+}
+
+function WidgetView({ block, context, identity, streaming, linked, sync, peer }: WidgetProps & {
+  linked?: LocalValues; peer?: Widget; sync?: (key: string, value: number | string) => boolean;
+}) {
+  const [localState, setState] = useState<LocalValues>(() => readValues(identity));
+  const state = { ...localState, ...linked };
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const [status, setStatus] = useState("");
   const mount = useCallback((element: HTMLDivElement | null) => setTarget(element), []);
@@ -223,7 +265,8 @@ function WidgetView({ block, context, identity, streaming }: {
     new CustomEvent("leornian:release-inline", { detail: { id: identity, user } })), [identity]);
   useEffect(() => () => { release(false); }, [release]);
   function update(key: string, value: number | string) {
-    const next = { ...state, [key]: value };
+    if (sync?.(key, value)) return;
+    const next = { ...localState, [key]: value };
     setState(next);
     try {
       const saved = JSON.stringify(next);
@@ -248,7 +291,8 @@ function WidgetView({ block, context, identity, streaming }: {
       ? `\n${state.source.slice(0, 2000)}${state.source.length > 2000 ? "\n（仅附前 2000 字）" : ""}` : "";
     const description = block.kind === "simulation"
       ? simulationResult(block, state) : `当前参数 ${JSON.stringify(selected)}${source}`;
-    const prompt = `关于「${block.title}」(${block.id} v${block.revision})，${description}\n我想问：`;
+    const paired = peer ? `\n联动「${peer.title}」(${peer.id} v${peer.revision})，共享 ${block.link?.join(", ")}` : "";
+    const prompt = `关于「${block.title}」(${block.id} v${block.revision})，${description}${paired}\n我想问：`;
     if (context.prefill) context.prefill(prompt);
     else window.dispatchEvent(new CustomEvent("leornian:inline-question", {
       detail: { sessionId: context.sessionId, prompt },
@@ -297,6 +341,9 @@ function WidgetView({ block, context, identity, streaming }: {
         (block.kind === "quadratic" || block.kind === "simulation" || ("source" in block && block.source)) &&
         <button type="button" disabled={status === "正在保存…" || status === "已存入课程作品草稿。"}
           onClick={saveDraft}>存为作品草稿</button>}
+      {(!context.course || !context.outline?.confirmed || !context.outline.currentNode ||
+        !("source" in block && block.source) && block.kind !== "simulation" && block.kind !== "quadratic") &&
+        <InlineWorkSave block={block} state={state} context={context} peer={peer} />}
     </div>}
     {status && <p role="status">{status}</p>}
   </section>;
@@ -321,8 +368,10 @@ export default function InlineReply({ context, streaming = false, content, ...ma
     }
     const gap = next?.kind === "markdown" && !next.text.trim() ? 1 : 0;
     const peer = blocks[i + 1 + gap];
-    if (current.group && peer && peer.kind !== "markdown" && peer.group === current.group) {
-      parts.push(<div className={styles.compare} key={current.id}>{render(current)}{render(peer)}</div>);
+    if (current.group && peer && peer.kind !== "markdown" && peer.group === current.group &&
+        Boolean(current.link) === Boolean(peer.link)) {
+      parts.push(<LinkedPair key={`${context.scope}:${pairedIdentity(current, peer)}`}
+        left={current} right={peer} context={context} streaming={streaming} />);
       i += 1 + gap;
     } else parts.push(<Fragment key={current.id}>{render(current)}</Fragment>);
   }

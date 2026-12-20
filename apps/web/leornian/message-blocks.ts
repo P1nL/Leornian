@@ -30,7 +30,10 @@ function widget(json: string): Widget | null {
       algorithm: ["frames", "source", "language"], code: ["source", "language"], study: ["goal"],
     };
     if (!Object.hasOwn(fields, w.kind)) return null;
-    const allowed = new Set(["v", "id", "kind", "title", "group", "revision", ...fields[w.kind]]);
+    if (w.link != null && (!w.group || !Array.isArray(w.link) || !w.link.length || w.link.length > 6 ||
+        new Set(w.link).size !== w.link.length ||
+        !w.link.every((k: unknown) => typeof k === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(k)))) return null;
+    const allowed = new Set(["v", "id", "kind", "title", "group", "link", "revision", ...fields[w.kind]]);
     if (Object.keys(w).some(key => !allowed.has(key))) return null;
     switch (w.kind) {
       case "simulation":
@@ -58,6 +61,34 @@ function widget(json: string): Widget | null {
     }
   } catch { return null; }
   return null;
+}
+
+function control(block: Widget, key: string) {
+  if (block.kind === "quadratic" && /^[abc]$/.test(key)) {
+    const index = "abc".indexOf(key);
+    return { key: String(index), domain: `number:-10:10:${block.coefficients[index]}` };
+  }
+  if (block.kind === "simulation") {
+    const p = block.parameters.find(item => item.key === key);
+    if (p) return { key, domain: `number:${p.low}:${p.high}:${p.value}` };
+  }
+  if (key === "frame" && (block.kind === "algorithm" || block.kind === "timeline")) {
+    return { key, domain: `step:${block.kind === "algorithm" ? block.frames.length : block.rows.length}` };
+  }
+  if (block.kind === "compare" && key === "term") return { key, domain: "text" };
+  if (block.kind === "slice" && ["start", "stop", "step"].includes(key)) return { key, domain: "index" };
+}
+
+export function linkedControls(left: Widget, right: Widget): [string, string][] {
+  if (!left.group || left.group !== right.group || !left.link?.length ||
+      JSON.stringify(left.link) !== JSON.stringify(right.link)) return [];
+  const keys: [string, string][] = [];
+  for (const name of left.link) {
+    const a = control(left, name), b = control(right, name);
+    if (!a || !b || a.domain !== b.domain) return [];
+    keys.push([a.key, b.key]);
+  }
+  return keys;
 }
 
 /** Only a closed, top-level fence can become interactive. Ordinary code examples stay literal. */

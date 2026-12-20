@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { codeProject, sliceIndices, splitReply } from "@/leornian/message-blocks";
+import { codeProject, linkedControls, sliceIndices, splitReply, type Widget } from "@/leornian/message-blocks";
 import { evaluateSimulation, parameterValues, simulationResult, type Simulation } from "@/leornian/simulation";
 
 const demo = { v: 1, id: "slice-a", title: "切片", kind: "slice", items: [1, 2, 3] };
 const fence = (block: object) => `\`\`\`leornian-ui\n${JSON.stringify(block)}\n\`\`\`\n`;
 
 describe("ordered reply content", () => {
+  it("only links controls with matching names, ranges and defaults", () => {
+    const curve: Widget = { v: 1, revision: 1, id: "a", title: "曲线", group: "curves",
+      kind: "quadratic", coefficients: [1, 2, 3], link: ["a"] };
+    const peer: Widget = { ...curve, id: "b", coefficients: [1, 0, -1] };
+    expect(linkedControls(curve, peer)).toEqual([["0", "0"]]);
+    expect(linkedControls(curve, { ...peer, coefficients: [2, 0, -1] })).toEqual([]);
+    expect(linkedControls(curve, { ...peer, link: ["b"] })).toEqual([]);
+    expect(linkedControls(curve, { ...peer, link: undefined })).toEqual([]);
+    expect(splitReply(fence({ ...curve, link: ["a", "a"] }), false)[0].kind).toBe("markdown");
+  });
   it("mounts a complete experiment while the next one is streaming", () => {
     const start = `解释\n${fence(demo)}接着比较\n`;
     const peer = fence({ ...demo, id: "slice-b", items: [5, 4] });
