@@ -18,6 +18,7 @@ from leornian.modules.knowledge.materials import Materials
 from leornian.modules.knowledge.retrieval import Retrieval
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
+from leornian.vendor.deeptutor.embedding_wire import embedding_batch_limit
 
 
 class MaterialProcessingWorkflow:
@@ -151,10 +152,7 @@ class MaterialProcessingWorkflow:
             lexical = retrieval.build(
                 actor, current, {"mode": "lexical", "preprocessing": "exact-chars.v1"}
             )
-            connection.execute(
-                "UPDATE knowledge.material_index_builds SET state='indexed' WHERE id=%s",
-                (lexical["id"],),
-            )
+            retrieval.publish_index(lexical["id"])
         chunks = []
         build = lexical
         with self.database.transaction() as connection:
@@ -162,14 +160,12 @@ class MaterialProcessingWorkflow:
             if demand.index_mode != "lexical":
                 models = UserModels(connection, self.settings)
                 binding = models.binding(actor, "embedding")
-                profile = models.profile(actor, binding["profile_id"])
-                space = {key: binding[key] for key in ("model", "protocol", "base_url", "region")}
-                space.update(
-                    dimensions=profile.embedding_dimensions, preprocessing="exact-chars.v1",
-                )
+                space = models.embedding_space(actor, binding)
                 retrieval = Retrieval(connection)
                 build = retrieval.build(actor, current, space)
-                chunks = retrieval.pending(build["id"])
+                chunks = retrieval.pending(
+                    build["id"], limit=embedding_batch_limit(binding["protocol"], binding["model"])
+                )
             if chunks:
                 operation_id = self.operation(
                     connection,
@@ -177,6 +173,7 @@ class MaterialProcessingWorkflow:
                     current,
                     "embedding",
                     str(build["id"]) + ":" + str(chunks[0]["id"]),
+                    binding=binding,
                     texts=[c["text"] for c in chunks],
                 )
         if chunks:
@@ -323,6 +320,8 @@ class MaterialProcessingWorkflow:
                 actor, current["document_id"], current["document_revision"], "indexing"
             )
             upload = MaterialFiles(connection).row(actor, row["upload_id"])
+            if upload["specification"].get("parse_policy", {}).get("ocr") == "off":
+                raise BusinessError("model_unavailable", "OCR is disabled for this upload.")
             store = OriginalFileStore(self.settings.material_storage_dir)
             content = store.read(actor.id, upload["id"])
             store.check(content, upload["content_digest"], upload["byte_size"])
@@ -340,8 +339,8 @@ class MaterialProcessingWorkflow:
         page_number = next((p for p in page_numbers if p not in finished), None)
         if page_number is not None:
             page = next(p for p in version.pages if p.number == page_number)
-            if version.format == "docx":
-                mode = f"docx-image:{page_number}"
+            if version.format in {"docx", "pptx", "epub"}:
+                mode = f"{version.format}-image:{page_number}"
             elif version.format in {"png", "jpeg"}:
                 mode = f"image-region:{page_number}"
                 if page.region is not None:

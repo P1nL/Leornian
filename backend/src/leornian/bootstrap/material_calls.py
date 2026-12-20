@@ -1,5 +1,6 @@
 from dataclasses import asdict
 
+from leornian.agent_runtime.call_diagnostics import call_context
 from leornian.agent_runtime.gateway import DeliveryUnknown
 from leornian.agent_runtime.repository import Runs
 from leornian.modules.identity.application import Identity
@@ -9,8 +10,9 @@ from leornian.platform.models import MaterialProbeConfiguration, UserModels
 from leornian.shared_kernel.errors import BusinessError
 
 
-def prepare_material_call(connection, actor, operation_id, models, role, **inputs):
-    binding = models.binding(actor, role)
+def prepare_material_call(connection, actor, operation_id, models, role, *, binding=None, **inputs):
+    if binding is None:
+        binding = models.binding(actor, role)
     configuration = models.resolve_material(actor, binding)
     gateway = MaterialModelGateway(configuration)
     request, policy = gateway.request(**inputs)
@@ -25,6 +27,7 @@ def prepare_material_call(connection, actor, operation_id, models, role, **input
         {
             "operation": "material-" + role + ".v1",
             "model_binding": binding,
+            "service_usage": models.material_usage(actor, binding, texts=inputs.get("texts")),
             "configuration": public_configuration,
         },
     )
@@ -43,7 +46,7 @@ def consume_material_call(database, settings, operation_id, session_digest, guar
         if call.status == "result_recorded":
             # A complete receipt needs current permission, not the old plaintext credential.
             current = models.binding(actor, binding["role"])
-            ignored = {"credential_version", "connection_revision"}
+            ignored = {"credential_version", "connection_revision", "workspace_revision"}
             if {k: v for k, v in binding.items() if k not in ignored} != {
                 k: v for k, v in current.items() if k not in ignored
             }:
@@ -72,7 +75,8 @@ def consume_material_call(database, settings, operation_id, session_digest, guar
         if not Runs(connection).dispatch(call.id):
             raise BusinessError("external_result_unknown", "Another worker owns this request.")
     try:
-        receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
+        with call_context(call, operation_id=operation_id):
+            receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
     except DeliveryUnknown:
         receipt = None
     with database.transaction() as connection:

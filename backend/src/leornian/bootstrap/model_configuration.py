@@ -2,6 +2,7 @@ from leornian.agent_runtime.gateway import ChatCompletionsGateway
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.platform.models import UserModels
+from leornian.platform.workspace_search import WorkspaceSearch
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -24,7 +25,13 @@ class ModelConfigurationWorkflow:
     def configuration(self, token):
         with self.database.transaction(snapshot=True) as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
-            return UserModels(connection, self.settings).configuration(actor)
+            configuration = UserModels(connection, self.settings).configuration(actor)
+            if WorkspaceSearch.for_actor(self.settings, actor):
+                # The provider editor also appears under course task models in the DT shell.
+                configuration = configuration.model_copy(update={"capabilities": [
+                    cap for cap in configuration.capabilities if cap != "material-web-search.v1"
+                ]})
+            return configuration
 
     def tavily_configuration(self, token):
         from leornian.platform.material_search_configuration import MaterialSearchConfiguration
@@ -38,12 +45,19 @@ class ModelConfigurationWorkflow:
 
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate(token)
+            if WorkspaceSearch.for_actor(self.settings, actor):
+                raise BusinessError("precondition_failed", "请在「设置 → 搜索」管理搜索引擎。")
             return MaterialSearchConfiguration(connection, self.settings).save(actor, data)
 
     def create_connection(self, token, key, data):
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate(token)
             return UserModels(connection, self.settings).create_connection(actor, key, data)
+
+    def use_workspace_model(self, token, key, data):
+        with self.database.transaction() as connection:
+            actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate(token)
+            return UserModels(connection, self.settings).use_workspace_model(actor, key, data)
 
     def apply_preset(self, token, key, preset_id, data):
         with self.database.transaction() as connection:
@@ -88,7 +102,7 @@ class ModelConfigurationWorkflow:
             actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate(token)
             return UserModels(connection, self.settings).assign_role(actor, role, data)
 
-    def availability(self, token):
+    def availability(self, token, *, role=None):
         from leornian.agent_runtime.contracts import ModelAvailability
 
         with self.database.transaction(snapshot=True) as connection:
@@ -96,10 +110,19 @@ class ModelConfigurationWorkflow:
             if configuration_scope(self.settings) == "legacy_development":
                 return ChatCompletionsGateway(self.settings).availability()
             store = UserModels(connection, self.settings)
+            protocol = "chat_completions"
+            tutor = {}
             try:
-                store.binding(actor, "tutor.v1")
-                store.binding(actor, "delivery_review.v1")
-                ready = store.vault.available()
+                tutor = store.binding(actor, role or "tutor.v1")
+                review = store.binding(actor, "delivery_review.v1")
+                protocol = tutor["protocol"]
+                ready = store.vault.available() or all(
+                    "workspace_revision" in model for model in (tutor, review)
+                )
             except BusinessError:
                 ready = False
-            return ModelAvailability(ready=ready, reason="ready" if ready else "not_configured")
+            return ModelAvailability(
+                ready=ready, reason="ready" if ready else "not_configured", protocol=protocol,
+                profile_id=tutor.get("catalog_profile_id") if role else None,
+                model_id=tutor.get("catalog_model_id") if role else None,
+            )

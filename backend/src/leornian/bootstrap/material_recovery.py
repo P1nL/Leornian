@@ -1,6 +1,7 @@
 from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_intake import MaterialIntakeWorkflow
+from leornian.bootstrap.material_web import MaterialWebWorkflow
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.knowledge.intake import MaterialIntake
@@ -12,6 +13,7 @@ from leornian.platform.material_models import MaterialModelGateway
 from leornian.platform.material_search_configuration import MaterialSearchConfiguration
 from leornian.platform.models import MaterialProbeConfiguration, UserModels
 from leornian.platform.tavily import TavilyGateway
+from leornian.platform.workspace_search import WorkspaceSearch
 from leornian.shared_kernel.contracts import Contract
 from leornian.shared_kernel.errors import BusinessError
 
@@ -80,6 +82,15 @@ class MaterialRecoveryWorkflow:
                     raise BusinessError(
                         "unknown_unresolved", "页面提取结果未知，必须先核对原回执，不能直接重试。",
                     )
+                if (observation["error_code"] in {"tavily_not_configured",
+                                                 "tavily_configuration_changed"}
+                        and WorkspaceSearch.for_actor(self.settings, actor)):
+                    connection.execute(
+                        "UPDATE knowledge.source_observations SET status='queued',error_code=NULL,"
+                        "published_at=NULL WHERE id=%s", (observation["id"],),
+                    )
+                    repaired += 1
+                    continue
                 if web and web["status"] == "prepared":
                     call = Runs(connection).operation(web["id"])
                     if MaterialSearchConfiguration(connection, self.settings).binding(actor) != (
@@ -184,15 +195,24 @@ class MaterialRecoveryWorkflow:
                 (discovery.id,),
             ).fetchall()
             for call in web_calls:
+                if (call["status"] in {"unknown", "dispatching"}
+                        and call["context_manifest"]["configuration"].get("source") == "deeptutor"):
+                    original = MaterialWebWorkflow.reconcile_dt(
+                        connection, actor, self.settings, call["id"],
+                        Runs(connection).operation(call["id"]),
+                    )
+                    call["status"], call["http_status"] = original.status, original.http_status
                 if call["status"] in {"unknown", "dispatching"}:
                     raise BusinessError("unknown_unresolved", "教材搜索结果未知，请先核对原回执。")
                 if call["status"] == "failed_known":
-                    binding = MaterialSearchConfiguration(connection, self.settings).binding(actor)
+                    binding = MaterialSearchConfiguration(connection, self.settings).search_binding(
+                        actor,
+                    )
                     if binding == call["context_manifest"]["configuration"] and call[
                         "http_status"
                     ] not in {408, 429}:
                         raise BusinessError(
-                            "precondition_failed", "请先修正 Tavily Key 或授权，再修复教材搜索。",
+                            "precondition_failed", "请先核对搜索引擎的凭据或授权，再修复教材搜索。",
                         )
                     connection.execute(
                         "UPDATE knowledge.material_web_requests SET retired=true WHERE id=%s",
@@ -200,16 +220,21 @@ class MaterialRecoveryWorkflow:
                     )
                     repaired += 1
                 elif call["status"] == "prepared":
-                    binding = MaterialSearchConfiguration(connection, self.settings).binding(actor)
+                    binding = MaterialSearchConfiguration(connection, self.settings).search_binding(
+                        actor, required=False,
+                    )
                     if binding != call["context_manifest"]["configuration"]:
+                        if call["context_manifest"]["configuration"].get("source") == "deeptutor":
+                            journal = Runs(connection)
+                            journal.skip_prepared(journal.operation(call["id"]).id)
                         connection.execute(
                             "UPDATE knowledge.material_web_requests SET retired=true WHERE id=%s",
                             (call["id"],),
                         )
                     repaired += 1
-                elif call["status"] == "result_recorded" and discovery.error_code == (
-                    "tavily_invalid_response"
-                ):
+                elif call["status"] == "result_recorded" and discovery.error_code in {
+                    "tavily_invalid_response", "dt_search_invalid",
+                }:
                     # Use the approved direct entry after a known malformed search response.
                     connection.execute(
                         "UPDATE knowledge.material_web_requests SET applied=true WHERE id=%s",
@@ -252,8 +277,9 @@ class MaterialRecoveryWorkflow:
                     raise BusinessError("unknown_unresolved", "资料处理结果未知，请先核对原回执。")
                 if discovery.status == "waiting_config" and discovery.error_code in {
                     "tavily_not_configured", "tavily_configuration_changed",
+                    "dt_search_changed", "dt_search_unavailable",
                 }:
-                    MaterialSearchConfiguration(connection, self.settings).binding(actor)
+                    MaterialSearchConfiguration(connection, self.settings).search_binding(actor)
                 elif discovery.status == "waiting_config" and discovery.error_code in {
                     "model_unavailable", "provider_configuration_changed",
                 }:

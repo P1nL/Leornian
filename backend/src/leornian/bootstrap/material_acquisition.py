@@ -177,8 +177,17 @@ class MaterialAcquisition:
     def acquire(self, connection, actor, row, demand, missing, *, preferred_only=False,
                 chapter_urls=(), examples=False):
         from leornian.bootstrap.material_discovery import subject_matches
+        from leornian.modules.knowledge.policy import MaterialPolicies
 
         workflow = self.workflow
+        if not MaterialPolicies(connection).read(actor).policy.auto_supplement:
+            if preferred_only:
+                return False
+            workflow.transition(
+                connection, row["id"], "waiting_dependency", "material_discovery_exhausted",
+                missing=missing,
+            )
+            return True
         sources = MaterialSources(connection)
         curriculum_urls = workflow.curriculum_resources_in(
             connection, actor, demand, topics=missing,

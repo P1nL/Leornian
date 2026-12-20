@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from leornian.agent_runtime.call_diagnostics import call_context
 from leornian.agent_runtime.gateway import DeliveryUnknown
 from leornian.agent_runtime.repository import Runs
 from leornian.modules.identity.application import Identity
@@ -21,6 +22,7 @@ from leornian.modules.knowledge.source_network import (
 )
 from leornian.platform.material_search_configuration import MaterialSearchConfiguration
 from leornian.platform.tavily import TAVILY_ORIGIN, TavilyGateway
+from leornian.platform.workspace_search import WorkspaceSearch
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -31,13 +33,11 @@ class MaterialWebWorkflow:
         self.database, self.settings = database, settings
 
     @staticmethod
-    def enabled(connection, actor, settings):
-        return MaterialSearchConfiguration(connection, settings).get(actor).enabled
-
-    @staticmethod
     def prepare(connection, actor, settings, action, request, *, discovery=None, observation=None,
-                sources=(), public_scope=None):
-        binding = MaterialSearchConfiguration(connection, settings).binding(actor)
+                sources=(), public_scope=None, binding=None):
+        if binding is None:
+            config = MaterialSearchConfiguration(connection, settings)
+            binding = config.search_binding(actor) if action == "search" else config.binding(actor)
         identity_data = {"action": action, "request": request, "binding": binding}
         if public_scope is not None:
             identity_data["public_scope"] = public_scope
@@ -56,10 +56,13 @@ class MaterialWebWorkflow:
             "(id,actor_id,discovery_id,observation_id,request_digest) VALUES(%s,%s,%s,%s,%s)",
             (operation, actor.id, discovery, observation, fingerprint),
         )
+        dt = binding.get("source") == "deeptutor"
         Runs(connection).prepare_operation(
-            actor.id, operation, TAVILY_ORIGIN + "/" + action, request,
+            actor.id, operation, f"deeptutor://search/{binding['provider']}" if dt
+            else TAVILY_ORIGIN + "/" + action, request,
             {"timeout_seconds": 75},
-            {"operation": "tavily-" + action, "configuration": binding, "sources": list(sources),
+            {"operation": "dt-search" if dt else "tavily-" + action,
+             "configuration": binding, "sources": list(sources),
              **({"public_scope": public_scope} if public_scope is not None else {})},
         )
         return operation
@@ -68,8 +71,6 @@ class MaterialWebWorkflow:
         self, connection, actor, row, demand, source_ids, missing, *, discover_public=False,
         max_rounds=MAX_SEARCH_ROUNDS, examples=False,
     ):
-        if not self.enabled(connection, actor, self.settings):
-            return False
         pending = connection.execute(
             "SELECT id FROM knowledge.material_web_requests WHERE actor_id=%s AND discovery_id=%s "
             "AND NOT applied AND NOT retired ORDER BY created_at LIMIT 1",
@@ -104,6 +105,11 @@ class MaterialWebWorkflow:
             public_scope = {"goal_id": str(demand.goal_id), "scope": scope.model_dump(mode="json")}
         if not permissions and public_scope is None:
             return False
+        binding = MaterialSearchConfiguration(connection, self.settings).search_binding(
+            actor, required=False,
+        )
+        if not binding:
+            return False
         query = "\n".join(
             missing or ([demand.goal_text] if demand.goal_text else demand.required_facets),
         )
@@ -128,7 +134,7 @@ class MaterialWebWorkflow:
                 })}),
                 "max_results": MAX_SEARCH_RESULTS,
                 "include_answer": False, "include_raw_content": False,
-            }, discovery=row["id"], sources=permissions, public_scope=public_scope,
+            }, discovery=row["id"], sources=permissions, public_scope=public_scope, binding=binding,
         )
         request = connection.execute(
             "SELECT applied FROM knowledge.material_web_requests WHERE id=%s", (operation,),
@@ -137,7 +143,7 @@ class MaterialWebWorkflow:
             return False
         call = Runs(connection).operation(operation)
         if call.status in {"unknown", "dispatching"}:
-            raise BusinessError("external_result_unknown", "Tavily 搜索结果未知，需核对原回执。")
+            raise BusinessError("external_result_unknown", "教材搜索结果未知，需核对原回执。")
         if call.status == "failed_known":
             return False
         state = {**state, "search_rounds": state.get("search_rounds", 0) + 1}
@@ -147,11 +153,24 @@ class MaterialWebWorkflow:
             }
         connection.execute(
             "UPDATE knowledge.material_discovery_jobs SET status='queued',"
-            "error_code='tavily_search_pending',next_run_at=now(),published_at=NULL,"
+            "error_code=%s,next_run_at=now(),published_at=NULL,"
             "lease_token=NULL,lease_until=NULL,acquisition_state=%s WHERE id=%s",
-            (Jsonb(state), row["id"]),
+            ("dt_search_pending" if binding.get("source") == "deeptutor" else
+             "tavily_search_pending", Jsonb(state), row["id"]),
         )
         return True
+
+    @staticmethod
+    def reconcile_dt(connection, actor, settings, operation, call):
+        """Read the original DT receipt after a lost reply; this path cannot submit a search."""
+        if (call.status in {"unknown", "dispatching"}
+                and call.context_manifest["configuration"].get("source") == "deeptutor"):
+            bridge = WorkspaceSearch.for_actor(settings, actor)
+            receipt = bridge.receipt(operation) if bridge else None
+            if receipt is not None:
+                Runs(connection).record(call.id, receipt)
+                return Runs(connection).operation(operation)
+        return call
 
     def consume(self, operation, session_digest, guard, transport=None, *, dispatch_deadline=None):
         with self.database.transaction() as connection:
@@ -161,21 +180,27 @@ class MaterialWebWorkflow:
             owner = guard(connection, actor)
             call = Runs(connection).operation(operation)
             config = MaterialSearchConfiguration(connection, self.settings)
+            binding = call.context_manifest["configuration"]
+            dt = binding.get("source") == "deeptutor"
+            bridge = WorkspaceSearch.for_actor(self.settings, actor)
             if call.status == "result_recorded":
-                config.binding(actor)
+                if not dt and not bridge:
+                    config.binding(actor)
                 try:
                     return TavilyGateway.result(call.response_body), call
                 except (ValueError, TypeError):
                     raise BusinessError(
-                        "tavily_invalid_response", "Tavily 返回内容无效，需要修复后再继续。",
+                        "dt_search_invalid" if dt else "tavily_invalid_response",
+                        "搜索服务的回执格式无效。",
                     ) from None
             if call.status in {"unknown", "dispatching"}:
                 Runs(connection).record(call.id, unknown=True)
                 raise BusinessError(
-                    "external_result_unknown", "Tavily 原调用结果未知，不会自动重发。",
+                    "external_result_unknown", "原调用结果未知，不会自动重发。",
                 )
             if call.status != "prepared":
-                raise BusinessError("tavily_provider_rejected", "Tavily 拒绝了原请求。")
+                raise BusinessError("dt_search_rejected" if dt else "tavily_provider_rejected",
+                                    "搜索服务未接受原请求。")
             deadline = dispatch_deadline(owner) if dispatch_deadline else None
             if deadline and deadline <= datetime.now(UTC):
                 Runs(connection).cancel_operations([operation])
@@ -184,11 +209,18 @@ class MaterialWebWorkflow:
                     (operation,),
                 )
                 return None, call
-            secret = config.secret(actor, call.context_manifest["configuration"])
+            if dt or bridge:
+                if not dt or not bridge or bridge.binding() != binding:
+                    raise BusinessError("dt_search_changed", "搜索配置已更改，原请求未发送。")
+            else:
+                secret = config.secret(actor, binding)
             if not Runs(connection).dispatch(call.id):
-                raise BusinessError("external_result_unknown", "另一个处理器持有 Tavily 调用。")
+                raise BusinessError("external_result_unknown", "另一个处理器持有原调用。")
         try:
-            receipt = TavilyGateway(secret, transport=transport).send(call.endpoint, call.request)
+            with call_context(call, operation_id=operation):
+                receipt = (bridge.receipt(operation, binding, call.request) if dt else
+                           TavilyGateway(secret, transport=transport).send(call.endpoint,
+                                                                          call.request))
         except DeliveryUnknown:
             receipt = None
         with self.database.transaction() as connection:
@@ -201,8 +233,9 @@ class MaterialWebWorkflow:
 
         with self.database.transaction(snapshot=True) as connection:
             request = connection.execute(
-                "SELECT w.id,d.session_digest FROM knowledge.material_web_requests w "
+                "SELECT w.id,d.session_digest,c.status FROM knowledge.material_web_requests w "
                 "JOIN knowledge.material_discovery_jobs d ON d.id=w.discovery_id "
+                "JOIN runtime.external_calls c ON c.operation_ref=w.id "
                 "WHERE w.discovery_id=%s AND NOT w.applied AND NOT w.retired "
                 "ORDER BY w.created_at LIMIT 1",
                 (discovery_id,),
@@ -247,6 +280,13 @@ class MaterialWebWorkflow:
             return None
 
         try:
+            if request["status"] in {"unknown", "dispatching"}:
+                with self.database.transaction() as connection:
+                    actor = Identity(PgIdentityStore(connection, serialize_actor=True)
+                                     ).authenticate_digest(request["session_digest"])
+                    guard(connection, actor)
+                    self.reconcile_dt(connection, actor, self.settings, request["id"],
+                                      Runs(connection).operation(request["id"]))
             result, call = self.consume(
                 request["id"], request["session_digest"], guard, transport,
                 dispatch_deadline=search_deadline,
@@ -254,7 +294,8 @@ class MaterialWebWorkflow:
             if result is None:
                 return
         except BusinessError as error:
-            if error.code not in {"tavily_invalid_response", "tavily_provider_rejected"}:
+            if error.code not in {"tavily_invalid_response", "tavily_provider_rejected",
+                                  "dt_search_invalid", "dt_search_rejected"}:
                 raise
             # The known unusable receipt is retained; acquisition can use approved entry URLs.
             with self.database.transaction() as connection:
@@ -308,12 +349,13 @@ class MaterialWebWorkflow:
                         order=order,
                     )
                     hits.append(url)
-                    # Entry HTML retains directory detection and exact chapter navigation.
+                    # DT supplies candidate URLs; the course reads the authorized original.
                     connection.execute(
                         "UPDATE knowledge.material_source_resources SET "
-                        "acquisition_provider='tavily' WHERE id=%s AND document_id IS NULL "
+                        "acquisition_provider=%s WHERE id=%s AND document_id IS NULL "
                         "AND depth>0",
-                        (resource["id"],),
+                        ("direct" if call.context_manifest["configuration"].get("source")
+                         == "deeptutor" else "tavily", resource["id"]),
                     )
                     break
             state = row.get("acquisition_state") or {}
@@ -341,13 +383,34 @@ class MaterialWebWorkflow:
     def extract(self, actor, row, data, resource, guard, transport=None):
         with self.database.transaction() as connection:
             guard(connection, actor)
-            operation = self.prepare(
-                connection, actor, self.settings, "extract",
-                {"urls": [approved_source_url(resource["url"], data.allowed_prefixes)],
-                 "extract_depth": "basic", "format": "markdown",
-                 "include_images": True},
-                observation=row["id"],
-            )
+            if WorkspaceSearch.for_actor(self.settings, actor):
+                # Old selections may still say Tavily. Never replace an in-flight extraction.
+                previous = connection.execute(
+                    "SELECT w.id,c.id AS call_id,c.status FROM knowledge.material_web_requests w "
+                    "JOIN runtime.external_calls c ON c.operation_ref=w.id "
+                    "WHERE w.observation_id=%s AND NOT w.retired "
+                    "ORDER BY (c.status IN ('unknown','dispatching')) DESC,w.created_at DESC "
+                    "LIMIT 1 FOR UPDATE OF c",
+                    (row["id"],),
+                ).fetchone()
+                operation = previous["id"] if previous else None
+                if previous and previous["status"] in {"prepared", "not_sent"}:
+                    Runs(connection).skip_prepared(previous["call_id"])
+                    connection.execute(
+                        "UPDATE knowledge.material_web_requests SET retired=true WHERE id=%s",
+                        (operation,),
+                    )
+                    operation = None
+            else:
+                operation = self.prepare(
+                    connection, actor, self.settings, "extract",
+                    {"urls": [approved_source_url(resource["url"], data.allowed_prefixes)],
+                     "extract_depth": "basic", "format": "markdown",
+                     "include_images": True},
+                    observation=row["id"],
+                )
+        if operation is None:
+            raise BusinessError("tavily_original_required", "按当前授权从原站读取正文。")
         result, call = self.consume(
             operation, row["session_digest"], guard, transport,
             dispatch_deadline=lambda _owner: row.get("example_deadline"),

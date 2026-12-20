@@ -48,6 +48,26 @@ class MaterialWorkflow:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             return Materials(connection).version(actor, document_id, revision)
 
+    def goal_documents(self, token, goal_id, after, limit):
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            Learning(PgGoalStore(connection)).get_goal(actor, goal_id)
+            return Materials(connection).latest_for_goal(actor, goal_id, after, limit)
+
+    def scope_bindings(self, token, goal_id, purpose, plan_id, plan_revision, node_key):
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            Learning(PgGoalStore(connection)).get_goal(actor, goal_id)
+            return MaterialBindings(connection).for_scope(
+                actor, goal_id, purpose, plan_id=plan_id, plan_revision=plan_revision,
+                node_key=node_key,
+            )
+
+    def binding_receipt(self, token, key):
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            return MaterialBindings(connection).receipt(actor, key)
+
     def blocks(self, token, document_id, revision, purpose, after=-1, limit=20):
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection, lock_session=True)).authenticate(token)

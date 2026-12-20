@@ -521,6 +521,38 @@ def test_material_prompt_reuses_evidence_prefix_across_goals_and_prior_checks():
     assert payload["check_scope"]["expected_reviewed_refs"] == ["ref_1"]
 
 
+def test_planning_questions_use_frozen_keys_and_keep_source_defect_locations():
+    sources = [ref("First"), ref("Second")]
+    blocks = [
+        DocumentBlock(id=source.block_id, ordinal=index, kind="paragraph",
+                      section_path=["Intro"], text=text, ref=source)
+        for index, (source, text) in enumerate(zip(sources, ["First", "Second"], strict=True))
+    ]
+
+    def request(metadata):
+        role = MaterialGoalCoverageWorkflow.make_role(
+            "Read the two introductions", blocks, purpose="planning", planning_questions=True,
+            source_metadata=metadata,
+        )
+        return json.loads(role.messages[1]["content"])
+
+    payload = request({})
+    for index, (block, part) in enumerate(zip(blocks, payload["source_parts"], strict=True), 1):
+        document = payload["source_documents"][part["document_number"] - 1]
+        assert document["document_number"] == index
+        assert document["document_id"] == str(block.ref.document_id)
+        assert document["document_revision"] == block.ref.document_revision
+        assert part["reference_key"] == f"ref_{index}"
+        assert part["text"] == block.text and part["span"] == block.ref.span.model_dump()
+        assert "ref" not in part and "id" not in part
+    first = sources[0]
+    previous = request({f"{first.document_id}:{first.document_revision}": {
+        "unchanged_prior_checks": [{"findings": [{"issue": "incorrect",
+                                                  "refs": [first.model_dump(mode="json")]}]}],
+    }})
+    assert previous["source_parts"][0]["ref"] == first.model_dump(mode="json")
+
+
 def test_material_check_omits_inline_image_bytes_but_keeps_unresolved_regions():
     source = ref("Partial article")
     block = DocumentBlock(

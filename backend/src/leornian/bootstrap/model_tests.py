@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from leornian.agent_runtime.call_diagnostics import call_context
 from leornian.agent_runtime.contracts import RoleSpec
 from leornian.agent_runtime.gateway import (
     ChatCompletionsGateway,
@@ -12,6 +13,12 @@ from leornian.agent_runtime.gateway import (
     parse_decision,
 )
 from leornian.agent_runtime.repository import Runs
+from leornian.bootstrap.workspace_model_tests import (
+    call_summary,
+    finish_workspace_stage,
+    submit_workspace,
+    workspace_tests,
+)
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.platform.model_contracts import ModelConnectionTest
@@ -42,6 +49,12 @@ class ModelTestWorkflow:
     def __init__(self, database, settings):
         self.database, self.settings = database, settings
 
+    def submit_workspace(self, token, key, data):
+        return submit_workspace(self.database, self.settings, token, key, data)
+
+    def workspace_tests(self, token, test_id=None):
+        return workspace_tests(self.database, self.settings, token, test_id)
+
     @staticmethod
     def gateway(models, actor, binding, transport=None):
         if binding.get("purpose") == "connection-probe.v1":
@@ -71,7 +84,7 @@ class ModelTestWorkflow:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             row = connection.execute(
                 "SELECT " + TEST_COLUMNS + " FROM platform.model_connection_tests "
-                "WHERE id=%s AND actor_id=%s",
+                "WHERE id=%s AND actor_id=%s AND workspace_operation IS NULL",
                 (test_id, actor.id),
             ).fetchone()
             if not row:
@@ -85,7 +98,8 @@ class ModelTestWorkflow:
                 ModelConnectionTest(**row)
                 for row in connection.execute(
                     "SELECT " + TEST_COLUMNS + " FROM platform.model_connection_tests "
-                    "WHERE actor_id=%s ORDER BY created_at DESC,id DESC LIMIT 100",
+                    "WHERE actor_id=%s AND workspace_operation IS NULL "
+                    "ORDER BY created_at DESC,id DESC LIMIT 100",
                     (actor.id,),
                 ).fetchall()
             ]
@@ -134,6 +148,12 @@ class ModelTestWorkflow:
                 )
             else:
                 wire, policy = gateway.probe()
+            manifest = {
+                "model_binding": binding,
+                "operation": "connection-" + profile.operation + "-test.v1",
+            }
+            if profile.operation != "chat":
+                manifest["service_usage"] = models.material_usage(actor, binding)
             test_id = uuid4()
             connection.execute(
                 "INSERT INTO platform.model_connection_tests"
@@ -155,10 +175,7 @@ class ModelTestWorkflow:
                 gateway.endpoint,
                 wire,
                 policy,
-                {
-                    "model_binding": binding,
-                    "operation": "connection-" + profile.operation + "-test.v1",
-                },
+                manifest,
             )
             row = connection.execute(
                 "SELECT " + TEST_COLUMNS + " FROM platform.model_connection_tests WHERE id=%s",
@@ -176,10 +193,11 @@ class ModelTestWorkflow:
                 ).fetchone()
                 if not row or row["status"] != "queued":
                     return
+                operation = row["workspace_operation"] or test_id
                 actor = Identity(
                     PgIdentityStore(connection, serialize_actor=True)
                 ).authenticate_digest(row["session_digest"])
-                call = Runs(connection).operation(test_id)
+                call = Runs(connection).operation(operation)
                 models = UserModels(connection, self.settings)
                 gateway = self.gateway(
                     models,
@@ -193,7 +211,8 @@ class ModelTestWorkflow:
                     "SELECT * FROM platform.model_connection_tests WHERE id=%s FOR UPDATE",
                     (test_id,),
                 ).fetchone()
-                if row["status"] != "queued":
+                current_operation = row["workspace_operation"] or test_id
+                if row["status"] != "queued" or current_operation != operation:
                     return
                 actor = Identity(
                     PgIdentityStore(connection, serialize_actor=True)
@@ -212,21 +231,20 @@ class ModelTestWorkflow:
                 )
         except (BusinessError, ModelProtocolError) as error:
             with self.database.transaction() as connection:
-                connection.execute(
+                failed = connection.execute(
                     "UPDATE platform.model_connection_tests SET status='failed',error_code=%s,"
-                    "completed_at=now() WHERE id=%s AND status='queued'",
-                    (error.code, test_id),
-                )
-                call = Runs(connection).operation(test_id)
-                if call:
-                    connection.execute(
-                        "UPDATE runtime.external_calls SET status='not_sent' "
-                        "WHERE id=%s AND status='prepared'",
-                        (call.id,),
-                    )
+                    "completed_at=now() WHERE id=%s AND status='queued' "
+                    "AND COALESCE(workspace_operation,id)=%s RETURNING *",
+                    (error.code, test_id, operation),
+                ).fetchone()
+                if failed:
+                    calls = Runs(connection)
+                    calls.skip_prepared(calls.operation(operation).id)
+                    self._record_stopped_stage(connection, failed)
             return
         try:
-            receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
+            with call_context(call, operation_id=test_id):
+                receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
         except DeliveryUnknown:
             receipt = None
         with self.database.transaction() as connection:
@@ -236,9 +254,14 @@ class ModelTestWorkflow:
             ).fetchone()
             calls = Runs(connection)
             calls.record(call.id, receipt, unknown=receipt is None)
-            recorded = calls.operation(test_id)
+            recorded = calls.operation(operation)
             status, code, result = "unknown", "external_result_unknown", None
             late = row["status"] == "unknown" or row["deadline_at"] < datetime.now(UTC)
+            if row["workspace_operation"]:
+                finish_workspace_stage(
+                    connection, row, recorded, receipt, gateway, self.settings, late,
+                )
+                return
             if recorded.status == "failed_known":
                 status, code = "failed", "provider_rejected"
             elif recorded.status == "result_recorded" and not late:
@@ -304,14 +327,25 @@ class ModelTestWorkflow:
                 (status, code, Jsonb(result), test_id),
             )
 
+    @staticmethod
+    def _record_stopped_stage(connection, row):
+        if row["workspace_operation"]:
+            call = Runs(connection).operation(row["workspace_operation"])
+            row["result"]["calls"].append(call_summary(connection, call))
+            connection.execute(
+                "UPDATE platform.model_connection_tests SET result=%s WHERE id=%s",
+                (Jsonb(row["result"]), row["id"]),
+            )
+
     def expire_unknowns(self):
         with self.database.transaction() as connection:
             rows = connection.execute(
                 "UPDATE platform.model_connection_tests SET status='unknown',"
                 "error_code='external_result_unknown',completed_at=now() "
-                "WHERE status='dispatching' AND deadline_at<now() RETURNING id",
+                "WHERE status='dispatching' AND deadline_at<now() RETURNING *",
             ).fetchall()
             for row in rows:
-                call = Runs(connection).operation(row["id"])
+                call = Runs(connection).operation(row["workspace_operation"] or row["id"])
                 Runs(connection).record(call.id, unknown=True)
+                self._record_stopped_stage(connection, row)
             return len(rows)

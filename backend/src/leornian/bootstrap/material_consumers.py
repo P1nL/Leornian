@@ -128,7 +128,7 @@ def prepare_consumer_in(
         PgTutorStore(connection).bind_material_demand(turn.id, demand.id)
     if node and node.material_citations:
         ensure_node_binding_in(connection, actor, goal.id, focus, node, purpose)
-    if session_digest and consumer_material_required_in(connection, actor, demand):
+    if session_digest and consumer_material_required_in(connection, actor, demand, True):
         from leornian.bootstrap.material_discovery import MaterialDiscoveryWorkflow
 
         MaterialDiscoveryWorkflow.ensure_in(
@@ -251,7 +251,36 @@ def stop_consumer_material_in(connection, actor, demand, turn_id):
             runs.finish(run_id, "cancelled")
 
 
-def consumer_material_required_in(connection, actor, demand):
+def node_evidence_level(document, node):
+    curriculum = document.curriculum
+    if (not curriculum or curriculum.basis != "model_knowledge" or curriculum.texts
+            or node.material_citations or node.curriculum_chapters or node.source_refs):
+        return "required"
+    preparation = Plans.node_material_plan(document, node)
+    if any(item.get("version") for item in preparation["technologies"]):
+        return "required"
+    if node.material_plan and node.material_plan.technologies:
+        return "required"
+    return "optional" if node.material_plan else "none"
+
+
+def consumer_material_required_in(connection, actor, demand, preparing=False):
+    from leornian.modules.knowledge.source_acquisition import ordinary_node_reading
+
+    if ordinary_node_reading(demand) and demand.plan_id and demand.node_key:
+        plan = Plans(connection).get(actor, demand.plan_id)
+        if plan.active and plan.active.revision == demand.plan_revision:
+            document = plan.active.document
+            node = next((item for item in document.nodes if item.key == demand.node_key), None)
+            level = node_evidence_level(document, node) if node else "required"
+            if level != "required" and not MaterialBindings(connection).for_scope(
+                actor, demand.goal_id, demand.purpose, plan_id=demand.plan_id,
+                plan_revision=demand.plan_revision, node_key=demand.node_key,
+            ) and not MaterialIntake(connection).planning_inputs(actor, demand.goal_id):
+                if level == "none":
+                    return False
+                if not preparing:
+                    return demand.status == "ready"
     scope = Learning(PgGoalStore(connection)).get_goal(actor, demand.goal_id).material_scope
     if scope:
         from leornian.bootstrap.material_discovery import MaterialDiscoveryWorkflow

@@ -5,6 +5,7 @@ from test_material_lifecycle import material_setup as material_setup
 from test_material_processing_retrieval import prepare
 from test_material_processing_retrieval import rag as rag
 
+from leornian.bootstrap.material_research import MaterialResearch
 from leornian.bootstrap.material_search import MaterialSearchWorkflow
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
@@ -82,6 +83,26 @@ def test_identical_new_version_completes_index_without_new_model_call(
             "SELECT state FROM knowledge.material_index_builds WHERE job_id=%s", (current.id,)
         ).fetchall()
     assert [r["state"] for r in states] == ["indexed", "indexed"]
+
+
+def test_current_lookup_moves_to_latest_revision_but_existing_citations_stay_exact(
+    database, session, rag, material_setup,
+):
+    rag["material"] = material_setup[2]
+    original = prepare(rag, session)
+    goal_id = rag["goal"].id
+    with database.transaction() as db:
+        old = MaterialResearch(db).lookup(session.actor, goal_id, "print")
+    current = prepare(
+        rag, session, revise(session, rag, original, rag["material"].text.replace("print", "emit"))
+    )
+    assert old and current.document_revision == 2
+    with database.transaction() as db:
+        local = MaterialResearch(db)
+        assert local.lookup(session.actor, goal_id, "print") == []
+        hits = local.lookup(session.actor, goal_id, "emit")
+        assert {hit.ref.document_revision for hit in hits} == {2}
+        assert local.lookup(session.actor, goal_id, "", refs=[hit.ref for hit in old]) == old
 
 
 @pytest.mark.parametrize("change", ["revoked", "cancelled", "space"])

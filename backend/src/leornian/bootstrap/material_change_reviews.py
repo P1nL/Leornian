@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from leornian.agent_runtime.call_diagnostics import call_context
 from leornian.agent_runtime.contracts import RoleSpec
 from leornian.agent_runtime.gateway import (
     ChatCompletionsGateway,
@@ -208,7 +209,7 @@ class MaterialChangeReviewWorkflow:
     def validate_binding(connection, actor, frozen, settings):
         models = UserModels(connection, settings)
         current = models.binding(actor, "material_review.v1")
-        ignored = {"credential_version", "connection_revision"}
+        ignored = {"credential_version", "connection_revision", "workspace_revision"}
         if {k: v for k, v in frozen.items() if k not in ignored} != {
             k: v for k, v in current.items() if k not in ignored
         }:
@@ -293,7 +294,8 @@ class MaterialChangeReviewWorkflow:
             if not Runs(connection).dispatch(call.id):
                 raise BusinessError("external_result_unknown", "Another worker owns this review.")
         try:
-            receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
+            with call_context(call, operation_id=operation_id or row["operation_id"]):
+                receipt = gateway.send(call.endpoint, call.request, policy=call.policy_snapshot)
         except DeliveryUnknown:
             receipt = None
         with self.database.transaction() as connection:

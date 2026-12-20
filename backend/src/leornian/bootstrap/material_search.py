@@ -8,11 +8,13 @@ from leornian.agent_runtime.gateway import ModelProtocolError
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_calls import consume_material_call, prepare_material_call
 from leornian.bootstrap.material_intake import MaterialIntakeWorkflow
+from leornian.bootstrap.material_policy import available
 from leornian.bootstrap.material_processing import MaterialProcessingWorkflow
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.knowledge.intake import MaterialIntake
 from leornian.modules.knowledge.materials import Materials, digest
+from leornian.modules.knowledge.policy import MaterialPolicies
 from leornian.modules.knowledge.retrieval import Retrieval
 from leornian.modules.knowledge.retrieval_contracts import MaterialSearch, MaterialSearchInput
 from leornian.modules.learning.materials import MaterialBindings
@@ -42,7 +44,7 @@ class MaterialSearchWorkflow:
         )
 
     @staticmethod
-    def scope(connection, actor, request):
+    def scope(connection, actor, request, *, frozen=False):
         demand = MaterialIntake(connection).demand(actor, request.demand_id)
         MaterialIntakeWorkflow.require_scope(connection, actor, demand)
         if demand.revision != request.expected_demand_revision or demand.status == "cancelled":
@@ -85,7 +87,11 @@ class MaterialSearchWorkflow:
                 demand.node_key,
             ):
                 raise BusinessError("stale_version", "Search needs the exact material binding.")
-        builds = Retrieval(connection).scope(actor, demand, binding)
+        builds = Retrieval(connection).scope(
+            actor, demand, binding, historical=bool(
+                frozen or request.document_id or request.required_refs or request.source_versions
+            ),
+        )
         if request.document_id:
             Materials(connection).require_use(
                 actor,
@@ -126,7 +132,7 @@ class MaterialSearchWorkflow:
         return demand, binding, builds
 
     @staticmethod
-    def submit_in(connection, actor, session_digest, key, data):
+    def submit_in(connection, actor, session_digest, key, data, *, settings=None):
         request = MaterialSearchWorkflow.request(data)
         identity = digest(json.dumps(request, sort_keys=True, separators=(",", ":")))
         previous = connection.execute(
@@ -137,18 +143,42 @@ class MaterialSearchWorkflow:
             if previous["request_digest"] != identity:
                 raise BusinessError("idempotency_conflict", "Material search key changed.")
             return MaterialSearchWorkflow.get_in(connection, actor, previous["search_id"])
-        MaterialSearchWorkflow.scope(connection, actor, data)
+        demand, binding, builds = MaterialSearchWorkflow.scope(connection, actor, data)
+        policy = MaterialPolicies(connection).read(actor).policy
+        if "mode" not in data.model_fields_set and settings is not None:
+            mode = policy.retrieval
+            if mode == "auto":
+                mode = "hybrid" if (
+                    demand.scope_mode == "facets" and policy.index_mode != "lexical"
+                    and available(connection, settings, actor, "embedding")
+                ) else "lexical"
+            request["mode"] = mode
+        planning_sample = demand.purpose == "planning" and binding is None
+        engine = (
+            policy.retriever
+            if data.required_refs is None and demand.scope_mode != "whole_source"
+            and (demand.scope_mode != "teaching_goal" or planning_sample) else "native"
+        )
+        ranking = policy.model_dump(include={"recall_count", "rerank", "rerank_count"})
+        if request["mode"] == "hybrid" and ranking["rerank"] == "auto" and settings is not None:
+            if not available(connection, settings, actor, "rerank"):
+                ranking["rerank"] = "off"
+        sources = sorted({(str(b["document_id"]), b["document_revision"]) for b in builds})
+        search_identity = digest(json.dumps(
+            [request, engine, ranking, sources], sort_keys=True, separators=(",", ":")
+        ))
         existing = connection.execute(
             "SELECT id FROM knowledge.material_searches WHERE actor_id=%s AND request_digest=%s",
-            (actor.id, identity),
+            (actor.id, search_identity),
         ).fetchone()
         search_id = existing["id"] if existing else uuid4()
         if not existing:
             connection.execute(
                 "INSERT INTO knowledge.material_searches"
-                "(id,actor_id,session_digest,command_key,request,request_digest) "
-                "VALUES (%s,%s,%s,%s,%s,%s)",
-                (search_id, actor.id, session_digest, key, Jsonb(request), identity),
+                "(id,actor_id,session_digest,command_key,request,request_digest,retrieval_engine,"
+                "ranking_policy) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (search_id, actor.id, session_digest, key, Jsonb(request), search_identity, engine,
+                 Jsonb(ranking)),
             )
         connection.execute(
             "INSERT INTO knowledge.material_search_commands"
@@ -162,13 +192,17 @@ class MaterialSearchWorkflow:
             actor = Identity(PgIdentityStore(connection, serialize_actor=True)).authenticate_digest(
                 session_digest
             )
-            return self.submit_in(connection, actor, session_digest, key, data)
+            return self.submit_in(
+                connection, actor, session_digest, key, data, settings=self.settings
+            )
 
     def submit(self, token, key, data):
         with self.database.transaction() as connection:
             auth = Identity(PgIdentityStore(connection, serialize_actor=True))
             actor = auth.authenticate(token)
-            return self.submit_in(connection, actor, auth.digest(token), key, data)
+            return self.submit_in(
+                connection, actor, auth.digest(token), key, data, settings=self.settings
+            )
 
     @staticmethod
     def get_in(connection, actor, search_id):
@@ -232,7 +266,9 @@ class MaterialSearchWorkflow:
         ):
             raise BusinessError("lease_lost", "Material search is no longer authorized.")
         data = MaterialSearchInput(**row["request"])
-        demand, binding, builds = self.scope(connection, actor, data)
+        demand, binding, builds = self.scope(
+            connection, actor, data, frozen=row["scope"] is not None
+        )
         if row["scope"] is not None:
             frozen = set(row["scope"]["build_ids"])
             builds = [b for b in builds if str(b["id"]) in frozen]
@@ -272,13 +308,7 @@ class MaterialSearchWorkflow:
 
     def embedding_space(self, connection, actor):
         models = UserModels(connection, self.settings)
-        binding = models.binding(actor, "embedding")
-        profile = models.profile(actor, binding["profile_id"])
-        return {
-            **{k: binding[k] for k in ("model", "protocol", "base_url", "region")},
-            "dimensions": profile.embedding_dimensions,
-            "preprocessing": "exact-chars.v1",
-        }
+        return models.embedding_space(actor, models.binding(actor, "embedding"))
 
     def rebuild_batch(self, actor, search_id, lease, space, transport):
         def guard(connection, owner):
@@ -327,6 +357,10 @@ class MaterialSearchWorkflow:
                 space,
             )
             chunks = retrieval.pending(build["id"])
+            models = UserModels(connection, self.settings)
+            binding = models.binding(actor, "embedding")
+            if models.embedding_space(actor, binding) != space:
+                raise BusinessError("provider_configuration_changed", "Embedding space changed.")
             operation_id = (
                 MaterialProcessingWorkflow(self.database, self.settings).operation(
                     connection,
@@ -335,6 +369,7 @@ class MaterialSearchWorkflow:
                     "embedding",
                     str(build["id"]) + ":" + str(chunks[0]["id"]),
                     renew_lease=False,
+                    binding=binding,
                     texts=[c["text"] for c in chunks],
                 )
                 if chunks
@@ -410,7 +445,10 @@ class MaterialSearchWorkflow:
                     connection.execute(
                         "UPDATE knowledge.material_searches SET scope=%s "
                         "WHERE id=%s AND scope IS NULL",
-                        (Jsonb({"build_ids": [str(b["id"]) for b in builds]}), search_id),
+                        (Jsonb({
+                            "build_ids": [str(b["id"]) for b in builds],
+                            "retrieval_engine": row["retrieval_engine"],
+                        }), search_id),
                     )
             if rebuild_space is not None:
                 self.rebuild_batch(actor, search_id, lease, rebuild_space, transport)
@@ -467,13 +505,19 @@ class MaterialSearchWorkflow:
                     actor, current, data, demand, binding, builds
                 )
                 return
-            operation_id = (
-                self.operation(
-                    connection, actor, search_id, "embedding", texts=[data.query], text_type="query"
+            operation_id = None
+            if data.mode == "hybrid":
+                models = UserModels(connection, self.settings)
+                embedding = models.binding(actor, "embedding")
+                space = models.embedding_space(actor, embedding)
+                if any(build["space"] != space for build in builds):
+                    raise BusinessError(
+                        "provider_configuration_changed", "Frozen search embedding space changed."
+                    )
+                operation_id = self.operation(
+                    connection, actor, search_id, "embedding",
+                    binding=embedding, texts=[data.query], text_type="query",
                 )
-                if data.mode == "hybrid"
-                else None
-            )
         if operation_id:
             vectors, call = consume_material_call(
                 self.database, self.settings, operation_id, row["session_digest"], guard, transport
@@ -483,27 +527,30 @@ class MaterialSearchWorkflow:
                 guard(connection, actor)
                 Runs(connection).applied(call.id)
         with self.database.transaction() as connection:
-            _, data, demand, binding, builds = guard(connection, actor)
+            current_search, data, demand, binding, builds = guard(connection, actor)
+            ranking = current_search["ranking_policy"] or {}
             rows = Retrieval(connection).candidates(
-                builds, data.query, vector=query_vector, binding=binding
+                builds, data.query, vector=query_vector, binding=binding,
+                engine=current_search["retrieval_engine"], limit=ranking.get("recall_count", 40),
             )
+            rerank_count = ranking.get("rerank_count", 80)
             rerank = (
                 self.operation(
                     connection,
                     actor,
                     search_id,
                     "rerank",
-                    texts=[r["text"] for r in rows],
+                    texts=[r["text"] for r in rows[:rerank_count]],
                     query=data.query,
                 )
-                if rows and data.mode == "hybrid"
+                if rows and data.mode == "hybrid" and ranking.get("rerank") != "off"
                 else None
             )
         if rerank:
             order, call = consume_material_call(
                 self.database, self.settings, rerank, row["session_digest"], guard, transport
             )
-            rows = [rows[i] for i in order]
+            rows = [rows[i] for i in order] + rows[rerank_count:]
             with self.database.transaction() as connection:
                 guard(connection, actor)
                 Runs(connection).applied(call.id)
@@ -518,6 +565,7 @@ class MaterialSearchWorkflow:
                 {
                     "request": data.model_dump(mode="json"),
                     "build_ids": [str(b["id"]) for b in builds],
+                    "retrieval_engine": current["retrieval_engine"],
                     "semantic_recall_basis": "indexed-parent-chunk.v1"
                     if data.mode == "hybrid" and binding
                     else None,

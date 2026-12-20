@@ -687,7 +687,12 @@ class MaterialSourceWorkflow:
                             connection, observation_id, "processing", "known_source_input_reused"
                         )
                         return
+                    from leornian.bootstrap.material_policy import default_index_mode
+
                     intake = MaterialIntake(connection)
+                    mode = MaterialSources(connection).observation_index_mode(observation_id)
+                    if mode == "hybrid":
+                        mode = default_index_mode(connection, self.settings, actor)
                     demand = intake.ensure_consumer_demand(
                         actor,
                         f"source-import:{resource['id']}:{observation_id}",
@@ -699,9 +704,7 @@ class MaterialSourceWorkflow:
                             framework=data.framework,
                             framework_version=data.framework_version,
                             scope_mode="whole_source",
-                            index_mode=MaterialSources(connection).observation_index_mode(
-                                observation_id,
-                            ),
+                            index_mode=mode,
                             required_facets=[],
                         ),
                     )

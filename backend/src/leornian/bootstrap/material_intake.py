@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from leornian.bootstrap.material_policy import available, default_index_mode
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.knowledge.file_parser import extract_file
@@ -15,7 +16,6 @@ from leornian.modules.knowledge.source_acquisition import MaterialSources
 from leornian.modules.learning.application import Learning
 from leornian.modules.learning.infrastructure import PgGoalStore
 from leornian.modules.learning.materials import MaterialBindings
-from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -35,7 +35,10 @@ class MaterialIntakeWorkflow:
             if previous:
                 return previous
             self.require_scope(connection, actor, data)
-            demand = MaterialIntake(connection).create_demand(actor, key, data)
+            mode = data.index_mode if "index_mode" in data.model_fields_set else (
+                default_index_mode(connection, self.settings, actor)
+            )
+            demand = MaterialIntake(connection).create_demand(actor, key, data, index_mode=mode)
             from leornian.bootstrap.material_discovery import MaterialDiscoveryWorkflow
 
             MaterialDiscoveryWorkflow.ensure_in(connection, actor, Identity.digest(token), demand)
@@ -51,6 +54,13 @@ class MaterialIntakeWorkflow:
         with self.database.transaction(snapshot=True) as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             return MaterialIntake(connection).demand(actor, demand_id)
+
+    def progress(self, token, demand_id):
+        from leornian.modules.knowledge.progress import MaterialPreparation
+
+        with self.database.transaction(snapshot=True) as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            return MaterialPreparation(connection).for_demand(actor, demand_id, exact=True)
 
     def demand_receipt(self, token, key):
         with self.database.transaction(snapshot=True) as connection:
@@ -196,6 +206,7 @@ class MaterialIntakeWorkflow:
                     in {"main-content.v1", "task-text.v1"}
                     else format
                 )
+                parser = upload["specification"].get("parser", "builtin")
                 if format == "pdf":
                     from leornian.bootstrap.material_parsing import parse_pdf_parts
 
@@ -203,7 +214,22 @@ class MaterialIntakeWorkflow:
                     if parsed is None:
                         return
                 else:
-                    parsed = extract_file(content, mode)
+                    policy = upload["specification"].get("parse_policy", {})
+                    candidates = (
+                        policy.get("priority", [parser]) if policy.get("fallback") else [parser]
+                    )
+                    for option in candidates:
+                        try:
+                            parsed = extract_file(
+                                content, mode if option == "builtin" else f"engine:{option}:{mode}",
+                            )
+                            break
+                        except BusinessError as error:
+                            if option == candidates[-1] or error.code not in {
+                                "material_parser_unavailable", "material_format_mismatch",
+                                "material_parser_limit", "material_parser_timeout",
+                            }:
+                                raise
             else:
                 fields = {
                     k: v
@@ -278,12 +304,26 @@ class MaterialIntakeWorkflow:
         state, phase, reason = "waiting_dependency", "indexing", "indexing_pending"
         if any(page["requires_ocr"] for page in parsed["pages"]):
             phase, reason = "ocr", "ocr_pipeline_pending"
-            try:
-                UserModels(connection, self.settings).binding(actor, "ocr", require_private=True)
-            except BusinessError as error:
-                if error.code != "model_unavailable":
-                    raise
+            disabled = upload["specification"].get("parse_policy", {}).get("ocr") == "off"
+            if disabled or not available(connection, self.settings, actor, "ocr"):
                 state, reason = "waiting_config", "ocr_configuration_required"
+                readable_pages = {page.number for page in version.pages if not page.requires_ocr}
+                readable = [
+                    block for block in parsed["blocks"]
+                    if block.get("source_page") in readable_pages
+                ]
+                demand = intake.demand(actor, current["demand_id"])
+                if readable and version.format == "pdf" and demand.scope_mode != "whole_source":
+                    scope = materials.source_text_scope(version, readable)
+                    scope["basis"] = "readable-pages.v1"
+                    scope["pages"] = sorted(readable_pages)
+                    connection.execute(
+                        "UPDATE knowledge.material_jobs SET prepared_scope=%s WHERE id=%s",
+                        (Jsonb(scope), current["id"]),
+                    )
+                    state, phase, reason, issues = (
+                        "waiting_dependency", "indexing", "indexing_pending", []
+                    )
         elif issues:
             phase, reason = "checking", "material_quality_review_pending"
         intake.transition(
@@ -346,9 +386,23 @@ class MaterialIntakeWorkflow:
         count += MaterialFilesWorkflow(self.database, self.settings).expire_retained()
         with self.database.transaction() as connection:
             MaterialSourceWorkflow(self.database, self.settings).purge_retained(connection)
-            count += Materials(connection).purge_retained()
             from leornian.agent_runtime.repository import Runs
             from leornian.modules.knowledge.retrieval import Retrieval
+            from leornian.modules.tutor.deliveries import Deliveries
+            from leornian.modules.tutor.infrastructure import PgTutorStore
+            from leornian.modules.tutor.learning_memory import LearningMemory
+
+            purged = Materials(connection).purge_retained_revisions()
+            count += len(purged)
+            turns = PgTutorStore(connection)
+            ids = [t for doc, rev in purged for t in turns.expired_selection_turns(doc, rev)]
+            if purged:
+                runs = Runs(connection)
+                run_ids = runs.runs_for_inputs(ids) + LearningMemory(connection).forget_history(
+                    ids, purged,
+                )
+                Deliveries(connection).discard_source_inputs(run_ids)
+                runs.forget_run_content(run_ids)
 
             retrieval = Retrieval(connection)
             Runs(connection).forget_run_content(retrieval.purge_goal_coverage())

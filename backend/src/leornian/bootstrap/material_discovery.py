@@ -352,19 +352,7 @@ class MaterialDiscoveryWorkflow:
     def evidence(connection, actor, demand):
         retrieval = Retrieval(connection)
         builds = retrieval.scope(actor, demand)
-        complete = connection.execute(
-            "SELECT DISTINCT job_id FROM knowledge.material_index_builds "
-            "WHERE id=ANY(%s) AND EXISTS (SELECT 1 FROM knowledge.material_index_builds vector "
-            "WHERE vector.job_id=material_index_builds.job_id AND vector.state='indexed' "
-            "AND vector.space->>'mode' IS DISTINCT FROM 'lexical')",
-            ([build["id"] for build in builds],),
-        ).fetchall()
-        complete_ids = {row["job_id"] for row in complete}
-        builds = [
-            build
-            for build in builds
-            if build["job_id"] in complete_ids and build["space"].get("mode") == "lexical"
-        ]
+        builds = [build for build in builds if build["space"].get("mode") == "lexical"]
         refs, missing = {}, []
         for facet in demand.required_facets:
             required = set(terms(facet))
@@ -526,15 +514,22 @@ class MaterialDiscoveryWorkflow:
                 if row["lease_token"] != lease or row["status"] != "processing":
                     return
                 request = self.semantic_input(connection, actor, row, demand)
-                if request is None:
-                    return
                 session_digest = row["session_digest"]
-                command_key = (
-                    "semantic-material-discovery:"
-                    + str(discovery_id)
-                    + ":"
-                    + identity(MaterialSearchWorkflow.request(request))
-                )
+            if request is None:
+                if demand.purpose == "teaching" and demand.consumer_ref.startswith(
+                    "node-material:"
+                ):
+                    try:
+                        self.prepare_next_sections(discovery_id)
+                    except BusinessError:
+                        return
+                return
+            command_key = (
+                "semantic-material-discovery:"
+                + str(discovery_id)
+                + ":"
+                + identity(MaterialSearchWorkflow.request(request))
+            )
             search = MaterialSearchWorkflow(self.database, self.settings).submit_digest(
                 session_digest, command_key, request
             )
@@ -556,7 +551,8 @@ class MaterialDiscoveryWorkflow:
                     "waiting_config"
                     if error.code in {
                         "model_unavailable", "tavily_not_configured",
-                        "tavily_configuration_changed",
+                        "tavily_configuration_changed", "dt_search_changed",
+                        "dt_search_unavailable",
                     }
                     else "blocked_unknown"
                     if error.code == "external_result_unknown"
@@ -571,6 +567,33 @@ class MaterialDiscoveryWorkflow:
                     else "waiting_dependency",
                     error.code,
                 )
+
+    def prepare_next_sections(self, discovery_id):
+        from leornian.modules.learning.planning import Plans
+
+        with self.database.transaction() as connection:
+            current = self.current(connection, discovery_id)
+            if not current:
+                return
+            actor, row, demand = current
+            if row["status"] != "ready" or demand.status != "ready":
+                return
+            plan = Plans(connection).get(actor, demand.plan_id)
+            if not plan.active or plan.active.revision != demand.plan_revision:
+                return
+            document = plan.active.document
+            if not document.curriculum:
+                return
+            following = next((document.nodes[index + 1]
+                              for index, node in enumerate(document.nodes[:-1])
+                              if node.key == demand.node_key), None)
+            if not following:
+                return
+            stage = Plans(connection).curriculum_snapshot(
+                actor, plan.id, demand.plan_revision, node_key=following.key, include_stage=True,
+            )["material_stage"]
+            builds = Retrieval(connection).scope(actor, demand)
+            StageSections(connection).mapped_chunks(actor, demand, stage, builds, following.key)
 
     def semantic_input(self, connection, actor, row, demand):
         from leornian.modules.learning.materials import MaterialBindings
@@ -747,8 +770,26 @@ class MaterialDiscoveryWorkflow:
                 binding = None
         builds = self.available_builds(connection, actor, row, demand, binding)
         if not row["search_id"]:
-            reused = Retrieval(connection).reuse_goal_selection(
+            reusable_nodes = {}
+            if (not binding and demand.purpose == "teaching"
+                    and demand.consumer_ref.startswith("node-material:")
+                    and not row.get("acquisition_state")):
+                curriculum = self.curriculum_in(connection, actor, demand, include_stage=True)
+                if curriculum and curriculum.get("material_stage"):
+                    stage_nodes = curriculum["material_stage"]["nodes"]
+                    node = next(item for item in stage_nodes if item["key"] == demand.node_key)
+                    reusable_nodes = {
+                        item["key"]: item["topics"] for item in stage_nodes
+                        if item["key"] != demand.node_key and node["topics"]
+                        and set(node["topics"]) <= set(item["topics"])
+                        and item["technologies"] == node["technologies"]
+                        and item["readings"] == node["readings"]
+                    }
+            excluded = (row.get("acquisition_state") or {}).get("excluded_findings")
+            reused = not excluded and Retrieval(connection).reuse_goal_selection(
                 actor, demand, binding, build_ids={str(build["id"]) for build in builds},
+                **({"reusable_nodes": reusable_nodes, "topics": node["topics"]}
+                   if reusable_nodes else {}),
             )
             if reused:
                 self.transition(
@@ -862,7 +903,8 @@ class MaterialDiscoveryWorkflow:
                 )
         eligible_versions = {
             (build["document_id"], build["document_revision"]) for build in builds
-            if demand.purpose == "planning" or build["space"].get("mode") != "lexical"
+            if demand.purpose == "planning" or build.get("job_state") == "ready"
+            or build["space"].get("mode") != "lexical"
         }
         builds = [
             build for build in builds
@@ -915,7 +957,7 @@ class MaterialDiscoveryWorkflow:
             expected_demand_revision=demand.revision,
             query="\n".join([demand.goal_text, *row["missing_facets"]])[:4000]
             if demand.purpose == "planning" else demand.goal_text[:4000],
-            mode="lexical" if demand.purpose == "planning" else "hybrid",
+            mode="lexical",
             source_versions=versions,
             binding_id=binding.id if binding else None,
             expected_binding_revision=binding.revision if binding else None,
@@ -1343,34 +1385,9 @@ class MaterialDiscoveryWorkflow:
                 ):
                     pending.append(known)
                     continue
-                if known["state"] != "ready" or demand.purpose == "planning" or (
-                    demand.consumer_ref.startswith("node-material:") and not binding and not refs
-                ):
-                    continue
-                indexed = connection.execute(
-                    "SELECT 1 FROM knowledge.material_index_builds "
-                    "WHERE actor_id=%s AND document_id=%s AND document_revision=%s "
-                    "AND state='indexed' AND space->>'mode' IS DISTINCT FROM 'lexical' LIMIT 1",
-                    (actor.id, document_id, revision),
-                ).fetchone()
-                if indexed:
-                    continue
-                unresolved = connection.execute(
-                    "SELECT j.state,j.reason_code FROM knowledge.material_jobs j "
-                    "JOIN knowledge.material_demands d ON d.id=j.demand_id "
-                    "WHERE j.actor_id=%s AND j.document_id=%s AND j.document_revision=%s "
-                    "AND COALESCE(d.specification->>'index_mode','hybrid')='hybrid' "
-                    "AND j.state NOT IN ('ready','cancelled') "
-                    "ORDER BY (j.state='blocked_unknown') DESC,j.created_at,j.id LIMIT 1",
-                    (actor.id, document_id, revision),
-                ).fetchone()
-                if unresolved:
-                    pending.append(unresolved)
-                    continue
+                continue
             intake = MaterialIntake(connection)
-            mode = "lexical" if demand.purpose == "planning" or (
-                demand.consumer_ref.startswith("node-material:") and not binding and not refs
-            ) else "hybrid"
+            mode = "lexical"
             origin = intake.ensure_consumer_demand(
                 actor,
                 f"node-origin:{demand.plan_id}:{demand.plan_revision}:{demand.node_key}:"
