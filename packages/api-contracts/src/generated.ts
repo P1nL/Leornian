@@ -28831,6 +28831,7 @@ export interface operations {
         parameters: {
             query?: {
                 conversation_id?: string | null;
+                card_id?: string | null;
             };
             header?: never;
             path?: never;

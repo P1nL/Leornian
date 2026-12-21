@@ -40,12 +40,13 @@ class ReviewActivities:
         Reviews(self.connection).get(actor, row["card_id"], lock=True)
         return self.row(actor, activity_id, lock=True)
 
-    def list(self, actor, conversation_id=None):
+    def list(self, actor, conversation_id=None, *, card_id=None):
         return [self.view(actor, row) for row in self.connection.execute(
             "SELECT * FROM learning.review_activities WHERE actor_id=%s "
             + ("AND conversation_id=%s " if conversation_id else "")
+            + ("AND card_id=%s " if card_id else "")
             + "ORDER BY created_at DESC,id DESC LIMIT 100",
-            (actor.id, *((conversation_id,) if conversation_id else ())),
+            tuple(key for key in (actor.id, conversation_id, card_id) if key is not None),
         ).fetchall()]
 
     def due_for_goal(self, actor, goal_id):

@@ -3,6 +3,7 @@ import type { components } from '@leornian/api-contracts';
 import { nativeRequest } from './native-client.mjs';
 import { Notice } from './LearningUI';
 import { NativeProgramPrompt } from './NativeProgramPractice';
+import { IndependentCheck } from './IndependentCheck';
 import { packStatuses, QuestionBankGeneration, QuestionBankRelayView } from './QuestionBankGeneration';
 import { ongoing, useBankDirectory, useGenerationReport } from './question-bank-data';
 import type { BankTarget } from './question-bank-data';
@@ -143,12 +144,18 @@ function Process({ actorId, pack, connected }: { actorId: string; pack: Pack; co
       connected={connected && !error} /> : !error && <p role="status" className="dt-load-line">正在读取阶段记录…</p>}</>;
 }
 
-function NodeContents({ actorId, plan, node, examActive, connected }: {
-  actorId: string; plan: Plan; node: Node; examActive: boolean; connected: boolean;
+function NodeContents({ snapshot, plan, node, examActive, connected }: {
+  snapshot: Schema['Snapshot']; plan: Plan; node: Node; examActive: boolean; connected: boolean;
 }) {
+  const actorId = snapshot.actor.id;
   const [chosen, setChosen] = useState(''), [mode, setMode] = useState<Mode>('process');
   const groups = versionGroups(node.packs);
-  const pack = node.packs.find((item) => item.id === chosen) ??
+  const running = snapshot.gates?.find(gate => ['in_progress', 'submitted'].includes(gate.status));
+  const transfer = snapshot.transfers?.find(item => item.plan_id === plan.id &&
+    item.plan_revision === node.plan_revision && item.node_key === node.node_key &&
+    ['preparing', 'ready', 'opened', 'submitted'].includes(item.status));
+  const pack = node.packs.find(item => item.id === running?.pack_id) ?? node.packs.find((item) => item.id === chosen) ??
+    node.packs.find(item => item.id === transfer?.source_pack_id) ??
     groups.find(([latest]) => ongoing(latest.status))?.[0] ?? groups[0]?.[0];
   if (!pack) return <QuestionBankRelayView report={null} executable={false} connected={connected} />;
   const group = groups.find((items) => items.some((item) => item.id === pack.id))!;
@@ -171,8 +178,10 @@ function NodeContents({ actorId, plan, node, examActive, connected }: {
         </optgroup>)}
       </select></label> : null}
     </div>
-    {mode === 'questions' && published ? examActive ? <Notice>正式考核期间暂停查看练习。</Notice>
-      : <PracticeBodies key={published.id} pack={published} />
+    {published && <IndependentCheck key={published.id} snapshot={snapshot} pack={published} revision={node.plan_revision} />}
+    {examActive ? <Notice>正式考核期间暂停查看练习。</Notice>
+      : mode === 'questions' && published
+      ? <PracticeBodies key={published.id} pack={published} />
       : <Process key={pack.id} actorId={actorId} pack={pack} connected={connected} />}
   </>;
 }
@@ -186,7 +195,7 @@ export function NodeSheet({ snapshot, plan, target, connected, children }: {
     {(data || error) ? children : null}
     {error && <ReadError error={error.message} reload={() => void refetch()} />}
     {node ? <><h2>{nodeTitle(node)}</h2>
-      <NodeContents actorId={snapshot.actor.id} plan={plan} node={node} connected={connected}
+      <NodeContents snapshot={snapshot} plan={plan} node={node} connected={connected}
         examActive={snapshot.gates?.some((gate) => ['in_progress', 'submitted'].includes(gate.status)) ?? false} /></>
       : !error && <p role="status" className={data ? undefined : 'dt-load-line'}>{data ? '这个节点不在当前题库中。' : '正在读取节点…'}</p>}
   </>;

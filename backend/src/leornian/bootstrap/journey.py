@@ -253,7 +253,7 @@ class JourneyWorkflow:
             if changed:
                 Events(connection).append(
                     actor.id, "learning.review_recorded", card.track_id or card.id,
-                    EventPayload(track_id=card.track_id),
+                    EventPayload(track_id=card.track_id, plan_id=card.plan_id),
                 )
             return card
 
@@ -264,7 +264,7 @@ class JourneyWorkflow:
             if changed:
                 Events(connection).append(
                     actor.id, "learning.review_status_changed", card.track_id or card.id,
-                    EventPayload(track_id=card.track_id),
+                    EventPayload(track_id=card.track_id, plan_id=card.plan_id),
                 )
             return card
 

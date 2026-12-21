@@ -207,7 +207,7 @@ def test_due_intent_waits_for_user_foreground_and_time_window(database, session,
 
 
 def test_dynamic_node_gate_creates_scoped_review_and_retains_owner_evidence(
-    database, session, gate_setup,
+    database, session, gate_setup, workflow,
 ):
     gates, accepted, (_, _, _, plan, _) = gate_setup
     practice(session, gate_setup)
@@ -232,10 +232,20 @@ def test_dynamic_node_gate_creates_scoped_review_and_retains_owner_evidence(
         conversation = Tutor(PgTutorStore(connection)).conversation(actor, plan.goal_id)
     reviews = ReviewsWorkflow(database)
     activity = reviews.list(session.token)[0]
+    assert reviews.list(session.token, card_id=card.id) == [activity]
+    assert not reviews.list(workflow.create_session("Other").token, card_id=card.id)
+    assert not reviews.list(session.token, conversation.id, card_id=card.id)
     presented = reviews.present(session.token, activity.id, str(uuid4()), PresentReview(
         expected_card_revision=1, conversation_id=conversation.id,
     ))
     assert presented.card.plan_id == plan.id
+    assert reviews.list(session.token, conversation.id, card_id=card.id) == [presented]
+    command = str(uuid4())
+    response = ReviewInput(expected_revision=card.revision, rating="again")
+    completed = reviews.respond(session.token, activity.id, command, response)
+    assert completed.state == "completed"
+    assert reviews.respond(session.token, activity.id, command, response) == completed
+    assert len(reviews.logs(session.token, card.id)) == 1
     projection = LearningEvidenceWorkflow(database).get(session.token, plan.id)
     gate_facts = [fact for fact in projection.evidence if fact.source_receipt == gate.id]
     assert len(gate_facts) == 1 and gate_facts[0].outcome == "passed"

@@ -8,6 +8,7 @@ import { HashRouter, Route, Routes, useLocation, useNavigate, useParams } from "
 import { BookOpen, ChevronRight, Folder, Layers } from "lucide-react";
 import type { components } from "@leornian/api-contracts";
 import { nativeRequest, nativeStore } from "../src/native-client.mjs";
+import { ReviewDue } from "../src/ReviewDue";
 import { materialFileFormat } from "../src/native-material-upload.mjs";
 import { readCourseModel, setCourseModel } from "../src/native-intake.mjs";
 import { nativeMessages } from "../src/native-messages.mjs";
@@ -527,6 +528,7 @@ function Study({ snapshot }: { snapshot: S["Snapshot"] }) {
               attachments={composer.attachments}
               connectionInterrupted={composer.connectionInterrupted} replyConnection={composer.replyConnection} localTurn={composer.localTurn} />
             {node && <ResumeGuidance key={c.id} conversationId={c.id} />}
+            <ReviewDue snapshot={snapshot} conversation={c} />
             <CourseRouteConfirmation conversationId={c.id} actorId={snapshot.actor.id} />
           </>
         ) : pendingLookup && checked !== pendingLookup ? <ReadPlaceholder label="正在读取课程…" />

@@ -14,14 +14,14 @@ class ReviewsWorkflow:
     def __init__(self, database):
         self.database = database
 
-    def list(self, token, conversation_id=None):
+    def list(self, token, conversation_id=None, *, card_id=None):
         with self.database.transaction() as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             if conversation_id:
                 Tutor(PgTutorStore(connection)).get(actor, conversation_id)
             activities = ReviewActivities(connection)
             activities.ensure_due(actor)
-            return activities.list(actor, conversation_id)
+            return activities.list(actor, conversation_id, card_id=card_id)
 
     def get(self, token, activity_id):
         with self.database.transaction(snapshot=True) as connection:
@@ -78,7 +78,7 @@ class ReviewsWorkflow:
             store.remember(actor, activity_id, key, request, result)
             Events(connection).append(
                 actor.id, "learning.review_recorded", card.track_id or card.id,
-                EventPayload(track_id=card.track_id),
+                EventPayload(track_id=card.track_id, plan_id=card.plan_id),
             )
             return result
 

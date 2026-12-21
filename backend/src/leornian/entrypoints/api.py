@@ -2209,8 +2209,9 @@ def create_app(settings: Settings | None = None, *, lifespan=None) -> FastAPI:
     @app.get("/v1/review-activities", response_model=list[ReviewActivity])
     def review_activities(
         token: Annotated[str, Depends(bearer)], conversation_id: UUID | None = None,
+        card_id: UUID | None = None,
     ):
-        return reviews.list(token, conversation_id)
+        return reviews.list(token, conversation_id, card_id=card_id)
 
     @app.get("/v1/review-activities/{activity_id}", response_model=ReviewActivity)
     def review_activity(activity_id: UUID, token: Annotated[str, Depends(bearer)]):
