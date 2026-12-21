@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { confirmFirstNode, routeNodes } from './learning-routes.mjs';
+import { createNativeStore } from './native-client.mjs';
+import { sendPlanningTurn } from './native-intake.mjs';
+
+test('route confirmation blocks planning in that conversation until the node has mounted', () => {
+  const store = createNativeStore();
+  const writes = [];
+  const channel = { ...store, write: path => writes.push(path) };
+  for (const phase of ['confirming', 'entering']) {
+    store.setRouteTransition('course', phase);
+    assert.throws(() => sendPlanningTurn(channel, 'course', '节点问题'), /正在确认路线/);
+  }
+  sendPlanningTurn(channel, 'other', '修订');
+  store.setRouteTransition('course', null);
+  sendPlanningTurn(channel, 'course', '明确要求修订');
+  assert.deepEqual(writes, ['/v1/conversations/other/plan-requests', '/v1/conversations/course/plan-requests']);
+});
 
 const plan = { id: 'plan', active: { revision: 2, document: {
   nodes: ['one', 'two', 'three'].map((key) => ({ key, title: key })),

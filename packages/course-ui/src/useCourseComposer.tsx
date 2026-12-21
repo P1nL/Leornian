@@ -86,6 +86,12 @@ export function useCourseComposer(conversationId?: string, modelHint = '请在�
   const node = !isNew && !planning && session?.focus.kind === 'node' ? session.focus : null;
   const nodeMatches = (!params.get('node') || params.get('node') === node?.node_key) &&
     (!node || plan?.id === node.plan_id && plan?.active?.revision === node.expected_plan_revision);
+  const routeTransition = conversationId && state.routeTransitions[conversationId];
+  useLayoutEffect(() => {
+    if (conversationId && routeTransition === 'entering' && node && nodeMatches) {
+      nativeStore.setRouteTransition(conversationId, null);
+    }
+  }, [conversationId, routeTransition, node, nodeMatches]);
   const [draft, setDraft] = useState({ key: '', value: '' }), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const actorId = snapshot?.actor.id;
   const [availability, setAvailability] = useState<{ actorId?: string; ready: boolean; role?: string; profile_id?: string; model_id?: string }>();
@@ -253,7 +259,7 @@ export function useCourseComposer(conversationId?: string, modelHint = '请在�
       if (receiptRead.current === controller) receiptRead.current = null;
     };
   }, [waitingToRead, canRead, actorId]);
-  const blocked = !snapshot || busy || attachments.uploading || attachments.pending || unresolved ||
+  const blocked = !snapshot || busy || !!routeTransition || attachments.uploading || attachments.pending || unresolved ||
     (!isNew && (!nodeMatches || !teaching.ready));
   const runBlocksAction = Boolean(teaching.active && !teaching.automaticActive &&
     !(runWaitStopped && teaching.active.id === liveRun?.id));
@@ -262,6 +268,7 @@ export function useCourseComposer(conversationId?: string, modelHint = '请在�
     (recoverConversation && !liveRun && !unknownRun && !original && !receiptExpired);
   const submit = async (value = text, selectedPassage: components['schemas']['MaterialRef'] | null = null,
     resumedIntake = false) => {
+    if (conversationId && nativeStore.getSnapshot().routeTransitions[conversationId]) return;
     if (location.current !== key || sending.current || sendBlocked || !canSend || !value.trim() || (!isNew && !ready)) return;
     if (resumedIntake && (!intake?.job_id || original)) return;
     const originalKey = key, input = value.trim();
@@ -493,7 +500,7 @@ export function useCourseComposer(conversationId?: string, modelHint = '请在�
       ? { profile_id: availability.profile_id, model_id: availability.model_id } : null,
     refreshModels,
     placeholder: isNew ? '我想学习……' : planning ? '讨论学习目标、基础和路线安排……' : '围绕当前节点提问……',
-    maxLength: isNew ? 1200 : 4000, disabled: busy || localWaiting || attachments.uploading || !snapshot,
+    maxLength: isNew ? 1200 : 4000, disabled: busy || !!routeTransition || localWaiting || attachments.uploading || !snapshot,
     sendDisabled: sendBlocked || !canSend || (!isNew && !ready),
     liveRun,
     pacing: nodeKey ? { identity: nodeKey, after: handoff!.after_turn_id, enabled: eligible, onExpire: expired } : null,

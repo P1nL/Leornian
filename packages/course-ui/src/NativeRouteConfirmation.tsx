@@ -43,6 +43,7 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
   const state = useSyncExternalStore(nativeStore.subscribe, nativeStore.getSnapshot);
   const navigate = useNavigate(), location = useLocation();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [entryError, setEntryError] = useState('');
   const [confirmedHere, setConfirmedHere] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [installSelected, setInstallSelected] = useState(false);
@@ -73,8 +74,9 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
   }, [endpoint, open, confirmed]);
 
   const confirm = async (install: boolean) => {
-    if (submitting.current || !manifest) return;
-    submitting.current = true; setBusy(true); setError('');
+    if (submitting.current || !manifest || nativeStore.getSnapshot().routeTransitions[conversation.id]) return;
+    nativeStore.setRouteTransition(conversation.id, 'confirming');
+    submitting.current = true; setBusy(true); setError(''); setEntryError('');
     try {
       if (singleAction) {
         const current: Manifest = await nativeRequest(endpoint);
@@ -90,10 +92,16 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
         ...(install ? { environmentRequirements: manifest.requirements } : {}),
       });
       setOpen(false);
-      if (result) navigate(`/c/${conversation.id}?node=${encodeURIComponent(result.first.key)}`, {
-        state: { learningNodeArrival: true },
-      });
-    } catch (problem) { setError((problem as Error).message); }
+      if (result) {
+        nativeStore.setRouteTransition(conversation.id, 'entering');
+        navigate(`/c/${conversation.id}?node=${encodeURIComponent(result.first.key)}`, {
+          state: { learningNodeArrival: true },
+        });
+      } else nativeStore.setRouteTransition(conversation.id, null);
+    } catch (problem) {
+      nativeStore.setRouteTransition(conversation.id, null);
+      setEntryError((problem as Error).message);
+    }
     finally { submitting.current = false; setBusy(false); }
   };
   const install = async () => {
@@ -155,12 +163,12 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
   if (singleAction) {
     const original = pending.find(item => item.status === 'unknown' && item.lookup &&
       !item.path.includes(`/conversations/${conversation.id}/`));
-    if (confirmed && !original) return null;
+    if (confirmed && !original && !entryError) return null;
     const held = manifest?.demands.some(d => ['blocked_unknown', 'revoked', 'declined', 'deferred'].includes(d.status));
-    const canInstall = Boolean(extraNames && !held && !original);
+    const canInstall = Boolean(!confirmed && extraNames && !held && !original);
     const include = canInstall && installSelected;
     const action = <section aria-label="确认学习路线" className="dt-confirm">
-      {(canInstall || held || !!manifest?.gaps?.length || error) && <div>
+      {(canInstall || held || !!manifest?.gaps?.length || entryError || error) && <div>
         {canInstall && <label>
           <input type="checkbox" checked={installSelected} disabled={blocked || active}
             onChange={event => setInstallSelected(event.currentTarget.checked)} />
@@ -176,11 +184,11 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
         </details>}
         {held && <p>先确认路线。已暂缓、撤回或待核对的环境请在设置中处理。</p>}
         {manifest?.gaps?.map(gap => <p key={gap}>{gap}</p>)}
-        {error && <p role="status">{error}</p>}
+        {(entryError || error) && <p role="status">{entryError || error}</p>}
       </div>}
       <button type="button" aria-busy={busy || undefined} disabled={original ? busy : blocked || active || !manifest}
         onClick={() => void (original ? checkOriginal(original.key) : confirm(include))}>
-        {busy ? '正在处理…' : original ? '核对上次操作' : include ? '确认路线并安装所列依赖'
+        {busy ? '正在处理…' : original ? '核对上次操作' : confirmed ? '继续进入学习' : include ? '确认路线并安装所列依赖'
           : canInstall ? '仅确认路线' : '确认路线，开始学习'}
       </button>
     </section>;
@@ -225,6 +233,7 @@ function RouteConfirmation({ conversation, plan, singleAction, actionTarget }: {
         {error && <Notice>{error}</Notice>}
       </Ariakit.Popover>
     </> : null}
+    {entryError && <Notice>{entryError}</Notice>}
     {error && !open && <Notice>{error}</Notice>}
   </div>;
 }

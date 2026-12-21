@@ -21,6 +21,7 @@ export async function nativeRequest(path, init = {}) {
 export function createNativeStore({ request = nativeRequest, storage = globalThis.sessionStorage } = {}) {
   /** @type {{snapshot: import('@leornian/api-contracts').components['schemas']['Snapshot'] | null,
    * epoch: number, connection: string, error: string,
+   * routeTransitions: Record<string, 'confirming' | 'entering'>,
    * composerNotice: {conversationId: string, text: string, error: string, draftKey?: string} | null,
    * live: Record<string, {turnId: string, summaries: string[], thinking: string, text: string, fullText?: string,
    * steps?: import('@leornian/api-contracts').components['schemas']['ThinkingStep'][],
@@ -33,7 +34,7 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
    * loading: boolean, error: string} | null,
    * reader: {path: string, content: import('@leornian/api-contracts').components['schemas']['CompositionSourceView'] | null, error: string} | null}} */
   let state = { snapshot: null, epoch: 0, connection: '正在同步', error: '', pending: [], reader: null, teaching: null,
-    live: {}, composerNotice: null };
+    live: {}, composerNotice: null, routeTransitions: {} };
   const listeners = new Set();
   const bankListeners = new Set();
   const notificationListeners = new Set();
@@ -168,7 +169,7 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
     // An interrupted request is not evidence that no server transaction committed.
     pending = pending.map((p) => ({ ...p, status: 'unknown' }));
     teachingGeneration++;
-    emit({ snapshot, pending, reader: null, teaching: null, live: {}, composerNotice: null, epoch: state.epoch + 1, error: '' });
+    emit({ snapshot, pending, reader: null, teaching: null, live: {}, composerNotice: null, routeTransitions: {}, epoch: state.epoch + 1, error: '' });
   };
   const refresh = async () => {
     if (refreshing) return refreshing;
@@ -331,6 +332,14 @@ export function createNativeStore({ request = nativeRequest, storage = globalThi
     onBankUpdate(fn) { bankListeners.add(fn); return () => { bankListeners.delete(fn); }; },
     onMaterialUpdate(fn) { notificationListeners.add(fn); return () => { notificationListeners.delete(fn); }; },
     getSnapshot: () => state,
+    /** @param {string} conversationId
+     * @param {'confirming' | 'entering' | null} phase */
+    setRouteTransition(conversationId, phase) {
+      const routeTransitions = { ...state.routeTransitions };
+      if (phase) routeTransitions[conversationId] = phase;
+      else delete routeTransitions[conversationId];
+      emit({ routeTransitions });
+    },
     /** @param {NonNullable<typeof state.snapshot>} snapshot */
     restoreSnapshot(snapshot) {
       if (!state.snapshot) openSnapshot(snapshot);

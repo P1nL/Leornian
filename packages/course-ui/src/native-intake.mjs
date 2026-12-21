@@ -160,7 +160,8 @@ export function sendTeachingTurn(store, conversationId, text, focus, session, se
 
 /** @param {{ requirements_revision: number } | null} start */
 export function sendPlanningTurn(store, conversationId, text, key = crypto.randomUUID(), start = null) {
-  const snapshot = store.getSnapshot().snapshot;
+  const { snapshot, routeTransitions } = store.getSnapshot();
+  if (routeTransitions?.[conversationId]) throw new Error('正在确认路线，请稍后再发送。');
   const conversation = snapshot?.conversations.find((item) => item.id === conversationId);
   const plan = snapshot?.plans.find((item) => item.goal_id === conversation?.goal_id);
   const root = `/v1/conversations/${conversationId}`;
