@@ -129,7 +129,38 @@ class WorkspaceEffects(StreamEffects):
         return outcome
 
 
-async def _effects(pipeline, context, stream, turn, settings):
+async def _companion_surface(pipeline, context):
+    if (not context.session_id or pipeline._current_user_id() != LOCAL_ADMIN_ID
+            or pipeline._is_partner_turn(context)):
+        return None
+    if context.active_capability in {"immersive_reading", "reading"}:
+        return "reading"
+    if context.active_capability not in {None, "", "chat", "co_writer"}:
+        return None
+    session = await get_session_store().get_session(context.session_id)
+    prefs = (session or {}).get("preferences") or {}
+    if prefs.get("note_document_id") or context.metadata.get("note_document_id"):
+        return "notes"
+    if (prefs.get("workspace_mode") == "immersive_reading" or prefs.get("reading_workspace_id")
+            or prefs.get("book_id")):
+        return "reading"
+    return None
+
+
+async def _effects(pipeline, context, stream, turn, settings, companion=None):
+    support, work, previous = None, None, None
+    ordinary = (
+        not companion and context.active_capability in {None, "", "chat"} and context.session_id
+        and pipeline._current_user_id() == LOCAL_ADMIN_ID and not pipeline._is_partner_turn(context)
+    )
+    if ordinary or companion:
+        work = await asyncio.to_thread(
+            WorkTurn.prepare, turn.database, settings, context.session_id,
+            model=pipeline.model, base_url=pipeline.base_url, api_key=pipeline.api_key,
+            selection=context.metadata.get("llm_selection") or None,
+            companion=companion,
+        )
+        previous = scope_work_history(context, work)
     if context.runtime.workspace is None:
         context.runtime.workspace = get_content_workspace_service().create_runtime_context(
             capability=context.active_capability or pipeline.workspace_namespace,
@@ -151,17 +182,6 @@ async def _effects(pipeline, context, stream, turn, settings):
             prior = (context.runtime.previous_model_turn or {}).get("tools") or []
             order = {item["function"]["name"]: i for i, item in enumerate(prior)}
             schemas.sort(key=lambda item: order.get(item["function"]["name"], len(order)))
-    support, work, previous = None, None, None
-    ordinary = (context.active_capability in {None, "", "chat"} and context.session_id
-            and pipeline._current_user_id() == LOCAL_ADMIN_ID
-            and not pipeline._is_partner_turn(context))
-    if ordinary:
-        work = await asyncio.to_thread(
-            WorkTurn.prepare, turn.database, settings, context.session_id,
-            model=pipeline.model, base_url=pipeline.base_url, api_key=pipeline.api_key,
-            selection=context.metadata.get("llm_selection") or None,
-        )
-        previous = scope_work_history(context, work)
     pipeline.leornian_snapshots = work.snapshots(previous) if work else {}
     if (work and work.binding and context.allowed_builtin_tools is None
             and pipeline._can_use_native_tool_calling()
@@ -217,6 +237,7 @@ def install_dialogue(database, settings):
         return result
 
     async def run(pipeline, context, stream):
+        companion = await _companion_surface(pipeline, context)
         resume = recovered_wait.get()
         if resume:
             if (str(context.session_id) != resume["session_key"]
@@ -227,11 +248,11 @@ def install_dialogue(database, settings):
             turn = await asyncio.to_thread(
                 DialogueTurn.start, database, pipeline._current_user_id(),
                 str(context.session_id or "direct"), str(context.runtime.turn_id or uuid4()),
-                str(context.active_capability or "chat"),
+                companion or str(context.active_capability or "chat"),
             )
         status = "failed"
         try:
-            effects = await _effects(pipeline, context, stream, turn, settings)
+            effects = await _effects(pipeline, context, stream, turn, settings, companion)
             with selected_knowledge(pipeline, context):
                 result = await effects.run()
             status = "succeeded" if result["completed"] else "paused"

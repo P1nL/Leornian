@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 from leornian.agent_runtime.collaboration import Collaboration, WorkContext
-from leornian.bootstrap.host import HostWorkflow, require_device
+from leornian.bootstrap.host import HostWorkflow, require_device, work_course_links
 from leornian.modules.assessment.gates import Gates
 from leornian.modules.execution.local_files import LocalEdit, LocalFiles, read_only_inputs
 from leornian.modules.execution.work_git import (
@@ -141,6 +141,18 @@ class WorkActions:
     turn: str
     work_id: UUID | None
     binding: dict
+    context: WorkContext | None = None
+
+    def _course(self, conn, actor):
+        current = Collaboration(conn, self.actor_id).context(self.session)
+        if self.context is not None and self.context != current:
+            raise BusinessError("stale_version", "提问引用的作品已变化，请重新核对。")
+        if not current or not current.plan_id:
+            return None
+        if current.work_id != self.work_id:
+            raise BusinessError("stale_version", "当前协作对象已变化。")
+        links = work_course_links(Works(conn).catalog(actor, self.work_id)[0], current)
+        return links[0] if current.node_key else None
 
     def _owner(self, conn):
         actor = Identity(PgIdentityStore(conn)).get_actor(self.actor_id)
@@ -207,6 +219,8 @@ class WorkActions:
                 "permission": list(permission) if permission else None,
                 "versions": versions,
             }
+            if self.work_id:
+                scope["course"] = self._course(conn, actor)
             return operations.prepare(
                 self.work_id, control.generation, self.session, self.turn, call, data, scope,
             )
@@ -228,6 +242,8 @@ class WorkActions:
                 raise BusinessError("unknown_unresolved", "当前操作结果尚待核对，请勿重发。")
             if row["status"] != "pending":
                 return row, row["result"] or {"status": row["status"]}
+            if self.work_id and scope.get("course") != self._course(conn, actor):
+                raise BusinessError("stale_version", "操作对应的课程节点已变化。")
             permission = scope["permission"]
             inputs = data.paths if data.action == "terminal" else []
             if permission:
@@ -319,6 +335,10 @@ class WorkActions:
         if (row["generation"] != control.generation or scope["revision"] != control.revision
                 or scope["defaults_revision"] != control.defaults_revision):
             return False
+        if scope.get("course"):
+            actor = Identity(PgIdentityStore(conn)).get_actor(self.actor_id)
+            if scope["course"] != self._course(conn, actor):
+                return False
         data = WorkAction.model_validate(row["request"])
         if scope.get("input_roots") and read_only_inputs(data.paths) != scope["input_roots"]:
             return False

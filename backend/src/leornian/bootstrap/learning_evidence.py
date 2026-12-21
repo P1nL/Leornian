@@ -5,6 +5,7 @@ from leornian.bootstrap.material_consumers import read_citations_in
 from leornian.bootstrap.portfolio_runs import PortfolioRuns
 from leornian.modules.assessment.evidence import AssessmentEvidence
 from leornian.modules.assessment.portfolio import PortfolioReviews
+from leornian.modules.execution.work_operations import WorkOperations
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.item_bank.evidence_context import EvidenceContext
@@ -142,6 +143,14 @@ class LearningEvidenceWorkflow:
         decisions = defaultdict(list)
         for decision in portfolio.edit_decisions(*scope):
             decisions[decision["node_key"]].append(decision)
+        local = defaultdict(list)
+        links = portfolio.active_local_links(*scope)
+        if links:
+            for row in WorkOperations(connection, actor.id).course_activity(
+                course["plan_id"], course["revision"],
+            ):
+                if (row["work_id"], row["node_key"]) in links:
+                    local[row["node_key"]].append(row)
         PortfolioRuns.evidence_in(connection, actor, versions)
         contributions = defaultdict(list)
         evaluations = defaultdict(list)
@@ -155,7 +164,7 @@ class LearningEvidenceWorkflow:
             nodes=[
                 project_node_profile(
                     key, history[key], teaching[key], results[key], prior.get(key, []),
-                    contributions[key], decisions[key],
+                    contributions[key], decisions[key], local[key],
                 )
                 for key in (node["key"] for node in nodes)
             ],

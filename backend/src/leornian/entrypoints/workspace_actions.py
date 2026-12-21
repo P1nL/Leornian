@@ -61,7 +61,7 @@ class WorkspaceLoopHost(AgentLoopHost):
             self.actions = WorkActions(
                 loop.turn.database, work.settings, work.actor_id, work.session,
                 str(self.context.runtime.turn_id or loop.turn.id),
-                work.context.work_id if work.context else None, work.binding,
+                work.context.work_id if work.context else None, work.binding, work.context,
             )
 
     def _wait(self, call_id: str):

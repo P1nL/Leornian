@@ -85,6 +85,18 @@ class WorkOperations:
             (self.actor, session, generation, str(work_id)),
         ).fetchone() is not None
 
+    def course_activity(self, plan_id, revision):
+        """Return only scoped outcomes. Commands, paths and output stay on the device."""
+        return self.db.execute(
+            "SELECT id AS receipt_id,finished_at AS occurred_at,work_id,operation,status,"
+            "scope->'course'->>'node_key' AS node_key,result->'exit_code' AS exit_code,"
+            "scope->>'permission' IS NOT NULL AS requested_approval "
+            "FROM execution.work_operations WHERE actor_id=%s AND finished_at IS NOT NULL "
+            "AND scope->'course'->>'plan_id'=%s AND scope->'course'->>'plan_revision'=%s "
+            "AND operation IN ('edit','write','undo','terminal','git_commit')",
+            (self.actor, str(plan_id), str(revision)),
+        ).fetchall()
+
     def recover_terminal_turn(self, session, turn):
         """A terminal chat cannot supply a missing process exit or authorize another run."""
         self.db.execute(

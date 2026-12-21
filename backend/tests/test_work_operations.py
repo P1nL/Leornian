@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from test_generated_lessons import lesson_setup as lesson_setup
 from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 from test_workspace_models import select_course_flash
@@ -52,6 +53,52 @@ def configure(client, thread, access, approval="ask"):
 
 def execute(actions, row, answer=None):
     return actions.execute(row["id"], answer, lambda *_: None, lambda: False)
+
+
+def test_course_work_keeps_only_scoped_operation_receipts(project, lesson_setup, session):
+    client, path, actions = project
+    tutor, _, plan, *_ = lesson_setup
+    tutor.confirm_plan(session.token, plan.id, 1)
+    links = f"/v1/works/{actions.work_id}/links"
+    link = {"plan_id": str(plan.id), "plan_revision": 1, "node_key": "paths"}
+    assert client.put(links, json=link).is_success
+    context = f"/v1/collaboration/context/{actions.session}"
+    body = {"work_id": str(actions.work_id), **link}
+    assert client.put(context, json={**body, "node_key": "other"}).status_code == 409
+    assert client.put(context, json={**body, "plan_revision": 2}).status_code == 409
+    assert client.put(context, json=body).status_code == 204
+    configure(client, actions.session, "read")
+    edit = WorkAction(action="edit", path="main.py", original="21", text="42")
+    rejected = actions.prepare("rejected", edit)
+    execute(actions, rejected, "换个方案")
+    accepted = actions.prepare("accepted", edit)
+    execute(actions, accepted, "仅此一次")
+    terminal = actions.prepare("check", WorkAction(action="terminal", text="private command"))
+    actions.claim(terminal["id"], "仅此一次")
+    with actions.database.transaction() as conn:
+        WorkOperations(conn, actions.actor_id).finish(
+            terminal["id"], "completed", {"stdout": "private result", "exit_code": 0},
+        )
+    profile = f"/v1/plan-revisions/{plan.latest.id}/learning-profile"
+
+    def dimensions():
+        result = client.get(profile)
+        assert result.status_code == 200
+        assert "private" not in result.text and "main.py" not in result.text
+        return {d["dimension"]: d["evidence"] for d in result.json()["nodes"][0]["dimensions"]}
+
+    evidence = dimensions()
+    assert not evidence["independence"]
+    assert {r["receipt_id"] for r in evidence["collaboration"]} == {
+        str(item["id"]) for item in (rejected, accepted, terminal)
+    }
+    assert len(evidence["outcome"]) == 1 and "退出码 0" in evidence["outcome"][0]["detail"]
+    delayed = actions.prepare("later", edit.model_copy(update={"original": "42", "text": "7"}))
+    assert client.request("DELETE", links, json=link).is_success
+    with pytest.raises(BusinessError, match="节点关联"):
+        execute(actions, delayed, "仅此一次")
+    assert (path / "main.py").read_text() == "value = 42\n"
+    assert not dimensions()["collaboration"]
 
 
 @pytest.mark.parametrize("access", ["read", "work", "extended"])

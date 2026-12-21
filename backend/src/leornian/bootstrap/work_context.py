@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from leornian.agent_runtime.collaboration import Collaboration, WorkContext
-from leornian.bootstrap.host import require_device, require_local_model_use
+from leornian.bootstrap.host import require_device, require_local_model_use, work_course_links
 from leornian.modules.assessment.gates import Gates
 from leornian.modules.execution.local_files import LocalFiles
 from leornian.modules.execution.work_operations import WorkOperations
@@ -51,7 +51,8 @@ def scope_work_history(context, work):
             except ValueError:
                 break
             if (not selected or not isinstance(saved, dict) or saved.get("work_id") != selected
-                    or saved.get("plan_id") != work.facts.get("plan_id")):
+                    or saved.get("plan_id") != work.facts.get("plan_id")
+                    or saved.get("course") != work.facts.get("course")):
                 break
             previous = saved
         has_work_call = any(
@@ -127,9 +128,11 @@ class WorkTurn:
     context: WorkContext | None
     binding: dict | None
     facts: dict
+    companion: str | None = None
 
     @classmethod
-    def prepare(cls, database, settings, session, *, model, base_url, api_key, selection=None):
+    def prepare(cls, database, settings, session, *, model, base_url, api_key, selection=None,
+                companion=None):
         owner = local_owner(settings)
         if not owner:
             return None
@@ -137,7 +140,11 @@ class WorkTurn:
             actor = PgIdentityStore(conn).get_actor(owner)
             if not actor or not WorkspaceSearch.for_actor(settings, actor):
                 return None
+            Gates(conn).require_no_exam(actor)
             controls = Collaboration(conn, owner)
+            if companion:
+                return cls(owner, session, settings, controls.mode(session, companion),
+                           None, None, {}, companion)
             context = controls.context(session)
             surface = "chat"
             facts = {}
@@ -155,7 +162,6 @@ class WorkTurn:
                 if context:
                     raise
             if context:
-                Gates(conn).require_no_exam(actor)
                 surface = "course_work" if context.plan_id else "work"
                 if not binding:
                     raise BusinessError("model_unavailable", "请为当前作品选择可用模型。")
@@ -165,11 +171,8 @@ class WorkTurn:
                 facts.update(work_id=str(context.work_id), title=summary.title,
                              storage=summary.kind, path=context.path)
                 if context.plan_id:
-                    links = [link for link in summary.links if link.plan_id == context.plan_id]
-                    if not links:
-                        raise BusinessError("stale_version", "该作品已从课程移除。")
                     facts["plan_id"] = str(context.plan_id)
-                    facts["course"] = [link.model_dump(mode="json") for link in links]
+                    facts["course"] = work_course_links(summary, context)
                 if summary.kind == "local":
                     require_device(settings, actor)
                     files = LocalFiles(conn, owner, context.work_id, for_model=True)
@@ -202,6 +205,11 @@ class WorkTurn:
 
     def snapshots(self, previous=None):
         current = {"leornian.mode": PRIORITY + " 当前协作方式为" + MODES[self.mode]}
+        if self.companion:
+            current["leornian.mode"] += (
+                " 当前在阅读或笔记中，仅使用本次对话可见的资料。"
+                "未经核实不得声称已修改原文、创建课程或执行主机操作。"
+            )
         if self.facts:
             current["leornian.work"] = (
                 WORK_DATA
@@ -216,13 +224,18 @@ class WorkTurn:
         return replace(self, context=context, facts=facts)
 
     def verify(self, conn, *, check_version=True):
-        identity = {"work_actor_id": str(self.actor_id)}
-        if not self.context:
-            return identity
         actor = PgIdentityStore(conn).get_actor(self.actor_id)
         if not actor or not WorkspaceSearch.for_actor(self.settings, actor):
             raise BusinessError("source_not_current", "当前工作区身份已改变。")
         Gates(conn).require_no_exam(actor)
+        if self.companion:
+            mode = Collaboration(conn, actor.id).mode(self.session, self.companion)
+            if mode != self.mode:
+                raise BusinessError("stale_version", "协作方式已更新，请按当前方式继续。")
+            return {"companion_surface": self.companion, "collaboration_mode": self.mode}
+        identity = {"work_actor_id": str(self.actor_id)}
+        if not self.context:
+            return identity
         current = Collaboration(conn, self.actor_id).context(self.session)
         if current != self.context:
             raise BusinessError("stale_version", "当前协作对象已变化。")
@@ -230,7 +243,7 @@ class WorkTurn:
         _require_thread(conn, actor, self.session, current.work_id)
         if current.plan_id:
             summary = works.catalog(actor, current.work_id)[0]
-            if not any(link.plan_id == current.plan_id for link in summary.links):
+            if work_course_links(summary, current) != self.facts.get("course"):
                 raise BusinessError("stale_version", "课程关联已变化。")
         if self.facts.get("storage") == "local":
             require_local_model_use(conn, actor, current.work_id, self.binding, self.settings)

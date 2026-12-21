@@ -260,7 +260,7 @@ export default function LocalWorkEditor({ work, link, outline, zh, setBar, flush
     return { ...ref, revision: expected };
   }, [write, zh]);
   const context: WorkReference = {
-    work_id: work.id, plan_id: link?.plan_id, path: draft?.saved.path, revision: draft?.saved.revision,
+    work_id: work.id, ...link, path: draft?.saved.path, revision: draft?.saved.revision,
   };
   const warn = zh ? "原文已变化，请核对后再修改。" : "Check the changed text before applying the edit.";
   function apply() {

@@ -140,14 +140,16 @@ function SessionControl({ sessionId, surface, workId }: Props & { sessionId: str
   const id = useId();
   const data = read.data;
   const active = data && choices.mode[data.mode];
-  const caption = data ? [active, choices.approval[data.approval], choices.access[data.access]].join(" · ") : "";
+  const companion = surface === "notes" || surface === "reading";
+  const fields: Field[] = companion ? ["mode"] : ["mode", "approval", "access"];
+  const caption = data ? fields.map(key => choices[key][data[key]]).join(" · ") : "";
   return <div ref={menu} className="relative min-w-0">
     <button type="button" aria-label={`${labels.title} ${caption}`} title={caption} aria-haspopup="dialog"
       aria-expanded={open} aria-controls={open ? id : undefined}
       className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-muted focus-visible:bg-muted"
       onClick={() => { if (!open && !read.saving) read.reload(); setOpen(!open); }}>
       <SlidersHorizontal size={15} aria-hidden className="shrink-0" />
-      {surface !== "chat" && <span className="hidden truncate sm:inline">{active}</span>}
+      {!companion && surface !== "chat" && <span className="hidden truncate sm:inline">{active}</span>}
       <ChevronDown size={12} aria-hidden />
     </button>
     <Popup id={id} role="dialog" open={open} aria-label={labels.title}
@@ -155,7 +157,7 @@ function SessionControl({ sessionId, surface, workId }: Props & { sessionId: str
       {read.error && <InlineAlert tone="danger">{read.error}</InlineAlert>}
       {data && <fieldset disabled={read.saving || read.refreshing} aria-busy={read.refreshing}
         className="grid min-w-0 gap-3">
-        {(["mode", "approval", "access"] as const).map(key => <label className="grid gap-1" key={key}>
+        {fields.map(key => <label className="grid gap-1" key={key}>
           <span className="text-xs text-muted-foreground">{labels[key]}</span>
           <select value={data[key]} className={selectClass}
             onChange={e => void read.save(key, e.currentTarget.value)}>

@@ -316,6 +316,7 @@ export default memo(function ChatComposer({
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
+  collaborationControl,
   showCapabilityChip = true,
   docked = false,
   trayEnd,
@@ -489,6 +490,7 @@ export default memo(function ChatComposer({
    * of the message being written instead of a card floating over it.
    */
   inputHeader?: ReactNode;
+  collaborationControl?: ReactNode;
   /**
    * Hide the capability chip. A surface that only ever runs one capability
    * — and names it in its own chrome — gains nothing from a picker that
@@ -1530,9 +1532,9 @@ export default memo(function ChatComposer({
                     </>}
                   />
                 }
-                {dock && <CollaborationControl workId={work?.workId}
+                {collaborationControl ?? (dock && <CollaborationControl workId={work?.workId}
                   sessionId={work ? work.sessionId : dock.sessionId}
-                  surface={work ? work.course ? "course_work" : "work" : dock.surface} />}
+                  surface={work ? work.course ? "course_work" : "work" : dock.surface} />)}
 
                 {!work && showCapabilityChip && !modeInTray && (
                   <div className="relative min-w-0 max-w-full">

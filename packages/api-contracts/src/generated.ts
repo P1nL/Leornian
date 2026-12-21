@@ -17641,6 +17641,10 @@ export interface components {
             revision?: string | null;
             /** Plan Id */
             plan_id?: string | null;
+            /** Plan Revision */
+            plan_revision?: number | null;
+            /** Node Key */
+            node_key?: string | null;
         };
         /** WorkCreate */
         WorkCreate: {

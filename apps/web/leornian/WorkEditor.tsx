@@ -255,7 +255,7 @@ function Manuscript({ work, zh, flushRef, setBar, setWork, link, outline }: Work
   const draft = doc;
   const activePath = draft.project?.files.some(item => item.path === file) ? file : undefined;
   const context: WorkReference = {
-    work_id: work.id, path: activePath, revision: draft.id, plan_id: link?.plan_id,
+    work_id: work.id, path: activePath, revision: draft.id, ...link,
   };
   function edit(fields: Partial<Document>) {
     publishKey.current = "";

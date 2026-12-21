@@ -79,6 +79,19 @@ class PortfolioService:
             (actor.id, plan_id, revision),
         ).fetchall()
 
+    def active_local_links(self, actor, plan_id, revision):
+        return {
+            (row["work_id"], row["node_key"]) for row in self.connection.execute(
+                "SELECT l.work_id,l.node_key FROM learning.work_links l "
+                "JOIN learning.works w ON w.id=l.work_id AND w.detached_at IS NULL "
+                "JOIN learning.plans p ON p.id=l.plan_id AND p.actor_id=w.actor_id "
+                "JOIN learning.goals g ON g.id=p.goal_id AND g.deleted_at IS NULL "
+                "WHERE w.actor_id=%s AND w.kind='local' AND l.plan_id=%s "
+                "AND l.plan_revision=%s AND p.active_revision=l.plan_revision",
+                (actor.id, plan_id, revision),
+            )
+        }
+
     def get_version(
         self, actor: Actor, version_id: UUID, *, active: bool = False,
     ) -> PortfolioVersion:

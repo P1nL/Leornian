@@ -23,6 +23,20 @@ def require_device(settings, actor):
         raise BusinessError("precondition_failed", "请在运行本机服务的桌面端打开本地作品。")
 
 
+def work_course_links(summary, context):
+    matches = [
+        link for link in summary.links
+        if link.plan_id == context.plan_id and (
+            not context.node_key or (
+                link.plan_revision == context.plan_revision and link.node_key == context.node_key
+            )
+        )
+    ]
+    if not matches:
+        raise BusinessError("stale_version", "当前课程或节点关联已变化，请重新选择作品。")
+    return [link.model_dump(mode="json") for link in matches]
+
+
 def read_local_snapshot(connection, actor, work_id, revisions, settings):
     require_device(settings, actor)
     files = LocalFiles(connection, actor.id, work_id, writing=True, for_model=True)
@@ -85,9 +99,7 @@ class HostWorkflow:
             metadata = works.require(actor, context.work_id)
             works.require_thread(actor, context.work_id, session)
             if context.plan_id:
-                summary = works.catalog(actor, context.work_id)[0]
-                if not any(link.plan_id == context.plan_id for link in summary.links):
-                    raise BusinessError("stale_version", "当前作品尚未关联这门课程。")
+                work_course_links(works.catalog(actor, context.work_id)[0], context)
             if metadata["kind"] == "local":
                 require_device(self.settings, actor)
                 files = LocalFiles(connection, actor.id, context.work_id)

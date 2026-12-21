@@ -94,8 +94,31 @@ def _work_records(contributions, progress, collaboration, outcomes):
             ))
 
 
+def _local_records(operations, collaboration, outcomes):
+    names = {
+        "edit": "修改文件", "write": "创建文件", "undo": "撤销修改",
+        "terminal": "运行主机命令", "git_commit": "提交本地版本",
+    }
+    states = {
+        "completed": "已执行", "failed": "执行失败", "cancelled": "已取消",
+        "declined": "未获批准", "unknown": "执行结果未知",
+    }
+    for row in operations:
+        name = names[row["operation"]]
+        status = row["status"]
+        decision = "学员已批准，" if row["requested_approval"] and status == "completed" else ""
+        detail = f"本机作品 · {name} · {decision}{states[status]}"
+        if status == "declined":
+            detail = f"本机作品 · 学员已拒绝或要求调整「{name}」"
+        collaboration.append(_receipt("portfolio", row, detail))
+        if row["operation"] == "terminal" and status != "declined":
+            if row["exit_code"] is not None:
+                detail += f"，退出码 {row['exit_code']}"
+            outcomes.append(_receipt("portfolio", row, detail + "。任务结果需另行核对。"))
+
+
 def project_node_profile(node_key, history, teaching, results, prior, contributions=(),
-                         edit_decisions=()):
+                         edit_decisions=(), local_operations=()):
     latest = history[-1] if history else {}
     reflection = latest.get("reflection")
     progress, independent, outcomes = [], [], []
@@ -126,6 +149,7 @@ def project_node_profile(node_key, history, teaching, results, prior, contributi
             independent.append(fact)
 
     _work_records(contributions, progress, collaboration, outcomes)
+    _local_records(local_operations, collaboration, outcomes)
     for decision in edit_decisions:
         action = "接受" if decision["accepted"] else "拒绝"
         collaboration.append(ProfileEvidence(
@@ -155,6 +179,8 @@ def project_node_profile(node_key, history, teaching, results, prior, contributi
         collaboration_summary = "已有学员复盘，关键判断待核对"
     elif edit_decisions:
         collaboration_summary = f"已审查 {len(edit_decisions)} 条修改建议，结果需单独验证"
+    elif local_operations:
+        collaboration_summary = "已有本机作品协作回执，个人判断与执行结果分别核对"
     elif contributions:
         collaboration_summary = "已记录作品版本，协作与独立判断需分别核对"
     elif assistance:

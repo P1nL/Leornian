@@ -171,6 +171,7 @@ interface StandaloneComposerOptions {
   inputPlaceholderCompletion?: string;
   /** Context shown inside the box above the text. See ChatComposer. */
   inputHeader?: React.ReactNode;
+  collaborationControl?: React.ReactNode;
   selectedReadingReferences?: SelectedReadingReference[];
   onRemoveReadingReference?: (materialId: string, revision: number) => void;
   /**
@@ -246,6 +247,7 @@ function StandaloneComposerImpl({
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
+  collaborationControl,
   selectedReadingReferences = [],
   onRemoveReadingReference,
   capabilities,
@@ -998,6 +1000,7 @@ function StandaloneComposerImpl({
         inputPlaceholder={inputPlaceholder}
         inputPlaceholderCompletion={inputPlaceholderCompletion}
         inputHeader={inputHeader}
+        collaborationControl={collaborationControl}
       />
 
       {!hosted && <><NotebookRecordPicker

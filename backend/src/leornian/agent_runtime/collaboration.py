@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from leornian.shared_kernel.contracts import Contract
 from leornian.shared_kernel.errors import BusinessError
@@ -53,6 +53,16 @@ class WorkContext(Contract):
     selection: WorkSelection | None = None
     revision: str | None = Field(default=None, max_length=160)
     plan_id: UUID | None = None
+    plan_revision: int | None = Field(default=None, ge=1, strict=True)
+    node_key: str | None = Field(default=None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def validate_course_scope(self):
+        # Older clients supplied only a plan. Never infer the node from a later link.
+        if self.node_key is not None or self.plan_revision is not None:
+            if not self.plan_id or not self.plan_revision or not self.node_key:
+                raise ValueError("A lesson reference needs the plan, revision and node.")
+        return self
 
 
 class Collaboration:

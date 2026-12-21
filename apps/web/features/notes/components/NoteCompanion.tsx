@@ -61,6 +61,7 @@ import { ChatViewerBridges } from '@/components/chat/home/ChatViewerBridges'
 import ModelSelector from '@/components/chat/home/ModelSelector'
 import { COMMAND_CONFIRMATION_FAILED } from '@/features/chat/transport/command-delivery'
 import { useChatAutoScroll } from '@/hooks/useChatAutoScroll'
+import { CollaborationControl } from '@/leornian/CollaborationControl'
 import { useMeasuredHeight } from '@/hooks/useMeasuredHeight'
 import { useResearchOutlineContinuation } from '@/hooks/useResearchOutlineContinuation'
 import { hasPendingAskUser, REPLY_SENT_AS_NEW_MESSAGE } from '@/lib/ask-user-state'
@@ -368,6 +369,7 @@ export function ThreadPanel({
   }, [state.sessionId, recentTraceIds, loadMessageTrace])
   const composer = (
         <ThreadComposer
+          sessionId={thread.sessionId}
           demoInputRef={demoInputRef}
           key={thread.key}
           disabled={!bound}
@@ -638,6 +640,7 @@ function ThreadSwitcher({
 
 /** The notebook's composer: say what you want here, or make something here. */
 function ThreadComposer({
+  sessionId,
   demoInputRef,
   disabled,
   streaming,
@@ -657,6 +660,7 @@ function ThreadComposer({
   onSubmit,
   onStop,
 }: {
+  sessionId: string | null
   disabled: boolean
   streaming: boolean
   awaitingUserReply: boolean
@@ -849,6 +853,7 @@ function ThreadComposer({
               })}
           </Popup>
         </div>
+        <CollaborationControl sessionId={sessionId} surface="notes" />
         <span className="flex-1" />
         <ModelSelector
           options={options}

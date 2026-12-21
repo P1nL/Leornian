@@ -32,6 +32,8 @@ import { notify } from "@/lib/notifications";
 import type { ReadingReferencePayload, SelectedReadingReference } from "@/lib/reading-references";
 import { setReadingViewport } from "@/lib/reading-turn-state";
 
+import { CollaborationControl } from "@/leornian/CollaborationControl";
+
 export function ReadingComposer({
   placeholder,
   placeholderCompletion,
@@ -148,6 +150,7 @@ export function ReadingComposer({
 
   return (
     <StandaloneComposer
+      collaborationControl={<CollaborationControl sessionId={state.sessionId} surface="reading" />}
       capabilities={capabilities}
       activeCapValue={activeCapabilityValue}
       onSelectCapability={selectCapability}
