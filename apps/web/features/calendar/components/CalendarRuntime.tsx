@@ -3,6 +3,7 @@
 import { useModules } from '@/hooks/useModules'
 import { browserStorage } from '@/shared/storage'
 import { useEffect, type ReactNode } from 'react'
+import { usePathname } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { useAuthStatus } from '@/hooks/useAuthStatus'
 import { notify } from '@/lib/notifications'
@@ -21,9 +22,10 @@ export default function CalendarRuntime({ children }: { children: ReactNode }) {
     (!authEnabled || authenticated) &&
     (!learningPolicy || learningPolicy.allowedSurfaces.includes('chat'))
   const revision = useCalendarRevision()
+  const course = usePathname()?.startsWith('/programming/')
   useEffect(() => {
-    if (enabled) return startCalendarSync()
-  }, [enabled])
+    if (enabled) return startCalendarSync(!course)
+  }, [enabled, course])
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()

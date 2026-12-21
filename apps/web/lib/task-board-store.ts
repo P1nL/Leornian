@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { activeWorkspaceId } from './workspace-scope'
+import { watchWorkspaceEvents } from './workspace-events'
 import {
   getTaskBoard,
   normalizeTaskBoard,
@@ -59,44 +60,22 @@ export function startTaskBoardSync({ stream = true }: { stream?: boolean } = {})
       if (isCurrent() && responseWorkspaceId === workspaceId) accept(board)
     })
     void refreshTaskBoard()
-    const source =
-      stream && typeof EventSource !== 'undefined'
-        ? new EventSource(taskBoardUrl('/events', workspaceId), { withCredentials: true })
-        : null
-    let fallback: ReturnType<typeof setInterval> | undefined
-    const startFallback = () => {
-      if (!isCurrent()) return
-      fallback ??= setInterval(() => {
-        if (!document.hidden) void refreshTaskBoard()
-      }, 3000)
-    }
-    if (source) {
-      source.onmessage = event => {
+    const disconnect = watchWorkspaceEvents(
+      stream ? taskBoardUrl('/events', workspaceId) : null,
+      event => {
         if (!isCurrent()) return
         try {
           accept(JSON.parse(event.data))
         } catch {
           void refreshTaskBoard()
         }
-      }
-      source.onerror = startFallback
-      source.onopen = () => {
-        if (!isCurrent()) return
-        clearInterval(fallback)
-        fallback = undefined
-      }
-    } else if (stream) startFallback()
-    const focus = () => {
-      if (!document.hidden) void refreshTaskBoard()
-    }
-    window.addEventListener('focus', focus)
-    document.addEventListener('visibilitychange', focus)
+      },
+      refreshTaskBoard,
+      3000,
+    )
     stop = () => {
       unsubscribe()
-      source?.close()
-      clearInterval(fallback)
-      window.removeEventListener('focus', focus)
-      document.removeEventListener('visibilitychange', focus)
+      disconnect()
     }
   }
   return () => {

@@ -120,3 +120,29 @@ it('ignores queued events from a closed workspace stream and accepts the current
   await act(async () => { streams[1].onmessage?.({ data: JSON.stringify(board('b', 'Updated B task', 2)) }) })
   expect(screen.getByTestId('cards')).toHaveTextContent('Updated B task')
 })
+
+it('releases background streams and reloads changes before continuing in the foreground', async () => {
+  let hidden = false
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
+  const streams: Array<{ close: () => void }> = []
+  vi.stubGlobal('EventSource', class {
+    close = vi.fn()
+    constructor() { streams.push(this) }
+  })
+  let revision = 1
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(board(null, `Task ${revision}`, revision))))
+  try {
+    render(<TaskBoardRuntime><Inspector/></TaskBoardRuntime>)
+    await screen.findByText('Task 1')
+    hidden = true
+    fireEvent(document, new Event('visibilitychange'))
+    expect(streams[0].close).toHaveBeenCalledOnce()
+    revision = 2
+    hidden = false
+    fireEvent(document, new Event('visibilitychange'))
+    await screen.findByText('Task 2')
+    expect(streams).toHaveLength(2)
+  } finally {
+    visibility.mockRestore()
+  }
+})

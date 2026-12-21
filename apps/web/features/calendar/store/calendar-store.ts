@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { watchWorkspaceEvents } from '@/lib/workspace-events'
 import {
   calendarStreamUrl,
   getLayers,
@@ -77,38 +78,20 @@ let owners = 0
 let stop: (() => void) | undefined
 
 /** One stream per tab, shared by the page and the reminder runtime. */
-export function startCalendarSync(): () => void {
+export function startCalendarSync(stream = true): () => void {
   if (++owners === 1) {
-    const source =
-      typeof EventSource !== 'undefined'
-        ? new EventSource(calendarStreamUrl(), { withCredentials: true })
-        : null
-    let fallback: ReturnType<typeof setInterval> | undefined
-    const poll = () => {
-      if (!document.hidden) void refreshCalendars()
-    }
-    if (source) {
-      source.onmessage = event => {
+    stop = watchWorkspaceEvents(
+      stream ? calendarStreamUrl() : null,
+      event => {
         try {
           noteCalendarRevision(Number(JSON.parse(event.data).revision) || 0)
         } catch {
-          poll()
+          void refreshCalendars()
         }
-      }
-      source.onerror = () => {
-        fallback ??= setInterval(poll, 15_000)
-      }
-      source.onopen = () => {
-        clearInterval(fallback)
-        fallback = undefined
-      }
-    } else fallback = setInterval(poll, 15_000)
-    window.addEventListener('focus', poll)
-    stop = () => {
-      source?.close()
-      clearInterval(fallback)
-      window.removeEventListener('focus', poll)
-    }
+      },
+      refreshCalendars,
+      15_000,
+    )
   }
   return () => {
     if (--owners === 0) {
