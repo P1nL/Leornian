@@ -35,6 +35,16 @@ LOCATION = {"open", "create"}
 APPROVALS = {"仅此一次": "once", "本次会话允许": "session", "此作品始终允许": "work"}
 
 
+def _confirmed_location(data, scope):
+    selected = scope.get("selected_location")
+    if not selected:
+        raise BusinessError("precondition_failed", "请在本条消息中选择作品。")
+    current = picked_location(data.path or selected["path"], create=data.action == "create")
+    if current != selected:
+        raise BusinessError("stale_version", "所选文件或目录已被替换或修改，请重新核对。")
+    return selected["path"]
+
+
 def _approval(action, access, versions):
     if action.action in LOCATION:
         return action.action, action.path
@@ -254,8 +264,16 @@ class WorkActions:
                 "permission": list(permission) if permission else None,
                 "versions": versions,
             }
+            if permission and data.action == "terminal":
+                from leornian.modules.execution.host_process import terminal_input_version
+
+                scope["terminal_version"] = terminal_input_version(files.root)
             if self.work_id:
                 scope["course"] = self._course(conn, actor)
+            if data.action in LOCATION and data.path:
+                scope["selected_location"] = picked_location(
+                    data.path, create=data.action == "create",
+                )
             return operations.prepare(
                 self.work_id, control.generation, self.session, self.turn, call, data, scope,
             )
@@ -287,19 +305,18 @@ class WorkActions:
                     operations.finish(operation, "declined", result)
                     return row, result
                 lifetime = APPROVALS[answer]
-                if data.action == "open" and not data.path:
-                    selected = scope.get("selected_location")
-                    if not selected or lifetime != "once":
-                        raise BusinessError("precondition_failed", "请在本条消息中选择作品。")
-                    if picked_location(selected["path"]) != selected:
-                        raise BusinessError("stale_version", "所选文件或目录已被替换。")
+                if data.action in LOCATION:
+                    if lifetime != "once":
+                        raise BusinessError("precondition_failed", "打开或创建作品仅支持单次批准。")
+                    _confirmed_location(data, scope)
                 if inputs:
                     scope["input_roots"] = read_only_inputs(inputs)
+                if data.action == "terminal" and not scope.get("terminal_version"):
+                    raise BusinessError("stale_version", "原命令未绑定工程输入，请重新核对。")
                 if lifetime != "once" and data.action not in LOCATION:
-                    generation = control.generation if lifetime == "session" else None
-                    operations.grant(
-                        self.work_id, generation, *permission, inputs=scope.get("input_roots"),
-                    )
+                    if data.action != "terminal":
+                        generation = control.generation if lifetime == "session" else None
+                        operations.grant(self.work_id, generation, *permission)
                     scope["lifetime"] = lifetime
             else:
                 required = _approval(data, control.access, scope["versions"])
@@ -343,12 +360,7 @@ class WorkActions:
                             raise BusinessError(
                                 "precondition_failed", "请在普通对话中打开新作品，或使用作品首页。",
                             )
-                        location = data.path
-                        if data.action == "open" and not location:
-                            selected = scope["selected_location"]
-                            if picked_location(selected["path"]) != selected:
-                                raise BusinessError("stale_version", "所选文件或目录已被替换。")
-                            location = selected["path"]
+                        location = _confirmed_location(data, scope)
                         work = HostWorkflow(self.database, self.settings).open_in(
                             conn, actor, location, create=data.action == "create",
                         )
@@ -406,6 +418,21 @@ class WorkActions:
         with self.database.transaction() as conn:
             root = self._files(conn, self._owner(conn)).root
 
+        def grant_verified_input():
+            # The approval is not reusable until the command's actual input copy matches.
+            scope = row["scope"]
+            with self.database.transaction() as conn:
+                self._files(conn, self._owner(conn))
+                operations = WorkOperations(conn, self.actor_id)
+                current = operations.get(row["id"], lock=True)
+                current["scope"].pop("lifetime", None)
+                if cancelled() or not self._active(conn, current):
+                    raise BusinessError("resume_not_allowed", "协作已取消或授权已改变。")
+                generation = row["generation"] if scope["lifetime"] == "session" else None
+                operations.grant(
+                    self.work_id, generation, *scope["permission"], inputs=scope.get("input_roots"),
+                )
+
         def stopped():
             if cancelled():
                 return True
@@ -428,6 +455,8 @@ class WorkActions:
             timeout=data.timeout, emit=write, cancelled=stopped, timing=timing,
             extra_roots=tuple(Path(path) for path in data.paths),
             approved_inputs=row["scope"].get("input_roots"),
+            approved_version=row["scope"].get("terminal_version"),
+            on_verified=grant_verified_input if row["scope"].get("lifetime") else None,
         )
         return {**output, **result, "timing": timing}
 

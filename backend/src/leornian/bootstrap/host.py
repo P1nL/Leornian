@@ -101,7 +101,7 @@ class HostWorkflow:
     def open_in(self, connection, actor, raw, *, create):
         require_device(self.settings, actor)
         location = canonical_location(raw, create=create)
-        work_id = LocalFiles.register(connection, actor.id, location)
+        work_id = LocalFiles.register(connection, actor.id, location, create=create)
         return open_local_work(connection, actor, work_id, location.name)
 
     def detach(self, token, work_id):

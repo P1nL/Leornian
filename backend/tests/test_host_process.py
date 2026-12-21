@@ -3,7 +3,7 @@ import socket
 
 import pytest
 
-from leornian.modules.execution.host_process import run_host_process
+from leornian.modules.execution.host_process import run_host_process, terminal_input_version
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -39,6 +39,22 @@ class TestHostCommands:
             cancelled=cancelled, extra_roots=extra,
         )
         return result, output
+
+    def test_user_approval_binds_every_visible_input_before_launch(self, tmp_path):
+        folder = tmp_path / "project"
+        folder.mkdir()
+        (folder / "task.ps1").write_text("Get-Content data.txt")
+        file = folder / "data.txt"
+        file.write_text("17")
+        approved = terminal_input_version(folder)
+        file.write_text("23")
+        with pytest.raises(BusinessError, match="工程输入已变化"):
+            run_host_process(
+                folder, "& ./task.ps1", access="work", network=False, timeout=10,
+                approved_version=approved, cancelled=lambda: False,
+                on_verified=lambda: pytest.fail("Unexpected grant after a dependency changed"),
+                emit=lambda *_: pytest.fail("Command started without a matching snapshot"),
+            )
 
     def test_visible_project_and_readonly_mount(self, tmp_path, monkeypatch):
         project = tmp_path / "project"

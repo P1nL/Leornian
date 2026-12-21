@@ -190,21 +190,57 @@ def test_model_context_and_search_exclude_private_configuration(project):
     assert execute(actions, read)["outcome"] == "failed"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer required")
 def test_running_grant_revocation_and_operation_cancellation(project):
     _, _, actions = project
-    row = actions.prepare("terminal", WorkAction(action="terminal", text="Get-Date"))
-    claimed, _ = actions.claim(row["id"], "本次会话允许")
+    command = WorkAction(action="terminal", text="'started'\nStart-Sleep 20", timeout=30)
+    row = actions.prepare("terminal", command)
+
+    def revoke(channel, text):
+        if channel == "stdout" and "started" in text:
+            with actions.database.transaction() as conn:
+                records = WorkOperations(conn, actions.actor_id)
+                grant, = records.grants(actions.work_id, row["generation"])
+                records.revoke(actions.work_id, grant.id)
+
+    result = actions.execute(row["id"], "本次会话允许", revoke, lambda: False)
+    assert result["outcome"] == "cancelled" and "started" in result["stdout"]
     with actions.database.transaction() as connection:
         records = WorkOperations(connection, actions.actor_id)
-        assert actions._active(connection, claimed)
-        grant, = records.grants(actions.work_id, row["generation"])
-        records.revoke(actions.work_id, grant.id)
-        assert not actions._active(connection, claimed)
-        records.finish(claimed["id"], "cancelled", {"outcome": "cancelled"})
+        assert not records.grants(actions.work_id, row["generation"])
     second = actions.prepare("cancel", WorkAction(action="terminal", text="Get-Date"))
     with actions.database.transaction() as connection:
         WorkOperations(connection, actions.actor_id).cancel(second["id"])
     assert execute(actions, second)["status"] == "cancelled"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer required")
+def test_changed_command_inputs_never_execute_or_issue_reusable_grants(project, monkeypatch):
+    from leornian.modules.execution import host_process
+
+    _, path, actions = project
+    script = path / "task.ps1"
+    script.write_text("'before' | Set-Content marker.txt")
+    command = WorkAction(action="terminal", text="& ./task.ps1")
+    pending = actions.prepare("script", command)
+    script.write_text("'after!' | Set-Content marker.txt")
+    result = execute(actions, pending, "此作品始终允许")
+    assert result["outcome"] == "failed" and "工程输入已变化" in result["message"]
+    assert not (path / "marker.txt").exists()
+    with actions.database.transaction(snapshot=True) as conn:
+        records = WorkOperations(conn, actions.actor_id)
+        assert not records.grants(actions.work_id, pending["generation"])
+    confirmed = actions.prepare("changed", command)
+    assert confirmed["scope"]["permission"]
+    (path / ".env").write_text("not an input")
+    assert execute(actions, confirmed, "本次会话允许")["outcome"] == "completed"
+    assert (path / "marker.txt").read_text().strip() == "after!"
+    monkeypatch.setattr(host_process, "terminal_input_version", lambda root: pytest.fail(
+        "an existing grant should reuse the normal single snapshot read",
+    ))
+    reused = actions.prepare("reuse", command)
+    assert not reused["scope"]["permission"]
+    assert execute(actions, reused)["outcome"] == "completed"
 
 
 def test_interrupted_terminal_never_repeats_an_unconfirmed_effect(project):
@@ -425,6 +461,23 @@ def test_picker_binds_a_single_unchanged_location_to_the_pending_message(project
     assert execute(chat, operation, "拒绝")["status"] == "declined"
     with chat.database.transaction() as conn:
         assert Collaboration(conn, chat.actor_id).context(chat.session) is None
+
+
+def test_explicit_locations_do_not_follow_an_object_replaced_while_waiting(project):
+    client, root, actions = project
+    chat = replace(actions, session=uuid4().hex, work_id=None)
+    file = root / "main.py"
+    opened = chat.prepare("open", WorkAction(action="open", path=str(file)))
+    file.write_text("externally changed\n")
+    with pytest.raises(BusinessError, match="重新核对"):
+        execute(chat, opened, "仅此一次")
+    created = chat.prepare("create", WorkAction(action="create", path=str(root / "nested")))
+    old = root.rename(root.parent / "old")
+    root.mkdir()
+    with pytest.raises(BusinessError, match="重新核对"):
+        execute(chat, created, "仅此一次")
+    assert not (root / "nested").exists() and not (old / "nested").exists()
+    assert len(client.get("/v1/works").json()) == 1
 
 
 def test_selective_read_checks_revision_and_reuses_a_small_delta(project, session):

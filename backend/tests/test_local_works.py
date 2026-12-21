@@ -61,6 +61,29 @@ def test_open_reuse_edit_conflict_replay_and_unlink(local_client, tmp_path, work
     assert client.post("/v1/host/open", json={"path": str(root)}).json()["id"] != work_id
 
 
+def test_replaced_project_does_not_inherit_the_original_work(local_client, tmp_path):
+    client = local_client
+    root = tmp_path / "Ledger"
+    create = {"path": str(root), "create": True}
+    work_id = client.post("/v1/host/open", json=create).json()["id"]
+    old = tmp_path / "Previously opened"
+    root.rename(old)
+    assert client.post("/v1/host/open", json=create).status_code == 409
+    assert not root.exists()
+    root.mkdir()
+    (root / "new.txt").write_text("New project")
+    assert client.post("/v1/host/open", json={"path": str(root)}).status_code == 409
+    assert not client.get(f"/v1/host/works/{work_id}/tree").is_success
+    assert client.delete(f"/v1/host/works/{work_id}").status_code == 204
+    reopened = client.post("/v1/host/open", json={"path": str(root)}).json()
+    assert reopened["id"] != work_id
+    assert old.exists() and (root / "new.txt").read_text() == "New project"
+    reserved = root / ".git"
+    refused = client.post("/v1/host/open", json={"path": str(reserved), "create": True})
+    assert refused.status_code == 422
+    assert not reserved.exists()
+
+
 def test_single_file_and_repository_scope(local_client, tmp_path):
     client = local_client
     root = tmp_path / "project"

@@ -97,13 +97,16 @@ def _text(data: bytes) -> str:
 def canonical_location(raw: str, *, create: bool) -> Path:
     location = Path(raw)
     if (not location.is_absolute() or raw.startswith(("//", "\\\\")) or "\x00" in raw
-            or location == Path(location.anchor) or ".." in location.parts):
+            or location == Path(location.anchor) or ".." in location.parts
+            or any(part.lower() in RESERVED for part in location.parts)):
         raise BusinessError("invalid_request", "请选择本机磁盘内的文件或项目目录。")
     if create:
-        try:
-            location.mkdir(exist_ok=False)
-        except FileExistsError:
-            raise BusinessError("stale_version", "该位置已有内容，请打开已有作品。") from None
+        parent = location.parent.resolve(strict=True)
+        if not parent.is_dir() or any(part.lower() in RESERVED for part in parent.parts):
+            raise BusinessError("invalid_request", "请选择普通目录作为作品的上级目录。")
+        if location.exists() or location.is_symlink():
+            raise BusinessError("stale_version", "该位置已有内容，请打开已有作品。")
+        return parent / location.name
     location = location.resolve(strict=True)
     if (not (location.is_file() or location.is_dir()) or location == Path(location.anchor)
             or any(part.lower() in RESERVED for part in location.parts)):
@@ -111,13 +114,18 @@ def canonical_location(raw: str, *, create: bool) -> Path:
     return location
 
 
-def picked_location(raw: str) -> dict:
+def picked_location(raw: str, *, create=False) -> dict:
     """Keep the selected device identity private to the pending local operation."""
     try:
-        path = canonical_location(raw, create=False)
+        path = canonical_location(raw, create=create)
         if private_path(path):
             raise BusinessError("precondition_failed", "请选择用于本次协作的普通文件或目录。")
-        return {"path": str(path), "identity": list(_identity(path))}
+        target = path.parent if create else path
+        info = target.stat()
+        selected = {"path": str(path), "identity": [str(info.st_dev), str(info.st_ino)]}
+        if stat.S_ISREG(info.st_mode):
+            selected["version"] = [info.st_size, info.st_mtime_ns]
+        return selected
     except OSError:
         raise BusinessError("stale_version", "所选位置已变化，请重新选择。") from None
 
@@ -162,17 +170,32 @@ class LocalFiles:
             raise BusinessError("source_not_current", "本地作品已移动或替换，请重新打开。")
 
     @staticmethod
-    def register(connection, actor_id: UUID, location: Path):
+    def register(connection, actor_id: UUID, location: Path, *, create=False):
+        location_key = os.path.normcase(str(location))
+        if create:
+            if connection.execute(
+                "SELECT id FROM execution.local_works WHERE actor_id=%s AND location_key=%s",
+                (actor_id, location_key),
+            ).fetchone():
+                raise BusinessError("stale_version", "原作品已移动，请先解除旧的本地关联。")
+            try:
+                location.mkdir(exist_ok=False)
+            except FileExistsError:
+                raise BusinessError("stale_version", "该位置已有内容，请打开已有作品。") from None
         device, file_id = _identity(location)
         row = connection.execute(
-            "INSERT INTO execution.local_works "
+            "INSERT INTO execution.local_works AS current_work "
             "(id,actor_id,location,location_key,device_id,file_id,is_directory) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (actor_id,location_key) "
-            "DO UPDATE SET device_id=excluded.device_id,file_id=excluded.file_id,"
-            "is_directory=excluded.is_directory RETURNING id",
-            (uuid4(), actor_id, str(location), os.path.normcase(str(location)),
-             device, file_id, location.is_dir()),
+            "DO UPDATE SET location=excluded.location WHERE "
+            "(current_work.device_id,current_work.file_id,current_work.is_directory)="
+            "(excluded.device_id,excluded.file_id,excluded.is_directory) RETURNING id",
+            (uuid4(), actor_id, str(location), location_key, device, file_id, location.is_dir()),
         ).fetchone()
+        if not row:
+            raise BusinessError(
+                "stale_version", "同一位置的作品已被替换，请在原作品中解除本地关联后重新打开。",
+            )
         return row["id"]
 
     @staticmethod

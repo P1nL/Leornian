@@ -7,6 +7,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -49,27 +50,55 @@ def _files(folder: Path, *, blocked: list[str] | None = None):
             yield item
 
 
-def _snapshot(source: Path, destination: Path):
+def _snapshot(source: Path, destination: Path | None, *, bind_version=False):
     versions = {}
+    entries = []
     if (not source.is_absolute() or source.anchor.startswith("\\\\") or
             source == Path(source.anchor) or source.resolve(strict=True) != source or
             not source.is_dir() or not _plain(source) or
             any(_excluded(item) for item in (source, *source.parents) if item.name) or
-            destination.is_relative_to(source)):
+            destination is not None and destination.is_relative_to(source)):
         raise BusinessError("precondition_failed", "请使用已授权的本机项目目录。")
     for item in _files(source):
         relative = item.relative_to(source)
-        copy = destination / relative
+        copy = destination / relative if destination is not None else None
         if item.is_dir():
-            copy.mkdir()
+            if copy:
+                copy.mkdir()
+            if bind_version:
+                entries.append((relative.as_posix() + "/", b""))
             continue
-        with _locked_file(item, write=False) as stream, copy.open("xb") as target:
+        with _locked_file(item, write=False) as stream, (
+            copy.open("xb") if copy else nullcontext()
+        ) as target:
             digest = hashlib.sha256()
             while chunk := stream.read(1024**2):
-                target.write(chunk)
+                if target:
+                    target.write(chunk)
                 digest.update(chunk)
             versions[relative] = digest.digest()
-    return versions
+            if bind_version:
+                entries.append((relative.as_posix(), versions[relative]))
+    if not bind_version:
+        return versions, None
+    # Match exactly what the process will see, including empty folders and renamed inputs.
+    state = hashlib.sha256()
+    for path, digest in sorted(entries):
+        state.update(path.encode("utf-8") + b"\0" + digest)
+    return versions, state.hexdigest()
+
+
+def terminal_input_version(root: Path) -> str:
+    """Bind a pending approval only to the project inputs already accessible to the learner."""
+    if os.name != "nt":
+        raise BusinessError("precondition_failed", "请在支持主机隔离执行的 Windows 客户端运行。")
+    import pywintypes
+
+    try:
+        _, revision = _snapshot(root, None, bind_version=True)
+        return revision
+    except (OSError, pywintypes.error):
+        raise BusinessError("stale_version", "工程输入正在变化，请核对后重新申请。") from None
 
 
 def _locked_file(path: Path, *, write: bool, create: bool = False):
@@ -217,6 +246,8 @@ def run_host_process(
     emit: Callable[[str, str], None], cancelled: Callable[[], bool],
     extra_roots: tuple[Path, ...] = (),
     approved_inputs: dict[str, list[str]] | None = None,
+    approved_version: str | None = None,
+    on_verified: Callable[[], None] | None = None,
     timing: dict | None = None,
 ) -> dict:
     if os.name != "nt":
@@ -247,7 +278,12 @@ def run_host_process(
             if access != "read":
                 windows_process.grant_scratch(work, sid, write=True)
             identity = root.stat()
-            versions = _snapshot(root, work)
+            versions, actual = _snapshot(root, work, bind_version=approved_version is not None)
+            if approved_version is not None:
+                if actual != approved_version:
+                    raise BusinessError("stale_version", "批准期间工程输入已变化，请重新核对命令。")
+                if on_verified:
+                    on_verified()
             dispatching = True
             result = _launch(
                 base, work, command, extra_roots, sid, network, timeout, emit, cancelled, timing,
