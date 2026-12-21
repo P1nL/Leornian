@@ -15,7 +15,8 @@
     "CSharp data access, validation, resilience, messaging, testing and application frameworks",
     "Original author English books, courses, tutorials and project repositories",
     "Chinese original authors, community textbooks, project documentation and attributed translations",
-    "Maintainer-owned replacement URLs, translation-body checks and unavailable-link follow-up"
+    "Maintainer-owned replacement URLs, translation-body checks and unavailable-link follow-up",
+    "C, C++, Rust and Bash references and author-led courses for the local Runner"
   ],
   "policy": {
     "role": "Discovery candidates, not published teaching evidence",
@@ -19315,6 +19316,174 @@
         "final_url": "https://www.selenium.dev/documentation/webdriver/",
         "media_type": "text/html",
         "page_title": "WebDriver | Selenium",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "bash-reference",
+      "title": "Bash Reference Manual",
+      "url": "https://tiswww.case.edu/php/chet/bash/bashref.html",
+      "publisher": "GNU Bash / Chet Ramey",
+      "origin": "official",
+      "languages": ["bash"],
+      "frameworks": [],
+      "forms": ["html", "reference"],
+      "locales": ["en"],
+      "topics": ["shell", "commands", "quoting", "redirection", "pipelines"],
+      "version_scope": "Maintainer's edition; check the shell version for each feature",
+      "verification": {
+        "checked_on": "2026-12-21T06:45:40+00:00",
+        "http_status": 200,
+        "final_url": "https://tiswww.case.edu/php/chet/bash/bashref.html",
+        "media_type": "text/html",
+        "page_title": "Bash Reference Manual",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "bash-missing-semester",
+      "title": "Course Overview + The Shell",
+      "url": "https://missing.csail.mit.edu/2020/course-shell/",
+      "publisher": "MIT Missing Semester",
+      "origin": "third_party",
+      "languages": ["bash"],
+      "frameworks": [],
+      "forms": ["html", "course", "exercise"],
+      "locales": ["en"],
+      "topics": ["shell", "command line", "files", "pipelines"],
+      "version_scope": "2020 course",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:52+00:00",
+        "http_status": 200,
+        "final_url": "https://missing.csail.mit.edu/2020/course-shell/",
+        "media_type": "text/html",
+        "page_title": "Course Overview + The Shell · Missing Semester",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "c-gcc-dialects",
+      "title": "GCC C Dialect Options",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html",
+      "publisher": "GNU Compiler Collection",
+      "origin": "official",
+      "languages": ["c"],
+      "frameworks": ["gcc"],
+      "forms": ["html", "reference"],
+      "locales": ["en"],
+      "topics": ["C language", "standards", "compilation", "extensions"],
+      "version_scope": "Rolling GCC manual; match the compiler and selected dialect",
+      "verification": {
+        "checked_on": "2026-12-21T06:45:24+00:00",
+        "http_status": 200,
+        "final_url": "https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html",
+        "media_type": "text/html",
+        "page_title": "C Dialect Options (Using the GNU Compiler Collection (GCC))",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "c-beej-guide",
+      "title": "Beej's Guide to C Programming",
+      "url": "https://beej.us/guide/bgc/html/split/",
+      "publisher": "Brian Hall",
+      "origin": "third_party",
+      "languages": ["c"],
+      "frameworks": [],
+      "forms": ["html", "book"],
+      "locales": ["en"],
+      "topics": ["C language", "functions", "arrays", "pointers", "memory"],
+      "version_scope": "Online edition",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:52+00:00",
+        "http_status": 200,
+        "final_url": "https://beej.us/guide/bgc/html/split/",
+        "media_type": "text/html",
+        "page_title": "Beej's Guide to C Programming",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "cpp-gcc-dialects",
+      "title": "GCC C++ Dialect Options",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/C_002b_002b-Dialect-Options.html",
+      "publisher": "GNU Compiler Collection",
+      "origin": "official",
+      "languages": ["cpp"],
+      "frameworks": ["gcc"],
+      "forms": ["html", "reference"],
+      "locales": ["en"],
+      "topics": ["C++", "standards", "compilation", "extensions"],
+      "version_scope": "Rolling GCC manual; match the compiler and selected dialect",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:52+00:00",
+        "http_status": 200,
+        "final_url": "https://gcc.gnu.org/onlinedocs/gcc/C_002b_002b-Dialect-Options.html",
+        "media_type": "text/html",
+        "page_title": "C++ Dialect Options (Using the GNU Compiler Collection (GCC))",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "cpp-learncpp",
+      "title": "Learn C++",
+      "url": "https://www.learncpp.com/",
+      "publisher": "LearnCpp",
+      "origin": "third_party",
+      "languages": ["cpp"],
+      "frameworks": [],
+      "forms": ["html", "tutorial", "exercise"],
+      "locales": ["en"],
+      "topics": ["C++", "functions", "classes", "containers", "references"],
+      "version_scope": "Online tutorial; check standard per lesson",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:53+00:00",
+        "http_status": 200,
+        "final_url": "https://www.learncpp.com/",
+        "media_type": "text/html",
+        "page_title": "Learn C++ – Skill up with our free tutorials",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "rust-book",
+      "title": "The Rust Programming Language",
+      "url": "https://doc.rust-lang.org/book/",
+      "publisher": "Rust Project",
+      "origin": "official",
+      "languages": ["rust"],
+      "frameworks": [],
+      "forms": ["html", "book"],
+      "locales": ["en"],
+      "topics": ["ownership", "borrowing", "structs", "traits", "testing"],
+      "version_scope": "Rolling stable edition; check rustc version and edition",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:52+00:00",
+        "http_status": 200,
+        "final_url": "https://doc.rust-lang.org/book/",
+        "media_type": "text/html",
+        "page_title": "The Rust Programming Language - The Rust Programming Language",
+        "status": "reachable"
+      }
+    },
+    {
+      "id": "rust-brown-book",
+      "title": "The Rust Programming Language, Brown University edition",
+      "url": "https://rust-book.cs.brown.edu/",
+      "publisher": "Brown University",
+      "origin": "third_party",
+      "languages": ["rust"],
+      "frameworks": [],
+      "forms": ["html", "book", "interactive"],
+      "locales": ["en"],
+      "topics": ["ownership", "borrowing", "lifetimes", "exercises"],
+      "version_scope": "Interactive university edition",
+      "verification": {
+        "checked_on": "2026-12-21T06:44:53+00:00",
+        "http_status": 200,
+        "final_url": "https://rust-book.cs.brown.edu/",
+        "media_type": "text/html",
+        "page_title": "What's Different About This Book? - The Rust Programming Language",
         "status": "reachable"
       }
     }

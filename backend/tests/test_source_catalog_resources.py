@@ -8,7 +8,11 @@ import pytest
 
 from leornian.modules.execution.environment_recipes import requirements
 from leornian.modules.knowledge.intake_contracts import MaterialDemandInput
-from leornian.modules.knowledge.source_catalog import catalog_resources, official_sources
+from leornian.modules.knowledge.source_catalog import (
+    catalog_resources,
+    official_sources,
+    topic_subjects,
+)
 
 
 def test_catalogue_covers_the_actual_language_and_sql_recipe_matrix():
@@ -25,6 +29,15 @@ def test_catalogue_covers_the_actual_language_and_sql_recipe_matrix():
         assert any(entry["origin"] == "official" for entry in selected)
         assert any(entry["origin"] == "third_party" for entry in selected)
     assert resources
+
+
+def test_native_language_candidates_do_not_confuse_c_cpp_and_csharp():
+    assert catalog_resources("C++") == catalog_resources("cpp")
+    for subject, expected in (
+        ("C 语言指针", ["c"]), ("C++17 模板", ["cpp"]), ("C# 数组", ["csharp"]),
+        ("Rust 和 Bash", ["rust", "bash"]), ("选项 C 正确吗", []),
+    ):
+        assert [item["language"] for item in topic_subjects(subject)] == expected
 
 
 def test_catalogue_records_original_entry_points_and_real_availability_observations():

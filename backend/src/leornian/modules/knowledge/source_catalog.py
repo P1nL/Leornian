@@ -28,16 +28,18 @@ def catalog_languages():
     )
 
 
+def catalog_language(language):
+    key = (language or "").strip().casefold()
+    return {"js": "javascript", "ts": "typescript", "c#": "csharp", "c++": "cpp"}.get(key, key)
+
+
 def catalog_resources(
     language=None, framework=None, *, form=None, locale=None, reachable_only=False, limit=None,
 ):
     """Browse candidates; this does not grant acquisition rights or certify their contents."""
     if limit is not None and limit < 0:
         raise ValueError("A catalogue limit cannot be negative")
-    language_key = (language or "").strip().casefold()
-    language_key = {"js": "javascript", "ts": "typescript", "c#": "csharp"}.get(
-        language_key, language_key,
-    )
+    language_key = catalog_language(language)
     language_keys = (
         {"html", "css"} if language_key in {"html-css", "html/css"} else {language_key}
     )
@@ -81,10 +83,16 @@ def topic_subjects(text):
     """Discover catalogue candidates, without asserting a learner's exact subject."""
     text = text.casefold()
     subjects = []
+    # A standalone option C in prose does not identify the programming language.
+    if text.strip() == "c" or re.search(r"(?<![a-z])c\s*(?:语言|编程|programming\b)", text):
+        subjects.append({
+            "language": "c", "language_version": None, "framework": None, "framework_version": None,
+        })
     for language, names in (
         ("python", ("python",)), ("java", ("java",)),
         ("javascript", ("javascript", "js")), ("typescript", ("typescript", "ts")),
         ("go", ("golang", "go")), ("csharp", ("csharp", "c#")),
+        ("cpp", ("c++", "cpp")), ("rust", ("rust",)), ("bash", ("bash",)),
         ("html", ("html",)), ("css", ("css",)), ("sql", ("sql",)),
     ):
         if any(re.search(r"(?<![a-z])" + re.escape(name) + r"(?![a-z])", text) for name in names):

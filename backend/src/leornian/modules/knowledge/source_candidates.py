@@ -9,6 +9,7 @@ from leornian.modules.knowledge.retrieval import terms
 from leornian.modules.knowledge.source_acquisition import identity
 from leornian.modules.knowledge.source_catalog import (
     ALL_PURPOSES,
+    catalog_language,
     catalog_languages,
     catalog_resources,
     framework_key,
@@ -89,8 +90,7 @@ def ranked_candidates(
     deferred_frameworks=(), active_frameworks=(), preferred_urls=(), node_scope=False,
 ):
     """Rank metadata locally, before any GET, extraction, embedding or paid search."""
-    language = (demand.language or "").casefold()
-    language = {"js": "javascript", "ts": "typescript", "c#": "csharp"}.get(language, language)
+    language = catalog_language(demand.language)
     inferred = {item["language"] for item in topic_subjects(topic)}
     languages = {language} if language else inferred
     if language in {"html-css", "html/css"}:
@@ -266,7 +266,7 @@ class DiscoveredSourceCatalog:
         entry = {
             "id": "discovered:" + identity(url), "title": title, "url": url,
             "publisher": urlsplit(url).hostname, "origin": "third_party",
-            "languages": [demand.language.casefold()] if demand.language else [
+            "languages": [catalog_language(demand.language)] if demand.language else [
                 item["language"] for item in topic_subjects(demand.goal_text or "")
             ],
             "frameworks": observed_frameworks(title, url),
