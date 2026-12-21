@@ -33,6 +33,10 @@ _QUALIFIER = re.compile(
     r"\b(?:only|don.t|do not|without|instead|hint|answer|solution|grade|exercise|homework|"
     r"quiz|debug|error|my code|submission|remember|conflict|finish|end|wrap up)\b", re.I,
 )
+_VERIFIABLE_CLAIM = re.compile(
+    r"[\d`$=<>{}\[\]]|https?://|原文|引用|通过|得分|正确答案|运行|版本|安装|已掌握|"
+    r"\b(?:score|passed|verified|installed|executed|version|mastered)\b", re.I,
+)
 
 
 def choose_node_scope(messages, previous, *, pending_work, preferences):
@@ -103,7 +107,13 @@ def node_review_reason(task, reply, facts, receipts, author_reason):
     if any(entry["name"] not in {"learning_get_context", "read_course_context",
                                  "context_compact"} for entry in receipts):
         return "tool_evidence"
-    if manifest.get("course_literal_guard"):
+    if manifest.get("course_literal_guard") and not (
+        manifest.get("incremental_guidance") and route == "explain"
+        and scope == {"surface": "conversation"} and not documents and not manifest.get("sources")
+        and reply.interaction.type == "none" and reply.pacing.next_step == "can_continue"
+        and not manifest.get("debug_memory") and not manifest.get("debug_observation")
+        and len(reply.text) <= 400 and not _VERIFIABLE_CLAIM.search(reply.text)
+    ):
         return "independent_review"
     if manifest.get("course_verified_turn") and python_literal_facts(
         facts, reply.text, boundaries=manifest.get("course_draft_facts", False),

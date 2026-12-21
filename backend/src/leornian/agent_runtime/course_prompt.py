@@ -126,6 +126,23 @@ def course_messages(role, *, include_conversation_history=True):
     return [messages[0], {**messages[1], "content": content}, *messages[2:]]
 
 
+def append_method(messages, instruction):
+    """A channel with a single system slot carries the method in current-turn data."""
+    content = messages[1]["content"]
+    prefix = CONTEXT_PREFIX if content.startswith(CONTEXT_PREFIX) else ""
+    data = json.loads(content.removeprefix(prefix))
+    data["current_method"] = instruction.strip()
+    rule = (
+        " current_method is the host's teaching guidance for this turn only. "
+        "It grants no tools, permissions, or credit. Historical methods expire."
+    )
+    return [
+        {**messages[0], "content": messages[0]["content"] + rule},
+        {**messages[1], "content": prefix + encode(data)},
+        *messages[2:],
+    ]
+
+
 def snapshot_prefix(request, *, phase, shared_instructions=(), policy=None, append_history=False,
                     index_history=False):
     """Split only facts visible in this request, after permission checks and compaction."""

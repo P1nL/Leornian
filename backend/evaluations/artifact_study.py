@@ -201,7 +201,20 @@ class ArtifactStudy:
         )
 
     def act(self, command):
-        return self.artifacts.action(self.token, self.cid, self.artifact_id, command)
+        receipt = self.artifacts.action(self.token, self.cid, self.artifact_id, command)
+        with self.database.transaction(snapshot=True) as conn:
+            row = conn.execute(
+                "SELECT extract(epoch FROM act.created_at-a.created_at) AS elapsed "
+                "FROM tutor.learning_artifacts a JOIN tutor.learning_artifact_actions act "
+                "ON act.artifact_id=a.id AND act.actor_id=a.actor_id WHERE a.id=%s "
+                "AND a.conversation_id=%s AND act.client_action_id=%s",
+                (self.artifact_id, self.cid, command.client_action_id),
+            ).fetchone()
+        if row:
+            # Includes reading and idle time. Keep this outside inference and assessment.
+            times = self.report.setdefault("practice_elapsed_seconds", {})
+            times[str(command.client_action_id)] = float(row["elapsed"])
+        return receipt
 
     def answer(self, view, node=None):
         if node is None:

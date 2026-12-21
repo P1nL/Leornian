@@ -81,20 +81,24 @@ def test_long_course_separates_planning_and_never_counts_absent_usage_as_zero():
     runs = [
         {"node": None, "calls": [{**first, "phase": None, "stage": "planner.v1"}]},
         {"node": "lists", "calls": [first]},
-        {"node": "lists", "calls": [later, {**first, "tokens": {}, "dispatched_at": None}]},
+        {"node": "lists", "calls": [later, {**first, "tokens": {}, "dispatched_at": None,
+                                             "status": "not_sent"}]},
     ]
     result = summarize(runs)
     assert result["teaching"] == {
         "calls": 2, "input": 100, "peak_input": 90, "cached_input": 80,
         "uncached_input": 20, "output": 10, "cache_percent": 80,
+        "unknown": 0, "not_sent": 1, "estimated_costs": None,
+        "model_seconds": None, "tool_seconds": None,
     }
     assert result["overall"]["cache_percent"] == 72.73
     assert result["first_teaching_turn"]["cache_percent"] == 0
     assert result["later_teaching_turns"]["cache_percent"] == 88.89
-    runs[-1]["calls"].append({**later, "phase": "review", "tokens": {}})
+    runs[-1]["calls"].append({**later, "phase": "review", "tokens": {}, "status": "unknown"})
     result = summarize(runs)
     assert result["overall"]["calls"] == 4 and result["overall"]["cache_percent"] is None
     assert result["overall"]["peak_input"] is None
+    assert result["overall"]["unknown"] == 1
     assert result["phases"]["author"]["cache_percent"] == 80
     runs.append({"node": "next", "resumed": True,
                  "calls": [later, {**first, "phase": "handoff_repair"}]})

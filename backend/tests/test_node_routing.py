@@ -366,3 +366,12 @@ def test_host_requires_review_even_with_a_routine_reply_and_no_request():
     task["context_manifest"]["course_verified_turn"] = True
     assert node_review_reason(task, example, evidence, [], None) == "literal_facts"
     assert node_review_reason(task, candidate, evidence, [], None) is None
+    task["context_manifest"].update(
+        course_literal_guard=True, turn_scope={"surface": "conversation"},
+    )
+    assert node_review_reason(task, candidate, evidence, [], None) == "independent_review"
+    task["context_manifest"]["incremental_guidance"] = True
+    assert node_review_reason(task, candidate, evidence, [], None) is None
+    assert node_review_reason(task, example, evidence, [], None) == "independent_review"
+    task["context_manifest"]["sources"] = ["textbook"]
+    assert node_review_reason(task, candidate, evidence, [], None) == "independent_review"

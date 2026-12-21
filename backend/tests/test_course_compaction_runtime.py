@@ -131,6 +131,7 @@ def inline_scene(node_scene, session, request):
 
 def test_inline_demo_instructions_follow_the_current_request(inline_scene, session):
     client, _, focus, _, tutor, settings = inline_scene
+    author_prefix = None
     for text, expected in (("请用滑块交互演示字符串切片", True), ("请只用一句话解释索引", False)):
         accepted = say(inline_scene, text)
         response_text = "取左边界到右边界之前的字符。"
@@ -149,8 +150,13 @@ def test_inline_demo_instructions_follow_the_current_request(inline_scene, sessi
 
         gateway, sent = hosted(settings, author)
         assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
-        assert ("fenced leornian-ui" in sent[0]["messages"][0]["content"]) is expected
-        audited = [wire["messages"][0]["content"] for wire in sent
+        current = sent[0]["messages"][0]["content"]
+        assert "fenced leornian-ui" not in current
+        if author_prefix is not None:
+            assert current == author_prefix
+        author_prefix = current
+        assert ("fenced leornian-ui" in course_payload(sent[0])["current_method"]) is expected
+        audited = [course_payload(wire)["current_method"] for wire in sent
                    if "Independently review" in wire["messages"][0]["content"]]
         assert any("Python index highlighting" in prompt for prompt in audited) is expected
     plan = next(course for course in client.get("/v1/course-progress").json()
@@ -187,7 +193,9 @@ def test_focused_history_rejects_false_continuity_without_skipping_review(inline
             draft = payload["candidate"]
             if not settings.course_focused_review:
                 assert isinstance(draft, dict) and draft["text"] == answer
-                assert "No host installs" in payload["execution_environment_checks"]
+                checks = payload["execution_environment_checks"]
+                assert "Host guidance fits professional projects" in checks
+                assert "Require isolated execution for untrusted code and formal checks" in checks
             else:
                 assert json.loads(draft)["text"] == answer
             result = {"checks": [

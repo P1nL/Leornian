@@ -48,6 +48,7 @@ from leornian.agent_runtime.course_prompt import (
     STABLE_REVIEW_LAYOUT,
     VERIFIED_TURN_LAYOUT,
     PublishedHistoryPrefix,
+    append_method,
     course_messages,
     dialogue_prefix,
     snapshot_prefix,
@@ -281,6 +282,9 @@ class AgentLoop:
                                 *messages[:2], {"role": "system", "content": instruction},
                                 *messages[2:],
                             ]
+                        elif (node_layout and role.context_manifest.get("incremental_guidance")
+                              and role.context_manifest.get("course_phase") in HISTORY_PHASES):
+                            messages = append_method(messages, instruction)
                         else:
                             system = dict(messages[0])
                             system["content"] += instruction

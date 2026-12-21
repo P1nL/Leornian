@@ -330,7 +330,9 @@ def test_demo_switch_carries_the_exact_answered_question_to_both_roles(database,
         assert instruction["role"] == "system"
         assert "observations.previous_practice.question" in instruction["content"]
     else:
-        assert "observations.previous_practice.question" in wires[start]["instructions"]
+        assert wires[0]["instructions"] == wires[start]["instructions"]
+        current_method = course_payload(wires[start])["current_method"]
+        assert "observations.previous_practice.question" in current_method
         assert all(item.get("role") != "system" for item in wires[start]["input"])
     assert wires[0]["tools"] == wires[start]["tools"]
     feedback = wires[len(result["runs"][0]["calls"])]

@@ -1089,6 +1089,7 @@ class TutorWorkflow:
                     if claim_scope:
                         manifest["course_claim_scope"] = True
                     if literal_guard:
+                        manifest["incremental_guidance"] = True
                         manifest["course_literal_guard"] = True
                         manifest["course_shared_sources"] = True
                         manifest["course_inline_handoff"] = True

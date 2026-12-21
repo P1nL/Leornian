@@ -36,7 +36,7 @@ from leornian.agent_runtime.course_prompt import (
 )
 from leornian.agent_runtime.gateway import ChatCompletionsGateway
 from leornian.agent_runtime.loop import AgentLoop
-from leornian.agent_runtime.usage_view import receipt_tokens
+from leornian.agent_runtime.usage_view import receipt_cost, receipt_tokens
 from leornian.bootstrap.services import GoalWorkflow
 from leornian.bootstrap.teaching_sessions import TeachingSessionWorkflow
 from leornian.bootstrap.tutor import TutorWorkflow
@@ -115,6 +115,10 @@ def calls_for(database, run_id):
         rows = conn.execute(
             "SELECT c.id,c.step,c.status,c.http_status,c.usage,c.model_timing,c.dispatched_at, "
             "c.request->>'model' AS model,(c.request->>'max_tokens')::integer AS max_tokens, "
+            "c.policy_snapshot->'token_rates' AS token_rates, "
+            "(SELECT CASE WHEN count(*)=count(duration_ms) THEN coalesce(sum(duration_ms),0) "
+            "END FROM runtime.tool_invocations t "
+            "WHERE t.external_call_id=c.id) AS tool_ms, "
             "c.policy_snapshot->>'capability_source' AS capacity_source, "
             "c.policy_snapshot->>'stage' AS stage,c.context_manifest->>'course_phase' AS phase, "
             "c.context_manifest->>'review_tier' AS review_tier, "
@@ -136,6 +140,9 @@ def calls_for(database, run_id):
     for row in rows:
         row["tokens"] = receipt_tokens(row.pop("usage"))
         tokens = row["tokens"]
+        cost = receipt_cost(row, tokens)
+        row.pop("token_rates")
+        row["estimated_cost"] = cost.model_dump() if cost else None
         if ({"input", "cached_input"} <= tokens.keys()
                 and tokens["cached_input"] <= tokens["input"]):
             tokens["uncached_input"] = tokens["input"] - tokens["cached_input"]
@@ -147,7 +154,21 @@ def usage(calls):
     tokens = [call["tokens"] for call in sent]
     totals = {key: sum(frame[key] for frame in tokens) if all(key in frame for frame in tokens)
               else None for key in ("input", "cached_input", "uncached_input", "output")}
+    estimates = [call.get("estimated_cost") for call in sent]
+    costs = None
+    if estimates and all(estimates):
+        costs = {}
+        for estimate in estimates:
+            currency = estimate["currency"]
+            costs[currency] = costs.get(currency, 0) + estimate["amount"]
+    waits = [(call.get("model_timing") or {}).get("duration_seconds") for call in sent]
     return {"calls": len(sent), **totals,
+            "not_sent": sum(call.get("status") == "not_sent" for call in calls),
+            "unknown": sum(call.get("status") == "unknown" for call in calls),
+            "estimated_costs": costs,
+            "model_seconds": round(sum(waits), 3) if all(w is not None for w in waits) else None,
+            "tool_seconds": sum(call["tool_ms"] for call in sent) / 1000
+            if all(call.get("tool_ms") is not None for call in sent) else None,
             "peak_input": max((frame["input"] for frame in tokens), default=None)
             if totals["input"] is not None else None,
             "cache_percent": (round(100 * totals["cached_input"] / totals["input"], 2)
@@ -259,7 +280,6 @@ def run_course(settings, script, report, save):
     sessions = TeachingSessionWorkflow(database)
     gateway = ChatCompletionsGateway(settings)
     gateway.require_ready()
-    loop = AgentLoop(tutor, gateway)
     learner = goals.create_session("Synthetic long-course learner")
     title = script.get("title", "Python 短程序阅读与排错")
     job = goals.submit(learner.token, str(uuid4()), GoalInput(
@@ -283,7 +303,8 @@ def run_course(settings, script, report, save):
         save()
         handoff = entry["node"] is None and report.get("discussion")
         while True:
-            loop.run(accepted.run_id)
+            with database.batch() as batch:
+                AgentLoop(TutorWorkflow(batch, settings), gateway).run(accepted.run_id)
             run = tutor.get(learner.token, accepted.run_id)
             task = tutor.delivery_task(learner.token, accepted.delivery_task_id)
             entry.update(status=run.status, delivery=task.status, error=run.error_code,
@@ -570,7 +591,18 @@ def verify_history(conn, report, expected_layout=None, *, sample_turns=None):
     ), None)
     if expected_layout is None:
         expected_layout = detected_layout
-    expected_calls = {(run["run"], phase) for run in teaching for phase in roles}
+    direct = {str(row["run_id"]) for row in conn.execute(
+        "SELECT d.run_id FROM tutor.delivery_tasks d "
+        "JOIN runtime.runs r ON r.id=d.run_id "
+        "JOIN runtime.external_calls c ON c.id=d.candidate_call_id AND c.run_id=r.id "
+        "WHERE r.scope_id=%s AND d.kind='teaching' AND d.status='accepted' "
+        "AND d.phase='author' AND d.revision=1 AND c.status='result_recorded' "
+        "AND d.candidate_input->'review_routing'='{\"mode\":\"direct\",\"reason\":null}'::jsonb "
+        "AND NOT EXISTS (SELECT 1 FROM tutor.delivery_checks k WHERE k.task_id=d.id)",
+        (report["conversation"],),
+    ).fetchall()}
+    expected_calls = {(run["run"], phase) for run in teaching for phase in roles
+                      if phase != "review" or run["run"] not in direct}
     actual_calls = {(str(call["run_id"]), call["context_manifest"]["course_phase"])
                     for call in primary}
     previous, seen, errors, boundaries, sources = {}, {}, [], [], []
@@ -644,7 +676,7 @@ def verify_history(conn, report, expected_layout=None, *, sample_turns=None):
         totals, prior = roles[phase], previous.get(phase)
         if prior is None:
             totals["first_empty"] = not current["records"] and current["cut"] == 0
-            if not totals["first_empty"]:
+            if not totals["first_empty"] and run == teaching[0]:
                 errors.append({**detail, "reason": "first_history_is_not_empty"})
         else:
             removed = current["cut"] - prior["cut"]
@@ -659,6 +691,7 @@ def verify_history(conn, report, expected_layout=None, *, sample_turns=None):
         totals["checked"] += 1
     return {
         "status": "failed" if errors else "passed",
+        "direct_turns": len(direct),
         "scope": "sample" if sample_turns is not None else "course",
         "expected_layout": expected_layout, "detected_layout": detected_layout,
         "scripted_turns": len(speeches), "checked_calls": checked_calls,
