@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_automatic_supply import automatic_request, child, finish_version
 from test_concept_gates import gate_setup as gate_setup
-from test_item_supply import blind, document, finish, review, run_model, stages
+from test_item_supply import authored_reply, blind, document, finish, review, run_model, stages
 from test_item_supply import supply_setup as supply_setup
 from test_python_execution import code_document, owned_claim, program
 from test_supply_evaluation import finish_supply, need_supply
@@ -258,6 +258,8 @@ def test_restarted_coordinator_consumes_only_a_complete_late_receipt_not_unknown
     assert tutor.dispatch(lease, call.id)
     tutor.block_unknown(lease)
     assert AutomaticSupply(database, settings).advance(accepted.pack_id) == 0
+    task = json.loads(role.messages[1]["content"])["author_task"]
+    late_reply = authored_reply(document(source), task)
     tutor.record(
         call.id,
         Receipt(
@@ -268,7 +270,7 @@ def test_restarted_coordinator_consumes_only_a_complete_late_receipt_not_unknown
                         {
                             "message": {
                                 "role": "assistant",
-                                "content": json.dumps(document(source)),
+                                "content": json.dumps(late_reply),
                             },
                             "finish_reason": "stop",
                         }
@@ -323,6 +325,7 @@ def test_failed_transfer_quality_creates_a_new_version_then_completes_delivery(
     assert automatic.advance(demand.pack.id) == 1
     successor = child(database, demand.pack.id)
     assert successor["transfer_feedback_id"] == transfer.id
+    assert successor["author_scope"]["slots"] == ["practice_1", "practice_2"]
     summary = supply.get(session.token, successor["id"])
     from types import SimpleNamespace
 
@@ -331,6 +334,7 @@ def test_failed_transfer_quality_creates_a_new_version_then_completes_delivery(
         gate_setup[2],
         SimpleNamespace(pack_id=successor["id"], run_id=summary.pending_run_id),
         "Redesigned successor",
+        write_slots=successor["author_scope"]["slots"],
     )
     automatic.advance(successor["id"])
     automatic.advance(successor["id"])

@@ -33,9 +33,10 @@ def automatic_request(session, setup, **overrides):
     )
 
 
-def finish_version(database, setup, accepted, label, *, failed_role=None):
+def finish_version(database, setup, accepted, label, *, failed_role=None, write_slots=SLOTS):
     _, tutor, settings, _, source = setup
     value = document(source)
+    value["items"] = [item for item in value["items"] if item["slot"] in write_slots]
     for item in value["items"]:
         item["prompt"] = label + ": " + item["prompt"]
     run_model(tutor, settings, accepted.run_id, value)
