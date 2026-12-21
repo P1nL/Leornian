@@ -5,6 +5,12 @@ use std::process::Command;
 use std::sync::Mutex;
 use tauri::Manager;
 
+enum Workspace {
+    Detached,
+    Attached,
+    Closed,
+}
+
 fn hidden(command: &mut Command) {
     #[cfg(windows)]
     {
@@ -75,10 +81,13 @@ async fn local_services(
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || match action.as_str() {
         "start" => {
-            let state = app.state::<Mutex<bool>>();
-            let mut attached = state.lock().map_err(|e| e.to_string())?;
+            let state = app.state::<Mutex<Workspace>>();
+            let mut workspace = state.lock().map_err(|e| e.to_string())?;
+            if matches!(*workspace, Workspace::Closed) {
+                return Err("工作区窗口已关闭。".to_owned());
+            }
             let result = run_services(&app, "start")?;
-            *attached = true;
+            *workspace = Workspace::Attached;
             Ok(result)
         }
         "status" | "prepare_runner" | "enable_wsl" => run_services(&app, &action),
@@ -102,17 +111,31 @@ async fn choose_local_work(directory: bool) -> Result<Option<PathBuf>, String> {
     .map_err(|e| e.to_string())
 }
 
+fn release_workspace(app: &tauri::AppHandle) {
+    let state = app.state::<Mutex<Workspace>>();
+    let Ok(mut workspace) = state.lock() else {
+        return;
+    };
+    if matches!(*workspace, Workspace::Attached) && run_services(app, "release").is_err() {
+        // Keep the attachment for the final exit callback.
+        return;
+    }
+    *workspace = Workspace::Closed;
+}
+
 fn main() {
     tauri::Builder::default()
-        .manage(Mutex::new(false))
+        .manage(Mutex::new(Workspace::Detached))
         .invoke_handler(tauri::generate_handler![local_services, choose_local_work])
         .build(tauri::generate_context!())
         .expect("Leornian desktop failed to start")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if app.state::<Mutex<bool>>().lock().is_ok_and(|value| *value) {
-                    let _ = run_services(app, "release");
-                }
-            }
+        .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } if label == "main" => release_workspace(app),
+            tauri::RunEvent::Exit => release_workspace(app),
+            _ => {}
         });
 }
