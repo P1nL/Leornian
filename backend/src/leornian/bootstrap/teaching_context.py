@@ -459,7 +459,7 @@ class TeachingContext:
                         "course_review_context", "course_session_prefix", "course_compact_session",
                         "course_session_references", "course_node_references",
                         "course_adaptive_tools", "course_stable_review", "course_activity_focus",
-                        "course_activity_prefix", "incremental_guidance",
+                        "course_activity_prefix", "incremental_guidance", "course_staged_reads",
                         "debug_observation_v1", "debug_context_v1", "debug_admission_v1"):
                 if task["context_manifest"].get(key):
                     manifest[key] = True

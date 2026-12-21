@@ -512,6 +512,7 @@ def author_role(role, task):
                 reply_envelope=bool(manifest.get("course_reply_envelope")),
                 activity_focus=bool(manifest.get("course_activity_focus")),
                 skill=bool(manifest.get("teaching_skill")),
+                compact=bool(manifest.get("course_staged_reads")),
             )
             if manifest.get("course_adaptive_tools"):
                 messages[0]["content"] += (
@@ -523,7 +524,16 @@ def author_role(role, task):
                 scope, messages[0]["content"], v2=scoped_v2,
                 published_history=published_text,
             )
-        if manifest.get("debug_admission_v1"):
+        if manifest.get("course_staged_reads"):
+            messages[0]["content"] += (
+                " Follow debug_preference_effects. Only a recorded standing_change justifies "
+                "saying a future default was saved. If requested but not saved, say so. "
+                "known_defaults are pre-existing settings. Only source=default applies them; "
+                "request/once are temporary and situation is your judgment. An observation is "
+                "not a setting. Never invent a setting or confirmation step. Explain in plain "
+                "language without private field names."
+            )
+        elif manifest.get("debug_admission_v1"):
             messages[0]["content"] += (
                 " When supplied, debug_preference_effects gives the host's actual outcome. "
                 "standing_change=null means no future setting will be saved in this turn; "

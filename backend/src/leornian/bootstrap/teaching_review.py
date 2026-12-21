@@ -1359,6 +1359,29 @@ def review_role(task):
         and not (conflict or findings or feedback or task["issues"])
         and not inputs.get("selected_artifact") and not inputs.get("undelivered_private_hints")
     )
+    if focused_text and task["context_manifest"].get("course_staged_reads") and scoped:
+        payload["scope_decision_rule"] = (
+            "For each request_alignment correction, quote CURRENT learner_messages exactly "
+            "in evidence_ref. Target turn_scope only if the selected behavior contradicts "
+            "the current request, which overrides saved defaults. Quiet delivers a hint or "
+            "acknowledgement; conversation can show a worked example. A concept question "
+            "need not continue debugging. For correct scope but excess length, an extra "
+            "exercise or disclosure, target candidate.text and preserve the help level. "
+            "hint_only leaves the fix open; clarify asks which option, without solving. "
+            "Use finish_alignment for a handoff mismatch alone."
+        )
+        if scope_correction:
+            payload["scope_decision_rule"] += (
+                " For a scope error include scope_correction with surface, help_mode, "
+                "practice_choice and finish_node. Change the behavior, not just its label."
+            )
+        payload["debug_preference_claim_checks"] = (
+            "Use debug_preference_effects: standing_change=null means nothing saved. Only "
+            "source=default means an existing preference applied; request/once are temporary, "
+            "situation is tutor judgment. Check previous settings against known_defaults. "
+            "Reject invented flows or exposed private fields. Report false claims under "
+            "claim_boundaries."
+        )
     return RoleSpec(
         policy_version="delivery_review.v1",
         allowed_tools=(),

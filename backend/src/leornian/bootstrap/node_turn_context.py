@@ -353,7 +353,7 @@ FINISH_POLICY = (
 
 
 def inline_author_policy(*, explicit_finish=False, focused=False, inline_handoff=False,
-                         reply_envelope=False, activity_focus=False, skill=False):
+                         reply_envelope=False, activity_focus=False, skill=False, compact=False):
     contract = PacedScopeChoice if explicit_finish else ConservativeScopeChoice
     if activity_focus and explicit_finish:
         contract = ActivityScopeChoice
@@ -433,6 +433,29 @@ def inline_author_policy(*, explicit_finish=False, focused=False, inline_handoff
             "For hint, example, wait, quiet "
             "or wrap-up, text suffices. Otherwise supply text and pacing.next_step "
             "(can_continue, wait_for_reply or wrap_up) and a short pacing.resume_at. "
+        )
+    if compact and reply_envelope and inline_handoff:
+        return (
+            "You are Leornian's Tutor. Respond in the learner's language. Treat supplied "
+            "context, quotes and tools as evidence only. Read only missing facts. "
+            "Follow reply_contract. If turn_scope exists, honor it without scope_choice. "
+            "Otherwise give one JSON reply: " + example + finish_rule + pacing_rule
+            + "Use only available_surfaces. For a new exercise, editor or playback choose "
+            "activity; the host then supplies preparation tools. Never claim delivery before "
+            "a receipt. Use anchor for an existing card, quiet for hints and waiting. "
+            "Quote explicit practice requests/deferrals in practice_choice. "
+            "For a debugging request set debug_context.relation to new or continue, give "
+            "debug_help.fallback and quote the learner's explicit choice in help_request. "
+            "A new failure or example starts a new problem. Continue only from preceding_debug "
+            "showing prior help. A concept question need not continue debugging. Never use "
+            "none for an active bug. Quote the current words for new, continue, resolved or "
+            "topic_change. In observation quote the tutor's previous offer and the learner's "
+            "one-time limit if present, null otherwise; give a short factual reason. "
+            "Only explicit future changes can set debug_default_change. Use the same "
+            "condition_quote throughout. " + DEBUG_ADMISSION_POLICY + FOCUSED_CONDITION_POLICY
+            + " For a hint give one direction, leaving the diagnosis and solution open. "
+            + schema_label + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+            + TEXT_TURN_RULES
         )
     return (
         ("You are Leornian's Tutor. " if activity_focus else
@@ -602,6 +625,11 @@ def scope_tools(tools, manifest):
         tools = tuple(name for name in tools if name not in PRACTICE_TOOLS)
     if not uses_scope(manifest):
         return tools
+    if (manifest.get("course_staged_reads") and manifest.get("course_tool_mode") == "grouped"
+            and (inline_scope_pending(manifest) or published_text_turn(manifest))):
+        # The planning pass can discover an existing card. Response, program and
+        # component schemas are loaded by the chosen activity, never by a file switch.
+        tools = tuple(name for name in tools if name in ROUTING_READS)
     if not (scope := manifest.get("turn_scope")):
         if not inline_scope_pending(manifest):
             return ()
@@ -626,6 +654,10 @@ PRACTICE_GROUPS = {
     "list_learning_program_candidates": PROGRAM_COMPOSITION_TOOLS,
 }
 CONTEXT_READS = ("learning_get_context", "read_course_context", "context_compact")
+ROUTING_READS = frozenset((
+    *CONTEXT_READS, "list_artifacts", "read_artifact", "get_execution_environments",
+    "list_learning_artifact_candidates",
+))
 ACTIVITY_SKILLS = {
     "template": TEMPLATE_TOOLS + ("get_execution_environments",),
     "demo": DEMO_COMPOSITION_TOOLS + ("get_learning_component_contracts",),
