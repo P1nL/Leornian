@@ -234,34 +234,44 @@ export function LocationSettings({ scope }: { scope: string }) {
 }
 
 export function MaterialNoticeBridge() {
-  const seen = useRef(new Set<string>());
+  return <><div id="leornian-course-parking" hidden /><Suspense><CourseScope /></Suspense></>;
+}
+
+function CourseScope() {
+  const scope = useActiveWorkspaceId();
+  useLayoutEffect(() => resetCourseScope(scope), [scope]);
   useEffect(() => {
     const controller = new AbortController();
+    const seen = new Set<string>();
     let reading = false;
+    let connected = Boolean(knownCourseHost(scope)?.actor);
     async function check() {
       if (reading || document.visibilityState !== "visible") return;
       reading = true;
       try {
-        const r = await fetch("/leornian/v1/notifications?limit=20", {
+        if (!connected) {
+          const host = knownCourseHost(scope);
+          if (host?.connecting) {
+            await host.connecting;
+          } else {
+            // An inbox check may reuse an existing device identity, never create one.
+            const session = await fetch("/leornian/session?existing=1", {
+              method: "POST",
+              signal: controller.signal,
+            });
+            if (!session.ok) return;
+          }
+          connected = true;
+        }
+        const inbox = await fetch("/leornian/v1/notifications?limit=20", {
           signal: controller.signal,
           cache: "no-store",
         });
-        let inbox = r;
-        if (r.status === 401) {
-          const session = await fetch("/leornian/session?existing=1", {
-            method: "POST",
-            signal: controller.signal,
-          });
-          if (!session.ok) return;
-          inbox = await fetch("/leornian/v1/notifications?limit=20", {
-            signal: controller.signal,
-            cache: "no-store",
-          });
-        }
+        if (inbox.status === 401) connected = false;
         if (!inbox.ok) return;
         const rows: Alert[] = await inbox.json();
-        const fresh = rows.filter((n) => n.state === "unread" && !seen.current.has(n.id));
-        for (const n of fresh) seen.current.add(n.id);
+        const fresh = rows.filter((n) => n.state === "unread" && !seen.has(n.id));
+        for (const n of fresh) seen.add(n.id);
         if (fresh.length)
           notify(`有 ${fresh.length} 条教材更新可查看。`, {
             durationMs: 9000,
@@ -281,12 +291,6 @@ export function MaterialNoticeBridge() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
-  return <><div id="leornian-course-parking" hidden /><Suspense><CourseScope /></Suspense></>;
-}
-
-function CourseScope() {
-  const scope = useActiveWorkspaceId();
-  useLayoutEffect(() => resetCourseScope(scope), [scope]);
+  }, [scope]);
   return null;
 }
