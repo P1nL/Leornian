@@ -132,10 +132,11 @@ def test_tools_recover_bad_arguments_dedupe_commands_and_deliver_after_parent(
         session.token, conversation.id, str(uuid4()), TurnInput(text="Make loop notes.")
     )
     sent, tool_results = [], []
+    rejected_actor = str(uuid4())
     sequence = [
         (
             "request_teaching_artifact",
-            {"command_key": "loop-notes", "instruction": "Make notes", "actor_id": str(uuid4())},
+            {"command_key": "loop-notes", "instruction": "Make notes", "actor_id": rejected_actor},
         ),
         ("request_teaching_artifact", "{"),
         ("request_teaching_artifact", {"command_key": "loop-notes", "instruction": "Make notes"}),
@@ -177,7 +178,10 @@ def test_tools_recover_bad_arguments_dedupe_commands_and_deliver_after_parent(
         for turn in page.turns
     )
     public = json.dumps(snapshot.model_dump(mode="json"))
-    assert "arguments" not in public and "response_body" not in public
+    # The two rejected calls expose their status code, never the submitted arguments.
+    assert public.count("`invalid_arguments`") == 2
+    assert "arguments" not in public.replace("`invalid_arguments`", "")
+    assert rejected_actor not in public and "response_body" not in public
 
 
 def test_artifacts_checked_repeatedly_append_versions_and_keep_old_content(managed, session):

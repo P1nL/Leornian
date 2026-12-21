@@ -150,24 +150,27 @@ def test_opening_workspace_reads_suggestions_without_inference(saved_provider, m
     def unexpected(*args, **kwargs):
         pytest.fail("Navigation initiated model generation")
 
-    asyncio.run(seed())
     monkeypatch.setattr(suggestions, "_schedule_probe", unexpected)
+    monkeypatch.setattr("leornian.entrypoints.workspace_suggestions.request_starter", unexpected)
     monkeypatch.setattr(chat_hints, "_call_llm", unexpected)
-    starters = client.get("/api/dashboard/suggestions")
-    assert starters.status_code == 200 and starters.json()["stale"] is False
-    hint = client.get(f"/api/sessions/{sid}/ask-hint")
-    assert hint.status_code == 200 and hint.json()["hint"]
     monkeypatch.setattr(reading_hints, "_call_llm", unexpected)
     monkeypatch.setattr(mastery_hints, "_generate", unexpected)
-    monkeypatch.setattr(reading_hints, "_response_language", lambda: "zh")
-    reading = "/api/reading/workspaces/book/ask-hint?selection=fragment"
-    mastery = "/api/mastery-paths/topics/iteration/ask-hint"
-    assert client.get(reading).json()["hint"] == "这段话的依据是什么？"
-    assert client.get(mastery).json()["hint"] == "可以换个例子解释吗？"
-    monkeypatch.setattr(reading_hints, "_response_language", lambda: "en")
-    assert client.get(reading).json()["hint"] == "What supports this passage?"
-    save_starter_settings({"ask_hint_enabled": False})
-    assert client.get(reading).json()["hint"] == client.get(mastery).json()["hint"] == ""
+    # The session store, requests and background services share one application loop.
+    with client:
+        client.portal.call(seed)
+        starters = client.get("/api/dashboard/suggestions")
+        assert starters.status_code == 200 and starters.json()["stale"] is False
+        hint = client.get(f"/api/sessions/{sid}/ask-hint")
+        assert hint.status_code == 200 and hint.json()["hint"]
+        monkeypatch.setattr(reading_hints, "_response_language", lambda: "zh")
+        reading = "/api/reading/workspaces/book/ask-hint?selection=fragment"
+        mastery = "/api/mastery-paths/topics/iteration/ask-hint"
+        assert client.get(reading).json()["hint"] == "这段话的依据是什么？"
+        assert client.get(mastery).json()["hint"] == "可以换个例子解释吗？"
+        monkeypatch.setattr(reading_hints, "_response_language", lambda: "en")
+        assert client.get(reading).json()["hint"] == "What supports this passage?"
+        save_starter_settings({"ask_hint_enabled": False})
+        assert client.get(reading).json()["hint"] == client.get(mastery).json()["hint"] == ""
 
 
 def test_starter_refresh_only_uses_owned_titles_and_preserves_unknown(
