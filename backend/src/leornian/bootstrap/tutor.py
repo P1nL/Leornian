@@ -208,7 +208,7 @@ class TutorWorkflow:
             )
         cls._event(connection, row, status, code)
 
-    def _current(self, connection, lease: Lease) -> dict | None:
+    def _current(self, connection, lease: Lease, *, local_read=False) -> dict | None:
         row = Runs(connection).lock(lease.run_id)
         if (
             not row
@@ -232,6 +232,10 @@ class TutorWorkflow:
         except BusinessError:
             self._finish(connection, row, "failed", "unauthorized")
             return None
+        # Reads between role construction and preparation stay inside the loop.
+        # Preparation, dispatch, visible events and delivery recheck the bound evidence.
+        if local_read and delivery and delivery["kind"] == "teaching":
+            return row
         if row["context_refs"]:
             conversation = Tutor(PgTutorStore(connection)).get(actor, row["scope_id"])
             try:
@@ -383,7 +387,9 @@ class TutorWorkflow:
                         actor, memory_conversation.goal_id, "teaching",
                         [memory_turn.selected_passage],
                     )
-                _, current_manifest = TeachingContext.build(
+                # Only plan and material bindings are needed here. Revalidate the
+                # exact frozen memory below, without compiling a new teaching history.
+                _, current_manifest, _ = TeachingContext.bound_context(
                     connection,
                     actor,
                     memory_conversation,
@@ -400,8 +406,6 @@ class TutorWorkflow:
                         and (delivery["phase"] == "review" or not
                              delivery["context_manifest"].get("awaiting_route_materials"))
                     ),
-                    teaching_branch_id=memory_turn.teaching_branch_id,
-                    memory_before_turn_id=memory_turn.id,
                 )
                 if delivery["author_messages"] and (
                     current_manifest["plan_binding"]
@@ -1911,12 +1915,12 @@ class TutorWorkflow:
 
     def latest(self, lease: Lease) -> StoredCall | None:
         with self.database.transaction() as connection:
-            row = self._current(connection, lease)
+            row = self._current(connection, lease, local_read=True)
             return Runs(connection).latest(lease.run_id) if row else None
 
     def previous_course_journal(self, lease, endpoint, manifest, turn_id, phase):
         with self.database.transaction() as connection:
-            row = self._current(connection, lease)
+            row = self._current(connection, lease, local_read=True)
             if row:
                 return Runs(connection).previous_course_journal(
                     row, turn_id, phase, endpoint, manifest,
@@ -1925,12 +1929,12 @@ class TutorWorkflow:
 
     def course_history_boundary(self, lease, binding, channel):
         with self.database.transaction() as connection:
-            run = self._current(connection, lease)
+            run = self._current(connection, lease, local_read=True)
             return Runs(connection).course_history_boundary(run, binding, channel) if run else None
 
     def gateway_for(self, lease, role, call, fallback):
         with self.database.transaction() as connection:
-            row = self._current(connection, lease)
+            row = self._current(connection, lease, local_read=True)
             if row is None:
                 return None
             if row["model_configuration_scope"] == "legacy_development":
