@@ -10439,6 +10439,12 @@ export interface components {
              * @enum {string}
              */
             effective_retrieval: "hybrid" | "lexical";
+            /**
+             * Docling Tables
+             * @default disabled
+             * @enum {string}
+             */
+            docling_tables: "disabled" | "missing_dependencies" | "missing_weights" | "insufficient_memory" | "ready";
         };
         /** MaterialChangeInput */
         MaterialChangeInput: {

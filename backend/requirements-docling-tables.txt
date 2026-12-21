@@ -1,0 +1,5 @@
+# Optional CPU table recognition in an isolated material worker environment.
+docling-slim[convert-core,format-pdf,models-local]==2.156.0
+docling-ibm-models==4.0.6
+docling-parse==7.29.1
+psutil>=7,<8

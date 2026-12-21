@@ -124,6 +124,7 @@ def parse_pdf_parts(workflow, actor, job, lease, content):
         blocks = apply_layout_chapters([
             block for item in parts for block in item["parsed"]["blocks"]
         ])
+        versions = dict.fromkeys(item["parsed"]["parser_version"] for item in parts)
         return _assemble(
             blocks,
             unresolved_regions=figure_regions(blocks),
@@ -131,7 +132,7 @@ def parse_pdf_parts(workflow, actor, job, lease, content):
             issues=[issue for item in parts for issue in item["parsed"]["issues"]],
             parser_version=(
                 "pypdf-6.21.4.parts.v2" if parser == "builtin"
-                else parts[0]["parsed"]["parser_version"]
+                else ";".join(versions)
             ),
             complete=True,
         )

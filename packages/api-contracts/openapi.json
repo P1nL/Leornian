@@ -32383,6 +32383,18 @@
               "lexical"
             ],
             "title": "Effective Retrieval"
+          },
+          "docling_tables": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "missing_dependencies",
+              "missing_weights",
+              "insufficient_memory",
+              "ready"
+            ],
+            "title": "Docling Tables",
+            "default": "disabled"
           }
         },
         "additionalProperties": false,

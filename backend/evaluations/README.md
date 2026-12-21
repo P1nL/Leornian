@@ -2058,6 +2058,26 @@ New-Item -ItemType Directory -Force ../.local/teaching-memory-eval | Out-Null
 
 在同一 Windows 进程中先后调用 `course_parsers._pdf_text` 的 Docling Native 和 `automatic_pdf`，时间包含各自首次加载，后续页面可复用已加载组件。论文第 4 页分别耗时 5.67 和 0.78 秒，均保留 `Figure 2`。自动策略选中 LiteParse，保留 2 个 `\frac` 和 4 个 `\sqrt`，Native 各为 0。Python Tutorial 第 1 页分别耗时 0.06 和 0.90 秒，均保留 3 处 `interpreter` 及 1 处 `calculator`。自动策略选中 PyMuPDF4LLM，保留 5 个 `>>>`，Native 为 0。自动结果两页各有 14 个块，逐块核对源页码全部正确。上述结果用于核对路由与结构保真，冷热不同的耗时不能直接作为性能排名。
 
+### Docling 标准管线离线对照与按页补表
+
+2026-12-21 后续访问官方模型库恢复 HTTP 200，保留前述两次超时记录。在独立 CPU 环境取得 Heron 布局权重（171,658,996 字节）和 TableFormer accurate（212,758,388 字节），导入本地配置。首次运行因缺少 `rtree` 在布局后处理失败，复用项目中的依赖后通过。禁用 OCR、远程服务和插件，关闭在线模型读取并禁止 Python 网络连接。所有原件均在本机处理。
+
+下表分别在两个新进程内按相同顺序读取原件的指定物理页。标准管线使用 `docling-slim` 2.156.0、`docling-ibm-models` 4.0.6 和单线程 CPU，共享同一个转换器。时间为每页转换秒数，首张含模型加载，进程导入时间另计。
+
+| 资料 | 标准管线 | 原自动策略 | 核对结果 |
+| --- | ---: | ---: | --- |
+| Attention 第 4 页 | 4.94 | 0.17 | 均有图 2 题注，标准结果丢失式号、分式和根式，LiteParse 保留式号及 2 个分式、4 个根式 |
+| 中文水色遥感综述第 5 页 | 4.77 | 0.27 | 标准识别 6 行 5 列，原自动已有表格。两者保留水色平台标题、MODIS、VIIRS 和 Sentinel-3 OLCI 等行 |
+| ACL Anthology N19-1423 第 2 页 | 1.84 | 0.20 | 原版双栏论文的左右栏 9 个文本锚点顺序均正确 |
+| Attention 第 8 页 | 6.69 | 0.16 | 标准识别 12 行 5 列。原自动为散段，另测 LiteParse 出现前两行合并 |
+| Python Tutorial 第 1 页 | 1.80 | 0.08 | 标准保留 4 个 `>>>`，原自动保留 5 个 |
+
+含导入的累计耗时分别为 22.50 和 1.22 秒，峰值工作集分别为 1,094.3 和 133.4 MiB。保留默认轻量流程。需要补表时，在专用资料进程环境中按 `backend/requirements-docling-tables.txt` 准备 CPU 依赖。`LEORNIAN_DOCLING_ARTIFACTS` 指向已部署的绝对目录，根下分别为 `docling-project--docling-layout-heron`（官方 `main`，本次版本 `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`）及 `docling-project--docling-models/model_artifacts/tableformer/accurate`（官方 `v2.3.0`）。`LEORNIAN_DOCLING_TABLE_MIB` 显式指定额外隔离器的内存上限，Windows 1,536 至 4,096 MiB，Linux 地址空间 3,072 至 4,096 MiB。本次验证 Windows 1,792 MiB。`/v1/rag/capabilities` 的 `docling_tables` 返回 `disabled`、`missing_weights`、`missing_dependencies`、`insufficient_memory` 或 `ready`。默认解析器仍使用 512 MiB，无自动下载。
+
+自动 PDF 同时允许回退与结构识别时，主解析按每批最多 20 页保留原结果。仅在当页有编号表题、多行数字且没有既有表格时提取补表候选，每批最多 4 个物理页共用一次隔离进程。已有任意网格的页面整体跳过，包括同一页另有缺表的情况。出现超时、原段落无法按序对齐、符号不一致或上标歧义时沿用原文。只有定位到完整科学计数法单元格时才恢复上标。实际采用的增强版本随解析分段记录。
+
+实际 `extract_file` 处理 Attention 第 8 至 10 页时只补第 8 页，整体 35.02 秒。合并两级表头后 BLEU 和训练成本各自保留 EN-DE、EN-FR 两列。Transformer (big) 的 BLEU 为 28.4 与 41.8，原始标准导出曾将指数连写成 `1019`，现根据源页上标恢复 `10^19`。再以第 8、10、8 页组成隔离样本，脚本首次因局部变量同名中断。修正后同一进程只处理第 1、3 页，第 2 页沿用原网格，耗时 21.03 秒，逐块核对字符偏移和页号。无真人签核。
+
 ### V4 三档检索与重排回放
 
 2026-12-21 在同一隔离库复用 20 份公开读物、160 道预先标注的查询。按合成学员当前教学权限读取有效构建，核对历史范围、模型回执以及每条引文在原文中的起止位置。`material_benchmark --replay` 只读已有回执，报告 `receipts` 按文件和行号列出每题的搜索状态、各模型的回执状态与用量。`query_usage` 只计查询阶段，索引阶段另计。

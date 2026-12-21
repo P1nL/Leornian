@@ -71,6 +71,9 @@ class MaterialCapabilities(Contract):
     rerank: bool
     pgvector: bool
     effective_retrieval: Literal["hybrid", "lexical"]
+    docling_tables: Literal[
+        "disabled", "missing_dependencies", "missing_weights", "insufficient_memory", "ready",
+    ] = "disabled"
 
 
 class IndexStatus(Contract):
@@ -195,10 +198,13 @@ class MaterialPolicies:
         return PolicySettings(revision=row["revision"], policy=policy, impact=impact)
 
     def capabilities(self, actor, models):
+        from leornian.modules.knowledge.docling_tables import installation
+
         policy = self.read(actor).policy
         return MaterialCapabilities(
             parsers=options(PARSERS), retrievers=options(RETRIEVERS),
             pgvector=pgvector_available(self.db), **models,
+            docling_tables=installation()[0],
             effective_retrieval="hybrid" if models["embedding"] and (
                 policy.retrieval == "hybrid"
                 or (policy.retrieval == "auto" and policy.index_mode != "lexical")

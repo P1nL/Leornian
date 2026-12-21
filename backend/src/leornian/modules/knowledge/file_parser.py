@@ -644,6 +644,15 @@ def _pdf(content, page_start=1, page_end=None):
 
 
 def extract_file(content, format):
+    parsed = _isolated(content, format)
+    if format.startswith("engine:auto:pdf:") and format.endswith(":1:1"):
+        from leornian.modules.knowledge.docling_tables import enrich
+
+        return enrich(content, parsed, _isolated)
+    return parsed
+
+
+def _isolated(content, format, *, artifacts=None, budget=512):
     # No model, database, proxy or application secrets enter the parser process.
     environment = {
         key: os.environ[key]
@@ -653,6 +662,10 @@ def extract_file(content, format):
     environment["PYTHONIOENCODING"] = "utf-8"
     # Spreadsheet parsing may import NumPy; keep BLAS inside the parser's memory limit.
     environment["OPENBLAS_NUM_THREADS"] = "1"
+    if artifacts:
+        environment["LEORNIAN_DOCLING_ARTIFACTS"] = str(artifacts)
+        environment["LEORNIAN_DOCLING_TABLE_MIB"] = str(budget)
+        environment["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     try:
         with ExitStack() as stack:
             if format.startswith("engine:"):
@@ -813,11 +826,11 @@ def render_image_region(content, number, region=None):
         raise BusinessError("material_format_mismatch", "Image region could not be read.") from None
 
 
-def _limit_process():
+def _limit_process(memory_mib=512):
     if os.name != "nt":
         import resource
 
-        resource.setrlimit(resource.RLIMIT_AS, (512 * 1024**2, 512 * 1024**2))
+        resource.setrlimit(resource.RLIMIT_AS, (memory_mib * 1024**2, memory_mib * 1024**2))
         resource.setrlimit(resource.RLIMIT_CPU, (PARSER_SECONDS, PARSER_SECONDS))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         return None
@@ -861,7 +874,7 @@ def _limit_process():
     limits = ExtendedLimits()
     limits.basic.flags = 0x100 | 0x8  # Per-process memory and no child processes.
     limits.basic.active_processes = 1
-    limits.process_memory = 512 * 1024**2
+    limits.process_memory = memory_mib * 1024**2
     if (
         not job
         or not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
@@ -876,11 +889,19 @@ def _limit_process():
 def main():
     logging.disable(logging.CRITICAL)
     try:
-        _limit_process()
+        mode = sys.argv[1]
+        if mode.startswith("engine:tables:pdf:"):
+            from leornian.modules.knowledge.docling_tables import MAX_PAGES, extract_tables
+
+            budget = int(os.environ.get("LEORNIAN_DOCLING_TABLE_MIB", "0"))
+            if not 1536 <= budget <= 4096:
+                raise BusinessError("material_parser_limit", "Missing table parser budget.")
+            _limit_process(budget)
+        else:
+            _limit_process()
         content = sys.stdin.buffer.read(MAX_FILE_BYTES + 1)
         if len(content) > MAX_FILE_BYTES:
             raise BusinessError("material_file_limit", "Split the original file.")
-        mode = sys.argv[1]
         if mode == "pdf-metadata":
             output = pdf_metadata(content)
         elif mode == "pdf-outline":
@@ -888,6 +909,21 @@ def main():
         elif mode.startswith("pdf-range:"):
             _, start, end = mode.split(":")
             output = _pdf(content, int(start), int(end))
+        elif mode.startswith("engine:tables:pdf:"):
+            from pathlib import Path
+
+            pages = [int(n) for n in mode.split(":")[-1].split(",")]
+            if len(pages) > MAX_PAGES or not all(1 <= n <= MAX_PDF_PAGES for n in pages):
+                raise BusinessError("material_page_limit", "Invalid table page range.")
+
+            def offline(event, args):
+                if event == "socket.connect":
+                    raise PermissionError("Document processing is offline.")
+
+            sys.addaudithook(offline)
+            with redirect_stdout(sys.stderr):
+                artifacts = Path(os.environ["LEORNIAN_DOCLING_ARTIFACTS"])
+                output = extract_tables(content, pages, artifacts)
         elif mode.startswith("engine:"):
             from leornian.modules.knowledge.course_parsers import parse_with_engine
 
