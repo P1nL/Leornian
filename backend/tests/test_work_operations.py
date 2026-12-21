@@ -63,8 +63,14 @@ def test_course_work_keeps_only_scoped_operation_receipts(project, lesson_setup,
     links = f"/v1/works/{actions.work_id}/links"
     link = {"plan_id": str(plan.id), "plan_revision": 1, "node_key": "paths"}
     assert client.put(links, json=link).is_success
-    context = f"/v1/collaboration/context/{actions.session}"
     body = {"work_id": str(actions.work_id), **link}
+    root_context = f"/v1/collaboration/context/{actions.session}"
+    assert client.put(root_context, json=body).status_code == 409
+    threads = f"/v1/works/{actions.work_id}/threads"
+    thread = client.post(threads, json={"link": link}).json()
+    assert thread["session_id"] != actions.session
+    actions.session = thread["session_id"]
+    context = f"/v1/collaboration/context/{actions.session}"
     assert client.put(context, json={**body, "node_key": "other"}).status_code == 409
     assert client.put(context, json={**body, "plan_revision": 2}).status_code == 409
     assert client.put(context, json=body).status_code == 204
@@ -96,10 +102,13 @@ def test_course_work_keeps_only_scoped_operation_receipts(project, lesson_setup,
     assert len(evidence["outcome"]) == 1 and "退出码 0" in evidence["outcome"][0]["detail"]
     delayed = actions.prepare("later", edit.model_copy(update={"original": "42", "text": "7"}))
     assert client.request("DELETE", links, json=link).is_success
-    with pytest.raises(BusinessError, match="节点关联"):
+    with pytest.raises(BusinessError, match="节点关联|协作范围"):
         execute(actions, delayed, "仅此一次")
     assert (path / "main.py").read_text() == "value = 42\n"
     assert not dimensions()["collaboration"]
+    assert client.put(links, json=link).is_success
+    assert client.put(context, json=body).status_code == 409
+    assert client.post(threads, json={"link": link}).json()["session_id"] != actions.session
 
 
 @pytest.mark.parametrize("access", ["read", "work", "extended"])

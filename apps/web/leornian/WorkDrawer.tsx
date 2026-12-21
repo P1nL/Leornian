@@ -160,7 +160,10 @@ export default function WorkDrawer({ target, course, setBar, close }: {
         <summary>{selected ? outline.points.find(p => p.id === nodeId)?.name : zh ? "关联课程" : "Link course"}
           <ChevronDown size={14} /></summary>
         <div>
-          <select value={nodeId} aria-label={zh ? "学习节点" : "Lesson"} onChange={ev => setNode(ev.target.value)}>
+          <select value={nodeId} aria-label={zh ? "学习节点" : "Lesson"} onChange={ev => {
+            const next = ev.target.value;
+            void run(async () => { await flushRef.current(); setNode(next); });
+          }}>
             {outline.points.map(point => <option key={point.id} value={point.id}>{point.name}</option>)}
           </select>
           <button disabled={busy} onClick={bind}>
@@ -183,7 +186,7 @@ export default function WorkDrawer({ target, course, setBar, close }: {
     <div className="relative min-h-0 flex-1 overflow-hidden">
       {busy && <LoadProgress overlay label={zh ? "正在打开作品" : "Opening works"} />}
       <SlidingPane paneKey={work?.id ?? "home"} order={work ? 1 : 0}>
-        {work ? <WorkEditor key={`${work.id}:${JSON.stringify(work.links)}`} work={work}
+        {work ? <WorkEditor key={`${work.id}:${JSON.stringify([selected, work.links])}`} work={work}
           initialFile={target.id === work.id ? target.file : undefined}
           outline={outline} link={selected} flushRef={flushRef}
           zh={zh} setBar={setBar} setWork={setWork} /> : <section className={styles.library}>

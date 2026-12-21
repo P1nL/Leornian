@@ -17623,6 +17623,7 @@ export interface components {
         };
         /** WorkAnchor */
         WorkAnchor: {
+            link?: components["schemas"]["WorkLink"] | null;
             /**
              * Path
              * @default
@@ -17668,6 +17669,32 @@ export interface components {
             /** Title */
             title: string;
             link?: components["schemas"]["WorkLink"] | null;
+        };
+        /** WorkDiscussion */
+        WorkDiscussion: {
+            link?: components["schemas"]["WorkLink"] | null;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Start Offset
+             * @default 0
+             */
+            start_offset: number;
+            /**
+             * Selection Length
+             * @default 0
+             */
+            selection_length: number;
+            /**
+             * Revision
+             * @default
+             */
+            revision: string;
+            /** Session Id */
+            session_id: string;
         };
         /** WorkDocument */
         WorkDocument: {
@@ -17909,6 +17936,8 @@ export interface components {
         WorkThread: {
             /** Session Id */
             session_id: string;
+            /** Related */
+            related?: components["schemas"]["WorkDiscussion"][];
         };
         /** WorkVersion */
         WorkVersion: {

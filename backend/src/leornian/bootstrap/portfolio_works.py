@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 
+from leornian.agent_runtime.collaboration import Collaboration
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.portfolio_works import Works
@@ -37,8 +38,17 @@ class WorkLibrary:
             return works.thread(actor, work_id, anchor)
 
     def link(self, token, work_id, data, *, remove=False):
-        with self.access(token, write=True) as (works, actor):
-            return works.link(actor, work_id, data, remove=remove)
+        with self.database.transaction() as connection:
+            actor = Identity(PgIdentityStore(connection)).authenticate(token)
+            works = Works(connection)
+            sessions = works.linked_sessions(actor, work_id, data) if remove else []
+            result = works.link(actor, work_id, data, remove=remove)
+            controls = Collaboration(connection, actor.id)
+            for session in sessions:
+                generation = controls.get(session, "course_work").generation
+                if generation:
+                    controls.end(session, generation)
+            return result
 
     def read(self, token, work_id):
         with self.access(token) as (works, actor):

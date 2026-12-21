@@ -115,7 +115,10 @@ def test_work_threads_preserve_native_history_and_reject_other_work(
     assert selection != sid and client.post(path, json=anchor).json()["session_id"] == selection
     store = get_session_store()
     asyncio.run(store.add_message(sid, "user", "第一章写了什么？"))
-    assert client.post(path, json={}).json()["session_id"] == sid
+    whole = client.post(path, json={}).json()
+    assert whole["session_id"] == sid
+    assert whole["related"] == [{**anchor, "session_id": selection, "link": None}]
+    assert client.post(f"/v1/works/{other['id']}/threads", json={}).json()["related"] == []
     assert len(asyncio.run(store.get_messages_for_context(sid))) == 1
     assert not asyncio.run(store.get_messages_for_context(selection))
     with database.transaction(snapshot=True) as connection:

@@ -115,7 +115,7 @@ class HostWorkflow:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             works = Works(connection)
             metadata = works.require(actor, context.work_id)
-            works.require_thread(actor, context.work_id, session)
+            works.require_thread(actor, context.work_id, session, context)
             if context.plan_id:
                 work_course_links(works.catalog(actor, context.work_id)[0], context)
             if metadata["kind"] == "local":

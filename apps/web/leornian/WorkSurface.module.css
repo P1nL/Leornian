@@ -170,6 +170,8 @@
 .suggestion ins { background: #28af6722; text-decoration: none; }
 .discussion { display: flex; flex-direction: column; max-height: 36%; border-top: 1px solid var(--border); }
 .discussion > button { align-self: center; color: var(--muted-foreground); padding-block: 3px; }
+.threadList { overflow: auto; flex: none; max-height: 14vh; padding: 6px 16px; }
+.threadList button { display: block; width: 100%; text-align: left; font-size: 13px; padding: 5px 8px; }
 .messages { width: min(100%, 820px); margin-inline: auto; padding-inline: 16px; overflow-anchor: none; }
 @media (max-width: 700px) {
   .tree { position: absolute; inset: 0 auto 0 0; width: min(76%, 280px); background: var(--background); z-index: 1; }

@@ -66,6 +66,7 @@ class WorkSummary(Contract):
 
 
 class WorkAnchor(Contract):
+    link: WorkLink | None = None
     path: str = Field(default="", max_length=1024)
     start_offset: int = Field(default=0, ge=0, le=2147483647)
     selection_length: int = Field(default=0, ge=0, le=1000000)
@@ -79,8 +80,13 @@ class WorkAnchor(Contract):
         return value
 
 
+class WorkDiscussion(WorkAnchor):
+    session_id: str
+
+
 class WorkThread(Contract):
     session_id: str
+    related: list[WorkDiscussion] = Field(default_factory=list)
 
 
 class VersionSource(Contract):

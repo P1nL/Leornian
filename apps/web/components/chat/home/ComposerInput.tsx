@@ -32,6 +32,7 @@ const LEAD_GAP = 4;
 interface ComposerInputProps {
   editor?: HostedEditor;
   workValue?: string;
+  workReadOnly?: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   isVisualizeMode: boolean;
   isStreaming?: boolean;
@@ -165,6 +166,7 @@ export const ComposerInput = memo(
     {
       editor,
       workValue,
+      workReadOnly,
       textareaRef,
       isVisualizeMode,
       isStreaming = false,
@@ -789,6 +791,7 @@ export const ComposerInput = memo(
             // attachment path, not the composer body.
             maxLength={editor?.maxLength ?? 32000}
             disabled={editor?.disabled}
+            readOnly={workReadOnly}
             suppressHydrationWarning
             placeholder={placeholderCompletion ? "" : basePlaceholder}
             aria-haspopup={showSlashPopup || showLanguagePopup ? "listbox" : undefined}

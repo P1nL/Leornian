@@ -34,15 +34,26 @@ async function associate(index) {
   if (!await menu.evaluate(el => el.open)) await menu.locator("summary").click();
   await drawer.getByLabel("学习节点").selectOption({ index });
   const linked = page.waitForResponse(r => r.url().endsWith("/links") && r.request().method() === "PUT");
+  const scoped = page.waitForResponse(r => r.url().endsWith("/threads") && r.request().postDataJSON()?.link);
   await button("关联此节点").click();
   assert.equal((await linked).status(), 200);
   await button("解除节点关联").waitFor();
   await menu.locator("summary").click();
+  const response = await scoped;
+  assert.equal(response.status(), 200);
+  return (await response.json()).session_id;
 }
 async function courses() {
   await openCourse(env.DT_TEST_FIRST);
-  await associate(0);
-  await associate(1);
+  const draft = drawer.locator(".dt-composer-surface textarea:visible").first();
+  const first = await associate(0);
+  await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  await draft.fill("第一节的讨论草稿");
+  const second = await associate(1);
+  assert.notEqual(first, second);
+  await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  assert.equal(await draft.inputValue(), "");
+  await draft.fill("第二节的讨论草稿");
   const body = drawer.getByLabel("作品正文");
   await body.fill("旧稿的输入示例。");
   await button("保存新版本").click();
@@ -65,7 +76,10 @@ async function courses() {
   await body.press("Escape");
   await drawer.waitFor({ state: "hidden" });
   await openCourse(env.DT_TEST_SECOND);
-  await associate(0);
+  const third = await associate(0);
+  assert(![first, second].includes(third));
+  await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  assert.equal(await draft.inputValue(), "");
   assert.equal(await body.inputValue(), "新版补充空输入。");
   await button("关闭作品").click();
   await drawer.waitFor({ state: "hidden" });

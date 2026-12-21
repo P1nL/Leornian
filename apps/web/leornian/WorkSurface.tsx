@@ -17,6 +17,9 @@ export type WorkBar = {
   workId: string;
   sessionId?: string;
   title: string;
+  browsing: boolean;
+  toggleDiscussions: () => void;
+  archived: boolean;
   course: boolean;
   quote?: string;
   clearQuote: () => void;
@@ -31,6 +34,8 @@ type Scope = {
   surface: "course" | "chat";
   sessionId?: string | null;
   open: (target?: WorkTarget) => void;
+  quoteMain: (text: string) => void;
+  takeQuote: () => string | undefined;
   active: boolean;
   bar?: WorkBar;
 };
@@ -51,6 +56,8 @@ export function WorkSurface({ children, course, sessionId }: {
   const layer = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   const owner = JSON.stringify([scope, course?.session?.actorId, course?.conversation]);
+  const destination = JSON.stringify([owner, sessionId]);
+  const pendingQuote = useRef<{ destination: string; text: string } | undefined>(undefined);
   const active = request?.owner === owner;
   useLocalDrop();
 
@@ -117,9 +124,18 @@ export function WorkSurface({ children, course, sessionId }: {
     if (close) close.click();
     else leave();
   }
+  function quoteMain(text: string) {
+    pendingQuote.current = { destination, text };
+    dismiss();
+  }
+  const takeQuote = useCallback(() => {
+    const quote = pendingQuote.current;
+    pendingQuote.current = undefined;
+    return quote?.destination === destination ? quote.text : undefined;
+  }, [destination]);
   return <WorkDock.Provider value={{
     surface: course ? "course" : "chat", sessionId: course?.conversation ?? sessionId,
-    active, open, bar: active ? bar : undefined,
+    active, open, quoteMain, takeQuote, bar: active ? bar : undefined,
   }}>
     <div ref={layer} className={active ? styles.overlay : "contents"}
       role={active ? "dialog" : undefined} aria-modal={active || undefined}

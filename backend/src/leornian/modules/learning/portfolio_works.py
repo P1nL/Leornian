@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from leornian.modules.identity.contracts import Actor
 from leornian.modules.learning.portfolio_contracts import (
     WorkCreate,
+    WorkDiscussion,
     WorkDocument,
     WorkLink,
     WorkPublish,
@@ -142,35 +143,68 @@ class Works:
             "UPDATE learning.works SET detached_at=now() WHERE id=%s", (work_id,),
         )
 
+    def _discussion_scope(self, work_id, link):
+        if not link or not link.plan_id:
+            return work_id
+        row = self.db.execute(
+            "SELECT l.discussion_id FROM learning.work_links l "
+            "JOIN learning.plans p ON p.id=l.plan_id AND p.active_revision=l.plan_revision "
+            "JOIN learning.goals g ON g.id=p.goal_id AND g.deleted_at IS NULL "
+            "WHERE l.work_id=%s AND l.plan_id=%s AND l.plan_revision=%s AND l.node_key=%s",
+            (work_id, link.plan_id, link.plan_revision, link.node_key),
+        ).fetchone()
+        if not row:
+            raise BusinessError("stale_version", "课程节点关联已变化，请重新打开作品。")
+        return row["discussion_id"]
+
     def thread(self, actor, work_id, anchor):
         work = self.require(actor, work_id, lock=True)
+        scope = self._discussion_scope(work_id, anchor.link)
         key = (
-            work_id, anchor.path, anchor.start_offset, anchor.selection_length,
+            work_id, scope, anchor.path, anchor.start_offset, anchor.selection_length,
             anchor.revision if anchor.selection_length else "",
         )
         row = self.db.execute(
             "INSERT INTO learning.work_threads"
-            "(work_id,path,start_offset,selection_length,revision) "
-            "VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING session_id", key,
+            "(work_id,scope_id,path,start_offset,selection_length,revision) "
+            "VALUES(%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT(work_id,scope_id,path,start_offset,selection_length,revision) "
+            "DO UPDATE SET opened_at=clock_timestamp() RETURNING session_id", key,
         ).fetchone()
-        if not row:
-            row = self.db.execute(
-                "SELECT session_id FROM learning.work_threads WHERE work_id=%s AND path=%s "
-                "AND start_offset=%s AND selection_length=%s AND revision=%s", key,
-            ).fetchone()
-        return WorkThread(session_id=row["session_id"].hex), work["title"]
+        related = self.db.execute(
+            "SELECT session_id,path,start_offset,selection_length,revision "
+            "FROM learning.work_threads WHERE work_id=%s AND scope_id=%s AND session_id<>%s "
+            "AND (path<>'' OR selection_length>0) ORDER BY opened_at DESC",
+            (work_id, scope, row["session_id"]),
+        )
+        return WorkThread(session_id=row["session_id"].hex, related=[
+            WorkDiscussion(**{**item, "session_id": item["session_id"].hex}, link=anchor.link)
+            for item in related
+        ]), work["title"]
 
-    def require_thread(self, actor, work_id, session_id):
+    def require_thread(self, actor, work_id, session_id, context=None):
         self.require(actor, work_id)
         try:
             key = UUID(str(session_id))
         except ValueError:
             raise BusinessError("not_found", "找不到对应的作品讨论。") from None
-        if key.hex != str(session_id) or not self.db.execute(
-            "SELECT 1 FROM learning.work_threads WHERE work_id=%s AND session_id=%s",
+        row = self.db.execute(
+            "SELECT scope_id FROM learning.work_threads WHERE work_id=%s AND session_id=%s",
             (work_id, key),
-        ).fetchone():
+        ).fetchone()
+        if key.hex != str(session_id) or not row:
             raise BusinessError("not_found", "找不到对应的作品讨论。")
+        if row["scope_id"] != self._discussion_scope(work_id, context):
+            raise BusinessError("stale_version", "讨论范围已变化，请重新打开作品。")
+
+    def linked_sessions(self, actor, work_id, link):
+        self.require(actor, work_id, lock=True)
+        return [row["session_id"].hex for row in self.db.execute(
+            "SELECT t.session_id FROM learning.work_threads t "
+            "JOIN learning.work_links l ON t.work_id=l.work_id AND t.scope_id=l.discussion_id "
+            "WHERE l.work_id=%s AND l.plan_id=%s AND l.plan_revision=%s AND l.node_key=%s",
+            (work_id, link.plan_id, link.plan_revision, link.node_key),
+        )]
 
     def require_version_link(self, actor, work):
         self.require(actor, work.work_id)

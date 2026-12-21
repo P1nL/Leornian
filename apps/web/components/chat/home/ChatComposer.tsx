@@ -544,6 +544,15 @@ export default memo(function ChatComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const restoreFocusOnReturnRef = useRef(false);
   const inputHandleRef = useRef<ComposerInputHandle>(null);
+  useEffect(() => {
+    if (!dock || dock.active) return;
+    const quote = dock.takeQuote();
+    if (!quote) return;
+    const original = editor ? editor.value : inputHandleRef.current?.getValue();
+    const next = original ? `${original}\n${quote}` : quote;
+    if (editor) editor.change(next);
+    else inputHandleRef.current?.setValue(next);
+  }, [dock, editor]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftAttachmentsRef = useRef(attachments);
   const addDraftFilesRef = useRef(onAddFiles);
@@ -1409,7 +1418,11 @@ export default memo(function ChatComposer({
 
           {work && <div className="mx-4 flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground">
             <FolderOpen size={14} aria-hidden className="shrink-0" />
-            <span className="truncate">{work.title}</span>
+            <button type="button" className="truncate hover:text-foreground"
+              aria-label={chinese ? "切换作品讨论" : "Choose work discussion"}
+              aria-expanded={work.browsing} onClick={work.toggleDiscussions}>
+              {work.title} ▾
+            </button>
             {work.quote && <>
               <span className="truncate border-l border-[var(--border)] pl-2">{work.quote}</span>
               <button type="button" aria-label={chinese ? "解除引用" : "Clear reference"} className="ml-auto"
@@ -1432,6 +1445,7 @@ export default memo(function ChatComposer({
           <ComposerInput
             editor={work ? undefined : editor}
             workValue={work?.value}
+            workReadOnly={work?.archived}
             ref={inputHandleRef}
             textareaRef={textareaRef}
             isVisualizeMode={isVisualizeMode}
@@ -1467,7 +1481,8 @@ export default memo(function ChatComposer({
             replyLanguageDisabled={replyLanguageDisabled}
             onReplyLanguageChange={onReplyLanguageChange}
             languagePickerBelow={!hasMessages && !docked}
-            placeholder={work ? (chinese ? "询问 Leo…" : "Ask Leo…")
+            placeholder={work?.archived ? (chinese ? "历史讨论，返回当前文件后继续" : "Return to the current file to chat")
+              : work ? (chinese ? "询问 Leo…" : "Ask Leo…")
               : inputPlaceholder ?? (createKindDef ? t(createKindDef.placeholderKey) : undefined)}
             placeholderCompletion={work ? undefined : inputPlaceholderCompletion}
             minHeight={work || hasMessages || docked ? 28 : 64}

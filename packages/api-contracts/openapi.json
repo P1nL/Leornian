@@ -51771,6 +51771,16 @@
       },
       "WorkAnchor": {
         "properties": {
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": "string",
             "maxLength": 1024,
@@ -51913,6 +51923,56 @@
           "title"
         ],
         "title": "WorkCreate"
+      },
+      "WorkDiscussion": {
+        "properties": {
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Path",
+            "default": ""
+          },
+          "start_offset": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Start Offset",
+            "default": 0
+          },
+          "selection_length": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Selection Length",
+            "default": 0
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Revision",
+            "default": ""
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session_id"
+        ],
+        "title": "WorkDiscussion"
       },
       "WorkDocument": {
         "properties": {
@@ -52530,6 +52590,13 @@
           "session_id": {
             "type": "string",
             "title": "Session Id"
+          },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/WorkDiscussion"
+            },
+            "type": "array",
+            "title": "Related"
           }
         },
         "additionalProperties": false,

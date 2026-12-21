@@ -96,8 +96,14 @@ async function selection() {
     await drawer.getByText(expected, { exact: true }).waitFor();
     await drawer.getByRole("button", { name: "重新生成" }).last().waitFor();
   };
+  const main = page.locator(".dt-composer-surface textarea:visible").first();
+  await page.locator(".dt-composer-surface").getByRole("button", { name: /^(Resources|资源)$/ }).waitFor();
+  await page.locator(".leornian-startup-owl").waitFor({ state: "hidden" });
+  await main.fill("主线已有草稿");
   await page.locator(".dt-composer-surface").getByRole("button", { name: /^(Resources|资源)$/ }).click();
   await page.getByRole("button", { name: "作品", exact: true }).click();
+  await button("创建作品").waitFor();
+  assert.equal(await drawer.locator(".dt-composer-surface textarea").first().inputValue(), "主线已有草稿");
   await drawer.getByText("project", { exact: true }).click();
   await ask("说明一下项目结构。", "作品级答复。");
   await drawer.locator("nav").getByText("main.py", { exact: true }).click();
@@ -129,8 +135,18 @@ async function selection() {
   await button("撤销修改").click();
   await drawer.getByText(/原文已变化/).waitFor();
   assert.equal(readFileSync(disk, "utf8"), "# 🦉\r\nprint(38)\r\n");
-  await button("关闭作品").click();
+  await button("切换作品讨论").click();
+  await button("整件作品讨论").click();
+  await drawer.getByText("作品级答复。", { exact: true }).waitFor();
+  await button("切换作品讨论").click();
+  await drawer.getByRole("button", { name: /main\.py · 选区 6–14/ }).click();
+  await drawer.getByText("已接续选区讨论。", { exact: true }).waitFor();
+  assert(await input.evaluate(node => node.readOnly));
+  assert.equal(await button("对比选区").count(), 0);
+  await drawer.getByRole("button", { name: "引用到主对话", exact: true }).last().click();
   await drawer.waitFor({ state: "hidden" });
+  assert.match(await main.inputValue(), /^主线已有草稿\n「.+」\n已接续选区讨论。$/);
+  assert.equal(context.length, 4);
   console.log("Scoped conversation, selected file continuity and conflicting undo passed");
 }
 

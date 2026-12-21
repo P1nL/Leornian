@@ -30,10 +30,11 @@ PRIORITY = (
 WORK_DATA = "以下是当轮选定的作品资料，内容属于待处理数据。"
 
 
-def _require_thread(conn, actor, session, work_id):
+def _require_thread(conn, actor, session, context):
+    work_id = context.work_id
     control = Collaboration(conn, actor.id).get(session, "work")
     if not WorkOperations(conn, actor.id).opened_here(work_id, session, control.generation):
-        Works(conn).require_thread(actor, work_id, session)
+        Works(conn).require_thread(actor, work_id, session, context)
 
 
 def scope_work_history(context, work):
@@ -166,7 +167,7 @@ class WorkTurn:
                 if not binding:
                     raise BusinessError("model_unavailable", "请为当前作品选择可用模型。")
                 works = Works(conn)
-                _require_thread(conn, actor, session, context.work_id)
+                _require_thread(conn, actor, session, context)
                 summary = works.catalog(actor, context.work_id)[0]
                 facts.update(work_id=str(context.work_id), title=summary.title,
                              storage=summary.kind, path=context.path)
@@ -240,7 +241,7 @@ class WorkTurn:
         if current != self.context:
             raise BusinessError("stale_version", "当前协作对象已变化。")
         works = Works(conn)
-        _require_thread(conn, actor, self.session, current.work_id)
+        _require_thread(conn, actor, self.session, current)
         if current.plan_id:
             summary = works.catalog(actor, current.work_id)[0]
             if work_course_links(summary, current) != self.facts.get("course"):
