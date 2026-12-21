@@ -1107,9 +1107,9 @@ class TutorWorkflow:
                         manifest["course_adaptive_tools"] = True
                         manifest["course_stable_review"] = True
                         manifest["course_activity_focus"] = True
+                        manifest["course_staged_reads"] = True
                         if self.settings.course_activity_prefix:
                             manifest["course_activity_prefix"] = True
-                            manifest["course_staged_reads"] = True
                         channel = manifest.get("course_model") or {}
                         protocol = channel.get("protocol", self.settings.model_protocol)
                         base = channel.get("base_url", self.settings.model_base_url)

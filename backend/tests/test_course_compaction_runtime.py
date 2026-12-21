@@ -150,6 +150,12 @@ def test_inline_demo_instructions_follow_the_current_request(inline_scene, sessi
 
         gateway, sent = hosted(settings, author)
         assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
+        tool_names = {tool["function"]["name"] for tool in sent[0].get("tools", [])}
+        assert "read_course_context" in tool_names
+        assert not tool_names.intersection({
+            "list_learning_program_candidates", "list_learning_response_candidates",
+            "get_learning_program_supply", "get_learning_component_contracts",
+        })
         current = sent[0]["messages"][0]["content"]
         assert "fenced leornian-ui" not in current
         if author_prefix is not None:
