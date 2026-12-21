@@ -25,6 +25,24 @@ pnpm --dir apps/desktop exec tauri build --config $config --bundles nsis
 
 开发验证覆盖：无 Docker 命令的运行环境启动工作区、通过本机消息队列完成任务、浏览器走完引导并重开，以及三个入口通过同一真实隔离 Runner 取得 Python 输出。未在干净 Windows 上执行启用 WSL、重启、导入专用发行版的整套流程；开发用 PostgreSQL 输入也不代表可公开发行的依赖清单。
 
+### 在 Windows 上验证本地作品
+
+使用上面的 Windows 发行包，打开「＋ → 作品 → 打开本地作品」。主机协作使用随包的 Windows API 和当前设备所有者身份。主机命令需要 PowerShell 7，工程使用的 Git、JDK 等由本机提供。`start.ps1 -Backend` 启动的 Linux 容器 API 会拒绝打开 Windows 目录，适合验证内部作品和常规学习流程。
+
+在开发机上已有完整 `runtime` 时，可复用发行包中的服务入口。在 PowerShell 7 中为同一套应用服务指定独立状态目录。使用 `package-product.py` 的 `--frontend-port`、`--api-port` 和 `--database-port` 选择空闲端口。保持同一工作区的命令和目录配对，结束时用 `stop` 停止自己启动的实例。
+
+```powershell
+$resources = (Resolve-Path '.local/windows-product/runtime').Path
+$state = Join-Path $PWD '.local/windows-product/acceptance-state'
+$python = Join-Path $resources 'python/python.exe'
+& $python -m leornian.bootstrap.product_desktop start --resources $resources --state $state
+& $python -m leornian.bootstrap.product_desktop status --resources $resources --state $state
+# 运行完本机验收后执行
+& $python -m leornian.bootstrap.product_desktop stop --resources $resources --state $state
+```
+
+V4 打包阶段校验内嵌 Python 能加载 `win32file` 和 Windows 进程隔离模块。按正式依赖锁生成的 CPython 3.12.10 和 pywin32 312 在隔离状态目录完成了 API 就绪检查、实际作品打开、原件读取及写回。实际隔离命令运行 Python 得到 `92`，另一组命令验证了只回写授权项目内的 `result.txt`。本次使用独立测试数据库，尚未覆盖全新 Windows 安装后的完整升级过程。
+
 ## 历史前端实现
 
 技术：React、TypeScript、Vite、Tauri 2；JavaScript 与 Rust 依赖已初始化和锁定。

@@ -52,6 +52,26 @@ def stage_frontend(standalone, destination):
                 shutil.copytree(package, target)
 
 
+def stage_backend(resources, packager):
+    packager.python_runtime(resources / "python")
+    with tempfile.TemporaryDirectory() as temporary:
+        requirements = Path(temporary) / "production.txt"
+        subprocess.run(["uv", "export", "--project", str(ROOT / "backend"), "--frozen",
+                        "--no-dev", "--no-emit-project", "--format", "requirements-txt",
+                        "--output-file", str(requirements)], stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(["uv", "pip", "install", "--python", sys.executable, "--target",
+                        str(resources / "python/Lib/site-packages"), "--require-hashes",
+                        "--link-mode", "copy", "-r", str(requirements)], check=True)
+    packager.copy_tree(ROOT / "backend/src", resources / "backend/src")
+    packager.copy_tree(ROOT / "backend/migrations", resources / "backend/migrations")
+    packager.copy_tree(ROOT / "services/runner", resources / "runner")
+    subprocess.run([resources / "python/python.exe", "-c",
+                    "import deeptutor,sqlalchemy,psycopg,uvicorn,win32file;"
+                    "from leornian.modules.execution import windows_process;"
+                    "from leornian.entrypoints.workspace_exec import WorkspacePythonTool"],
+                   check=True)
+
+
 def package(output, postgres, frontend, archive, ports):
     if os.name != "nt" or sys.version_info[:2] != (3, 12):
         raise SystemExit("Build with Windows and the project's Python 3.12 environment.")
@@ -74,18 +94,7 @@ def package(output, postgres, frontend, archive, ports):
     )
     packager = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(packager)
-    packager.python_runtime(resources / "python")
-    with tempfile.TemporaryDirectory() as temporary:
-        requirements = Path(temporary) / "production.txt"
-        subprocess.run(["uv", "export", "--project", str(ROOT / "backend"), "--frozen",
-                        "--no-dev", "--no-emit-project", "--format", "requirements-txt",
-                        "--output-file", str(requirements)], stdout=subprocess.DEVNULL, check=True)
-        subprocess.run(["uv", "pip", "install", "--python", sys.executable, "--target",
-                        str(resources / "python/Lib/site-packages"), "--require-hashes",
-                        "--link-mode", "copy", "-r", str(requirements)], check=True)
-    packager.copy_tree(ROOT / "backend/src", resources / "backend/src")
-    packager.copy_tree(ROOT / "backend/migrations", resources / "backend/migrations")
-    packager.copy_tree(ROOT / "services/runner", resources / "runner")
+    stage_backend(resources, packager)
     packager.copy_tree(postgres, resources / "postgres",
                        excluded=("data", "pgAdmin*", "StackBuilder*"))
     (resources / "node").mkdir()
@@ -103,7 +112,10 @@ def package(output, postgres, frontend, archive, ports):
     packager.stage_bootstrap(bootstrap)
     resource_directory = Path(os.path.relpath(resources, tauri)).as_posix() + "/"
     configuration = {
-        "build": {"beforeBuildCommand": "", "frontendDist": Path(os.path.relpath(bootstrap, tauri)).as_posix()},
+        "build": {
+            "beforeBuildCommand": "",
+            "frontendDist": Path(os.path.relpath(bootstrap, tauri)).as_posix(),
+        },
         "app": {"withGlobalTauri": True, "windows": [{
             "label": "main", "url": "local-setup.html", "title": "Leornian",
             "width": 1280, "height": 880, "minWidth": 640, "minHeight": 520,
@@ -117,10 +129,6 @@ def package(output, postgres, frontend, archive, ports):
                    "resources": {resource_directory: "runtime/"}},
     }
     (output / "tauri.product.json").write_text(json.dumps(configuration), encoding="utf8")
-    subprocess.run([resources / "python/python.exe", "-c",
-                    "import deeptutor,sqlalchemy,psycopg,uvicorn;"
-                    "from leornian.entrypoints.workspace_exec import WorkspacePythonTool"],
-                   check=True)
 
 
 def main():
