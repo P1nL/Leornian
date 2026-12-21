@@ -506,13 +506,12 @@ export default memo(function ChatComposer({
   /** A surface's own control at the far end of the tray (who answers). */
   trayEnd?: ReactNode;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const dock = useWorkDock();
   const work = dock?.bar;
   const isStreaming = work ? work.streaming : mainStreaming;
   const awaitingUserReply = work ? false : mainWaiting;
   const onCancelStreaming = work?.cancel ?? cancelMain;
-  const chinese = i18n.language.startsWith("zh");
   const hosted = !!editor;
   const capabilityLabel = useCapabilityLabel();
   const { value: pageCustomization } = usePageCustomization();
@@ -1419,13 +1418,13 @@ export default memo(function ChatComposer({
           {work && <div className="mx-4 flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground">
             <FolderOpen size={14} aria-hidden className="shrink-0" />
             <button type="button" className="truncate hover:text-foreground"
-              aria-label={chinese ? "切换作品讨论" : "Choose work discussion"}
+              aria-label={t("Choose work discussion")}
               aria-expanded={work.browsing} onClick={work.toggleDiscussions}>
               {work.title} ▾
             </button>
             {work.quote && <>
               <span className="truncate border-l border-[var(--border)] pl-2">{work.quote}</span>
-              <button type="button" aria-label={chinese ? "解除引用" : "Clear reference"} className="ml-auto"
+              <button type="button" aria-label={t("Clear reference")} className="ml-auto"
                 onClick={work.clearQuote}><X size={14} /></button>
             </>}
           </div>}
@@ -1481,8 +1480,8 @@ export default memo(function ChatComposer({
             replyLanguageDisabled={replyLanguageDisabled}
             onReplyLanguageChange={onReplyLanguageChange}
             languagePickerBelow={!hasMessages && !docked}
-            placeholder={work?.archived ? (chinese ? "历史讨论，返回当前文件后继续" : "Return to the current file to chat")
-              : work ? (chinese ? "询问 Leo…" : "Ask Leo…")
+            placeholder={work?.archived ? t("Return to the current file to chat")
+              : work ? t("Ask Leo…")
               : inputPlaceholder ?? (createKindDef ? t(createKindDef.placeholderKey) : undefined)}
             placeholderCompletion={work ? undefined : inputPlaceholderCompletion}
             minHeight={work || hasMessages || docked ? 28 : 64}
@@ -1542,7 +1541,7 @@ export default memo(function ChatComposer({
                         className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted"
                         onClick={() => { onSetSpaceMenuOpen(false); dock.open(); }}>
                         <FolderOpen size={15} strokeWidth={1.7} aria-hidden className="text-muted-foreground" />
-                        {chinese ? "作品" : "Works"}
+                        {t("Works")}
                       </button>}
                     </>}
                   />
