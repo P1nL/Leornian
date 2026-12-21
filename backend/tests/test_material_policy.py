@@ -14,6 +14,8 @@ from leornian.bootstrap.material_research import MaterialResearch
 from leornian.bootstrap.material_search import MaterialSearchWorkflow
 from leornian.entrypoints.api import create_app
 from leornian.modules.knowledge.material_contracts import DocumentPermissionAction
+from leornian.modules.knowledge.policy import MaterialPolicies, PolicyPatch
+from leornian.modules.knowledge.retrieval import Retrieval, prioritize_literals
 from leornian.modules.knowledge.retrieval_contracts import MaterialSearchInput
 from leornian.platform.config import Settings
 from leornian.platform.model_contracts import ModelProfileInput
@@ -102,3 +104,70 @@ def test_optional_reranker_is_resolved_without_repeating_embedding(session, rag)
     assert result.status == "ready"
     assert searches.selection(session.token, result.selection_id).mode == "hybrid"
     assert [call["model"] for call in rag["sent"][before:]] == ["fixture-embedding"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "required"])
+def test_single_rerank_candidate_respects_policy(database, session, rag, mode):
+    prepare(rag, session)
+    with database.transaction() as conn:
+        policies = MaterialPolicies(conn)
+        policies.save(session.actor, PolicyPatch(
+            expected_revision=policies.read(session.actor).revision, rerank=mode, rerank_count=1,
+        ))
+    searches = MaterialSearchWorkflow(database, rag["settings"])
+    job = searches.submit(session.token, str(uuid4()), MaterialSearchInput(
+        demand_id=rag["demand"].id, expected_demand_revision=1, query="Iteration items",
+    ))
+    before = len(rag["sent"])
+    searches.execute(job.id, rag["transport"])
+    assert searches.get(session.token, job.id).status == "ready"
+    expected = ["fixture-embedding"]
+    if mode == "required":
+        expected.append("fixture-rerank")
+    assert [wire["model"] for wire in rag["sent"][before:]] == expected
+
+
+def test_rerank_recovery_uses_frozen_document_order(database, session, rag, monkeypatch):
+    from leornian.bootstrap import material_search
+
+    prepare(rag, session)
+    searches = MaterialSearchWorkflow(database, rag["settings"])
+    job = searches.submit(session.token, str(uuid4()), MaterialSearchInput(
+        demand_id=rag["demand"].id, expected_demand_revision=1, query="Iteration items",
+    ))
+    consume = material_search.consume_material_call
+
+    def stop_after_receipt(*args):
+        result, call = consume(*args)
+        if call.request["model"] == "fixture-rerank":
+            raise InterruptedError
+        return result, call
+
+    with monkeypatch.context() as patch:
+        patch.setattr(material_search, "consume_material_call", stop_after_receipt)
+        with pytest.raises(InterruptedError):
+            searches.execute(job.id, rag["transport"])
+    expected = rag["sent"][-1]["input"]["documents"]
+    assert len(expected) > 1
+    with database.transaction() as conn:
+        conn.execute(
+            "UPDATE knowledge.material_searches SET lease_until=now() WHERE id=%s", (job.id,),
+        )
+    before = len(rag["sent"])
+    candidates = Retrieval.candidates
+    monkeypatch.setattr(Retrieval, "candidates", lambda *a, **kw: candidates(*a, **kw)[::-1])
+    searches.execute(job.id, rag["transport"])
+    ready = searches.get(session.token, job.id)
+    assert ready.status == "ready" and len(rag["sent"]) == before
+    evidence = searches.selection(session.token, ready.selection_id).evidence
+    assert [item.text for item in evidence[:len(expected)]] == expected
+
+
+def test_exact_section_bodies_and_decimal_literals_retain_stable_order():
+    heading = {"section_path": ["甲"], "text": "## 甲"}
+    child = {"section_path": ["甲", "乙"], "text": "0.10 + 0.3"}
+    body = {"section_path": ["甲"], "text": "0.1 + 0.3"}
+    rows = [heading, child, body]
+    assert prioritize_literals(rows, "《甲》的内容") == [body, heading, child]
+    assert prioritize_literals(rows, "0.1 + 0.3") == [body, heading, child]
+    assert prioritize_literals(rows, "甲") == rows

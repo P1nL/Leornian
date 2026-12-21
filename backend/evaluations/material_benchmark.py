@@ -85,21 +85,41 @@ def result(texts, case, evidence):
     }
 
 
-def measure(retrieval, builds, texts, case, vector=None):
+def measure(retrieval, builds, texts, case, vector=None, *, search=None):
     start = perf_counter()
-    rows = retrieval.candidates(builds, case[2], vector=vector)
+    policy = (search["ranking_policy"] or {}) if search else {}
+    rows = retrieval.candidates(
+        builds, case[2], vector=vector, limit=policy.get("recall_count", 40),
+        engine=search["retrieval_engine"] if search else "native",
+    )
     elapsed = (perf_counter() - start) * 1000
     evidence = [retrieval.evidence(row) for row in rows[:10]]
-    return {**result(texts, case, evidence), "ms": round(elapsed, 2)}
+    measured = {**result(texts, case, evidence), "ms": round(elapsed, 2)}
+    if vector is not None:
+        candidates = [r["text"] for r in rows[:policy.get("rerank_count", 80)]]
+        measured.update(
+            candidates=len(candidates),
+            exact_first=bool(candidates and case[2] in candidates[0]),
+            same_rerank_input=candidates == search["documents"],
+        )
+    return measured
 
 
 def recorded_queries(conn, actor, goal):
     return {
         row["query"]: row for row in conn.execute(
-            "SELECT s.request->>'query' AS query,s.status,s.selection_id,o.id,s.scope "
+            "SELECT s.request->>'query' AS query,s.status,s.selection_id,o.id,s.scope,"
+            "s.ranking_policy,s.retrieval_engine,emb.status AS embedding,rr.status AS rerank,"
+            "emb.usage->'total_tokens' AS embedding_tokens,"
+            "rr.usage->'total_tokens' AS rerank_tokens,"
+            "coalesce(rr.request->'input'->'documents',rr.request->'documents') AS documents "
             "FROM knowledge.material_searches s JOIN knowledge.material_demands d "
             "ON d.id=(s.request->>'demand_id')::uuid "
             "JOIN knowledge.material_search_operations o ON o.search_id=s.id "
+            "LEFT JOIN runtime.external_calls emb ON emb.operation_ref=o.id "
+            "LEFT JOIN knowledge.material_search_operations r ON r.search_id=s.id "
+            "AND r.purpose='rerank' AND NOT r.retired "
+            "LEFT JOIN runtime.external_calls rr ON rr.operation_ref=r.id "
             "WHERE s.actor_id=%s AND d.goal_id=%s AND o.purpose='embedding' AND NOT o.retired "
             "AND s.request->>'mode'='hybrid' ORDER BY s.created_at",
             (actor.id, goal),
@@ -120,16 +140,27 @@ def evaluate(conn, owner, goal, texts):
     if set(row["source_url"] for row in lexical) != set(SOURCES.values()):
         raise ValueError("Incomplete authorized public index")
     recorded = recorded_queries(conn, actor, goal)
-    groups = {"lexical": [], "matched_lexical": [], "hybrid": [], "recorded_selection": []}
+    groups = {
+        "lexical": [], "vector_subset_lexical": [], "vector_subset_hybrid": [],
+        "matched_lexical": [], "hybrid": [], "recorded_selection": [],
+        "same_input_hybrid": [], "same_input_reranked": [],
+    }
+    receipts = []
     unfinished = {}
     for case in cases(texts):
         groups["lexical"].append(measure(retrieval, lexical, texts, case))
         row = recorded.get(case[2])
+        receipt = {"source": case[0], "line": case[1]}
+        receipts.append(receipt)
         if not row:
+            receipt["status"] = "no_recorded_query"
             continue
+        for key in ("status", "embedding", "rerank", "embedding_tokens", "rerank_tokens"):
+            receipt[key] = row[key]
         if row["status"] != "ready":
             unfinished[row["status"]] = unfinished.get(row["status"], 0) + 1
-            continue
+            if row["embedding"] != "result_recorded":
+                continue
         call = Runs(conn).operation(row["id"])
         if call.status != "result_recorded":
             raise ValueError("Missing query embedding receipt")
@@ -139,12 +170,32 @@ def evaluate(conn, owner, goal, texts):
         selected = [build for build in builds if str(build["id"]) in frozen]
         if len(selected) != len(frozen):
             raise ValueError("A previously authorized material is no longer available")
-        groups["matched_lexical"].append(measure(retrieval, selected, texts, case))
-        groups["hybrid"].append(measure(retrieval, selected, texts, case, vector))
+        matched = measure(retrieval, selected, texts, case, search=row)
+        hybrid = measure(retrieval, selected, texts, case, vector, search=row)
+        groups["vector_subset_lexical"].append(matched)
+        groups["vector_subset_hybrid"].append(hybrid)
+        if row["status"] != "ready":
+            continue
+        groups["matched_lexical"].append(matched)
+        groups["hybrid"].append(hybrid)
         evidence = retrieval.selection(actor, row["selection_id"]).evidence
-        groups["recorded_selection"].append(result(texts, case, evidence[:10]))
+        selection = result(texts, case, evidence[:10])
+        groups["recorded_selection"].append(selection)
+        if hybrid["same_rerank_input"]:
+            groups["same_input_hybrid"].append(hybrid)
+            groups["same_input_reranked"].append(selection)
+    usage = {}
+    for operation in ("embedding", "rerank"):
+        known = [r for r in receipts if r.get(operation) == "result_recorded"]
+        usage[operation] = {
+            "recorded": len(known),
+            "unknown": sum(r.get(operation) == "unknown" for r in receipts),
+            "known_tokens": sum(r[operation + "_tokens"] or 0 for r in known),
+            "missing_usage": sum(r[operation + "_tokens"] is None for r in known),
+        }
     return {
-        "actor": str(owner), "goal": str(goal), "unfinished": unfinished,
+        "actor": str(owner), "goal": str(goal), "unfinished": unfinished, "receipts": receipts,
+        "query_usage": usage,
         "summary": {label: summary(rows) for label, rows in groups.items()}, "rows": groups,
     }
 

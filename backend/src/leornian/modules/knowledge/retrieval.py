@@ -51,6 +51,23 @@ def lexical_query(query):
     return meaningful or words, focus
 
 
+def prioritize_literals(rows, query):
+    """An explicit work title names its own section, not every nested section."""
+    titles = set(re.findall(r"《([^《》\n]{1,120})》", query))
+    decimals = set(re.findall(r"(?<!\d)\d+\.\d+(?!\d)", query))
+    if not titles and not decimals:
+        return rows
+
+    def priority(row):
+        section = row["section_path"]
+        named = bool(section and section[-1] in titles)
+        body = named and row["text"].strip().lstrip("# ").strip() != section[-1]
+        numbers = decimals and decimals.issubset(re.findall(r"\d+\.\d+", row["text"]))
+        return named, body, bool(numbers)
+
+    return sorted(rows, key=priority, reverse=True)
+
+
 def planning_evidence_rows(rows, query, *, engine="native"):
     """Read introductions and relevant representative text before planning a curriculum."""
     documents = {}
@@ -630,7 +647,8 @@ class Retrieval:
                 key = row["id"]
                 fused[key] = fused.get(key, 0) + 1 / (60 + rank)
                 values[key] = row
-        return [values[key] for key in sorted(fused, key=lambda k: (-fused[k], str(k)))]
+        ranked = [values[key] for key in sorted(fused, key=lambda k: (-fused[k], str(k)))]
+        return prioritize_literals(ranked, query) if engine == "native" else ranked
 
     @staticmethod
     def bound_ranges(rows, refs):

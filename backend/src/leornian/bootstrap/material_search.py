@@ -1,4 +1,5 @@
 import json
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -282,7 +283,7 @@ class MaterialSearchWorkflow:
                 )
         return row, data, demand, binding, builds
 
-    def operation(self, connection, actor, search_id, purpose, **inputs):
+    def operation(self, connection, actor, search_id, purpose, *, optional=False, **inputs):
         row = connection.execute(
             "SELECT id FROM knowledge.material_search_operations WHERE search_id=%s "
             "AND purpose=%s AND NOT retired",
@@ -290,6 +291,8 @@ class MaterialSearchWorkflow:
         ).fetchone()
         if row:
             return row["id"]
+        if optional and purpose == "rerank" and len(inputs["texts"]) < 2:
+            return None
         operation_id = uuid4()
         binding = prepare_material_call(
             connection,
@@ -540,6 +543,7 @@ class MaterialSearchWorkflow:
                     actor,
                     search_id,
                     "rerank",
+                    optional=ranking.get("rerank") == "auto",
                     texts=[r["text"] for r in rows[:rerank_count]],
                     query=data.query,
                 )
@@ -550,7 +554,20 @@ class MaterialSearchWorkflow:
             order, call = consume_material_call(
                 self.database, self.settings, rerank, row["session_digest"], guard, transport
             )
-            rows = [rows[i] for i in order] + rows[rerank_count:]
+            # A resumed search may use a newer local ranking algorithm. Returned indices
+            # still address the exact ordered texts sent in the original request.
+            documents = call.request.get("input", call.request)["documents"]
+            positions = defaultdict(deque)
+            for i, candidate in enumerate(rows):
+                positions[candidate["text"]].append(i)
+            try:
+                original = [positions[text].popleft() for text in documents]
+            except IndexError as error:
+                raise BusinessError("stale_version", "原重排候选已失效，请重新检索。") from error
+            selected = set(original)
+            rows = [rows[original[i]] for i in order] + [
+                candidate for i, candidate in enumerate(rows) if i not in selected
+            ]
             with self.database.transaction() as connection:
                 guard(connection, actor)
                 Runs(connection).applied(call.id)
