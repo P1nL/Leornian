@@ -455,13 +455,13 @@ def test_actual_runner_claim_route_dispatches_python_without_private_expected(
     # Only queue selection is fixture-scoped. HTTP auth, claim_in authorization and
     # the public/private response contract still use the actual implementations.
     # Old invalid queue rows may legitimately make the unscoped production poll return None.
-    monkeypatch.setattr(
-        JourneyWorkflow,
-        "claim",
-        lambda _self, runner_id, program_environments=(), *, example_terminal=False: owned_claim(
-            database, session, runner_id=runner_id,
-        ),
-    )
+    def claim_for_learner(
+        _self, runner_id, program_environments=(), *, example_terminal=False, portfolio_data=False,
+    ):
+        assert not example_terminal and not portfolio_data
+        return owned_claim(database, session, runner_id=runner_id)
+
+    monkeypatch.setattr(JourneyWorkflow, "claim", claim_for_learner)
     client = TestClient(create_app(replace(settings, runner_token="fixture-controller-token")))
     denied = client.post(
         "/internal/executions/claim",
