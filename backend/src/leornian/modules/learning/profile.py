@@ -89,12 +89,12 @@ class LearningProfiles:
         """Pass matching prior checks. Saved help choices and reflections are historical."""
         current = self.connection.execute(
             "SELECT r.id,r.document->'curriculum' AS curriculum,n.node,"
-            "h.use_prior,h.disputed_prior "
+            "h.use_prior "
             "FROM learning.plans p JOIN learning.goals g ON g.id=p.goal_id "
             "AND g.actor_id=p.actor_id AND g.deleted_at IS NULL "
             "JOIN learning.plan_revisions r ON r.plan_id=p.id AND r.revision=p.active_revision "
             "CROSS JOIN LATERAL jsonb_array_elements(r.document->'nodes') AS n(node) "
-            "LEFT JOIN LATERAL (SELECT use_prior,disputed_prior "
+            "LEFT JOIN LATERAL (SELECT use_prior "
             "FROM learning.node_profile_revisions "
             "WHERE actor_id=p.actor_id AND plan_id=p.id AND plan_revision=r.revision "
             "AND node_key=n.node->>'key' ORDER BY version DESC LIMIT 1) h ON true "
@@ -108,7 +108,7 @@ class LearningProfiles:
             actor, current["id"], current["curriculum"], [current["node"]],
         ).get(node_key)
         if prior:
-            disputed = current["disputed_prior"] or []
+            disputed = self._disputed_prior(actor)
             preferences["prior_evidence"] = [
                 item.model_dump(include={"competency", "dimension", "status"})
                 for item in prior if item.receipt_id not in disputed
@@ -154,14 +154,9 @@ class LearningProfiles:
         coverage = self.covered_checks(actor, receipts) if receipts else {}
         return rows, coverage
 
-    def planning_evidence(self, actor, names):
-        """Before the rubric is agreed, expose only explicitly relevant catalog references."""
-        if not names:
-            return []
-        rows, coverage = self._checks(actor, None)
-        if not rows:
-            return []
-        disputed = {
+    def _disputed_prior(self, actor):
+        """Keep disputed receipts visible to the learner but out of later model requests."""
+        return {
             row["receipt"] for row in self.connection.execute(
                 "SELECT unnest(disputed_prior) AS receipt FROM ("
                 "SELECT DISTINCT ON (p.plan_id,p.plan_revision,p.node_key) p.disputed_prior "
@@ -171,6 +166,15 @@ class LearningProfiles:
                 ") AS current_profiles", (actor.id,),
             )
         }
+
+    def planning_evidence(self, actor, names):
+        """Before the rubric is agreed, expose only explicitly relevant catalog references."""
+        if not names:
+            return []
+        rows, coverage = self._checks(actor, None)
+        if not rows:
+            return []
+        disputed = self._disputed_prior(actor)
         selected = {}
         for row in rows:
             node = row["node"]
@@ -271,7 +275,7 @@ def _recheck_reason(curriculum, node, skill, row, previous):
     if curriculum.get("technologies", []) != prior.get("technologies", []):
         return "技术或版本有变化"
     if row["due"]:
-        return "需要新的复习证据"
+        return "复习证据已到期或仍需补充"
     if len(old["competencies"]) != 1 and not (previous.get("task") or {}).get("verification"):
         return "原考核涉及多项能力"
     if ((node.get("source_refs") or skill.get("definition_id"))

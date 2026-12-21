@@ -149,25 +149,29 @@ def test_prior_gate_guides_a_new_course_without_granting_credit_or_replaying_pri
     gates.start(session.token, gate.id)
     gates.submit(session.token, gate.id, str(uuid4()), submit_data())
 
-    job = workflow.submit(session.token, str(uuid4()), GoalInput(title="Apply iteration"))
-    with database.transaction() as connection:
-        event = connection.execute(
-            "SELECT event_id FROM platform.outbox WHERE job_id=%s", (job.job_id,),
-        ).fetchone()
-    workflow.process_goal(event["event_id"])
-    goal_id = workflow.job(session.token, job.job_id).result_ref
-    discussion = tutor.conversation(session.token, goal_id)
-    task = tutor.submit_plan(
-        session.token, discussion.id, str(uuid4()),
-        PlanningInput(text="Apply iteration in a new example", expected_revision=0),
-    )
-    document = plan.latest.document.model_dump(mode="json")
-    document["title"] = "Another course"
-    document["assumptions"] = ["Use a Python list for the exercise."]
-    document["nodes"][0]["source_refs"] = []
-    execute(tutor, settings, task.run_id, document)
-    new = next(p for p in workflow.snapshot(session.token).plans if p.goal_id == goal_id)
-    revision = tutor.confirm_plan(session.token, new.id, 1).active
+    def related_course(title):
+        job = workflow.submit(session.token, str(uuid4()), GoalInput(title=title))
+        with database.transaction() as connection:
+            event = connection.execute(
+                "SELECT event_id FROM platform.outbox WHERE job_id=%s", (job.job_id,),
+            ).fetchone()
+        workflow.process_goal(event["event_id"])
+        goal_id = workflow.job(session.token, job.job_id).result_ref
+        discussion = tutor.conversation(session.token, goal_id)
+        task = tutor.submit_plan(
+            session.token, discussion.id, str(uuid4()),
+            PlanningInput(text="Apply iteration in a new example", expected_revision=0),
+        )
+        document = plan.latest.document.model_dump(mode="json")
+        document["title"] = title
+        document["assumptions"] = ["Use a Python list for the exercise."]
+        document["nodes"][0]["source_refs"] = []
+        execute(tutor, settings, task.run_id, document)
+        draft = next(p for p in workflow.snapshot(session.token).plans if p.goal_id == goal_id)
+        return tutor.confirm_plan(session.token, draft.id, 1)
+
+    new = related_course("Apply iteration")
+    revision = new.active
     profile = LearningEvidenceWorkflow(database)
     node = profile.profile(session.token, revision.id).nodes[0]
     assert node.prior_evidence[0].receipt_id == gate.id
@@ -192,8 +196,13 @@ def test_prior_gate_guides_a_new_course_without_granting_credit_or_replaying_pri
     disputed = profile.update_node(session.token, revision.id, "loops", update)
     assert disputed.disputed_prior == [gate.id]
     assert disputed.prior_evidence == node.prior_evidence
+    third = related_course("Another application")
+    visible = profile.profile(session.token, third.active.id).nodes[0]
+    assert visible.prior_evidence[0].receipt_id == gate.id
     with database.transaction() as connection:
-        assert profiles_in(connection).teaching_preferences(session.actor, new.id, 1, "loops") == {}
+        profiles = profiles_in(connection)
+        assert profiles.teaching_preferences(session.actor, new.id, 1, "loops") == {}
+        assert profiles.teaching_preferences(session.actor, third.id, 1, "loops") == {}
     disabled = profile.update_node(session.token, revision.id, "loops", update.model_copy(
         update={"expected_version": 1, "use_prior": False, "disputed_prior": []},
     ))
@@ -204,8 +213,9 @@ def test_prior_gate_guides_a_new_course_without_granting_credit_or_replaying_pri
         update={"expected_version": 2, "use_prior": True, "disputed_prior": []},
     ))
     with database.transaction() as connection:
-        current = profiles_in(connection).teaching_preferences(session.actor, new.id, 1, "loops")
-        assert current == advice
+        profiles = profiles_in(connection)
+        assert profiles.teaching_preferences(session.actor, new.id, 1, "loops") == advice
+        assert profiles.teaching_preferences(session.actor, third.id, 1, "loops") == advice
         connection.execute(
             "UPDATE learning.review_cards SET last_rating='again' WHERE source_receipt=%s",
             (gate.id,),
