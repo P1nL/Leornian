@@ -112,6 +112,7 @@ class WorkspaceLoopHost(AgentLoopHost):
             )
             if result.get("work_id"):
                 self.actions.work_id = UUID(result["work_id"])
+                self.loop.work = self.loop.work.opened(result)
             await self.stream.tool_result(
                 tool_name=WORK_TOOL, result=tool_output(result),
                 source=self.loop.source, stage=self.loop.stage,
@@ -249,6 +250,7 @@ class WorkspaceLoopHost(AgentLoopHost):
             result = await self._execute(row, answer, metadata)
             if result.get("work_id"):
                 self.actions.work_id = UUID(result["work_id"])
+                self.loop.work = self.loop.work.opened(result)
                 metadata["work_id"] = result["work_id"]
         except ValidationError:
             result = {"status": "invalid_request", "message": "请核对文件路径和操作参数。"}

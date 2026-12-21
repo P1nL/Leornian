@@ -110,6 +110,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/host/works/{work_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Local File */
+        get: operations["preview_local_file_v1_host_works__work_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/changes/{change_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local Change */
+        get: operations["local_change_v1_host_works__work_id__changes__change_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/changes/{change_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Local Change */
+        post: operations["undo_local_change_v1_host_works__work_id__changes__change_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/host/works/{work_id}/git": {
         parameters: {
             query?: never;
@@ -138,6 +189,74 @@ export interface paths {
         /** Select Work Context */
         put: operations["select_work_context_v1_collaboration_context__session_id__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Work Permissions */
+        get: operations["work_permissions_v1_host_works__work_id__permissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/works/{work_id}/permissions/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Work Permission */
+        delete: operations["revoke_work_permission_v1_host_works__work_id__permissions__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/operations/{operation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Host Operation */
+        get: operations["read_host_operation_v1_host_operations__operation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/host/operations/{operation_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Host Operation */
+        post: operations["stop_host_operation_v1_host_operations__operation_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5747,6 +5866,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7431,6 +7552,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7975,6 +8098,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -10100,6 +10225,19 @@ export interface components {
             type: "line_review";
             /** Annotations */
             annotations: components["schemas"]["LineAnnotation"][];
+        };
+        /** LocalChange */
+        LocalChange: {
+            /** Path */
+            path: string;
+            /** Before */
+            before: string | null;
+            /** Current */
+            current: string;
+            /** Changed */
+            changed: boolean;
+            /** Restored */
+            restored: boolean;
         };
         /** LocalEdit */
         LocalEdit: {
@@ -15617,6 +15755,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -15674,6 +15814,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -15915,6 +16057,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -16243,6 +16387,8 @@ export interface components {
             revision: number;
             /** Group */
             group?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -17552,6 +17698,23 @@ export interface components {
             revision: number;
             link: components["schemas"]["WorkLink"] | null;
         };
+        /** WorkGrant */
+        WorkGrant: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Capability */
+            capability: string;
+            /** Target */
+            target: string;
+            /**
+             * Lifetime
+             * @enum {string}
+             */
+            lifetime: "session" | "work";
+        };
         /** WorkLink */
         WorkLink: {
             /** Plan Revision */
@@ -17614,6 +17777,32 @@ export interface components {
             local_revisions?: {
                 [key: string]: string;
             } | null;
+        };
+        /** WorkReceipt */
+        WorkReceipt: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Work Id */
+            work_id: string | null;
+            /** Operation */
+            operation: string;
+            /** Status */
+            status: string;
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** Approval Seconds */
+            approval_seconds?: number | null;
         };
         /** WorkSave */
         WorkSave: {
@@ -18230,6 +18419,101 @@ export interface operations {
             };
         };
     };
+    preview_local_file_v1_host_works__work_id__preview_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_change_v1_host_works__work_id__changes__change_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_local_change_v1_host_works__work_id__changes__change_id__undo_post: {
+        parameters: {
+            query: {
+                command_id: string;
+            };
+            header?: never;
+            path: {
+                work_id: string;
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     view_git_v1_host_works__work_id__git_get: {
         parameters: {
             query: {
@@ -18277,6 +18561,129 @@ export interface operations {
                 "application/json": components["schemas"]["WorkContext"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    work_permissions_v1_host_works__work_id__permissions_get: {
+        parameters: {
+            query: {
+                session_id: string;
+            };
+            header?: never;
+            path: {
+                work_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkGrant"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_work_permission_v1_host_works__work_id__permissions__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_host_operation_v1_host_operations__operation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_host_operation_v1_host_operations__operation_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {
@@ -20707,7 +21114,9 @@ export interface operations {
     };
     portfolio_snapshots_v1_plans__plan_id__portfolio_snapshots_get: {
         parameters: {
-            query?: never;
+            query?: {
+                work_id?: string | null;
+            };
             header?: never;
             path: {
                 plan_id: string;

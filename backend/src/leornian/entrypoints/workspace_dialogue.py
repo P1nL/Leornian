@@ -28,6 +28,7 @@ from leornian.entrypoints.workspace_knowledge import (
     selected_knowledge,
     verify_selected_knowledge,
 )
+from leornian.modules.execution.work_operations import WorkOperations
 from leornian.modules.tutor.message_blocks import SIMULATION_INSTRUCTION, wants_simulation
 from leornian.shared_kernel.errors import BusinessError
 
@@ -197,7 +198,12 @@ async def reconcile_dialogues(database):
                 and turn["status"] in terminal):
             await asyncio.to_thread(
                 DialogueTurn(database, row["id"]).finish, terminal[turn["status"]],
+                close_operations=_reconcile_work,
             )
+
+
+def _reconcile_work(connection, actor, session, turn):
+    WorkOperations(connection, actor).recover_terminal_turn(session, turn)
 
 
 def install_dialogue(database, settings):
@@ -235,7 +241,9 @@ def install_dialogue(database, settings):
             status = "cancelled"
             raise
         finally:
-            await asyncio.shield(asyncio.to_thread(turn.finish, status))
+            await asyncio.shield(
+                asyncio.to_thread(turn.finish, status, close_operations=_reconcile_work)
+            )
 
     AgenticChatPipeline._build_system_prompt = build_system
     AgenticChatPipeline.run = run

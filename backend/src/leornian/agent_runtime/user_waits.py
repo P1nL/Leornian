@@ -39,6 +39,17 @@ class UserWait:
         with self.database.transaction() as connection:
             return self.current(connection)
 
+    @staticmethod
+    def approval_seconds(connection, actor_id, operation_id):
+        row = connection.execute(
+            "SELECT extract(epoch FROM answered_at-created_at) AS seconds "
+            "FROM runtime.user_waits WHERE actor_id=%s AND kind='approval' "
+            "AND request->>'operation'=%s", (actor_id, str(operation_id)),
+        ).fetchone()
+        if not row:
+            return 0.0
+        return float(row["seconds"]) if row["seconds"] is not None else None
+
     def start(self, message: str, kind: str, request: dict):
         with self.database.transaction() as connection:
             current = Collaboration(connection, self.actor_id).get(

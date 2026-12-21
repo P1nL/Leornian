@@ -158,6 +158,8 @@ class WorkActions:
                 if self.work_id:
                     self._files(conn, actor)
                 return existing
+            if data.action not in READ_ONLY:
+                operations.ensure_known(self.work_id, data)
             versions = {}
             if data.action in LOCATION:
                 if not Path(data.path).is_absolute():
@@ -220,8 +222,11 @@ class WorkActions:
                 ):
                     raise BusinessError("precondition_failed", "该次操作的许可已撤销。")
             if data.action not in LOCATION:
-                if _state(self._files(conn, actor), data) != scope["versions"]:
+                files = self._files(conn, actor, writing=data.action not in READ_ONLY)
+                if _state(files, data) != scope["versions"]:
                     raise BusinessError("stale_version", "原文件已更新，请重新核对差异。")
+            if data.action not in READ_ONLY:
+                operations.ensure_known(self.work_id, data)
             operations.claim(operation, scope)
             return row, None
 
@@ -309,11 +314,12 @@ class WorkActions:
             output[channel] = (output[channel] + text)[-16000:]
             emit(channel, text)
 
+        timing = {}
         result = run_host_process(
             root, data.text, access=row["scope"]["access"], network=data.network,
-            timeout=data.timeout, emit=write, cancelled=stopped,
+            timeout=data.timeout, emit=write, cancelled=stopped, timing=timing,
         )
-        return {**output, **result}
+        return {**output, **result, "timing": timing}
 
 
 def approval_card(row):

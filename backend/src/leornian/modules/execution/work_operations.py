@@ -57,6 +57,7 @@ class WorkReceipt(Contract):
     started_at: datetime | None
     finished_at: datetime | None
     result: dict | None
+    approval_seconds: float | None = Field(default=None, ge=0)
 
 
 class WorkOperations:
@@ -71,6 +72,28 @@ class WorkOperations:
             "AND result->>'work_id'=%s LIMIT 1",
             (self.actor, session, generation, str(work_id)),
         ).fetchone() is not None
+
+    def recover_terminal_turn(self, session, turn):
+        """A terminal chat cannot supply a missing process exit or authorize another run."""
+        self.db.execute(
+            "UPDATE execution.work_operations SET finished_at=now(),"
+            "status=CASE WHEN status='running' THEN 'unknown' ELSE 'cancelled' END,"
+            "result=CASE WHEN status='running' THEN "
+            """'{"outcome":"unknown","message":"执行中断，请核对实际结果。"}'::jsonb """
+            """ELSE '{"outcome":"cancelled"}'::jsonb END """
+            "WHERE actor_id=%s AND session_key=%s AND turn_key=%s "
+            "AND status IN ('running','pending')",
+            (self.actor, session, turn),
+        )
+
+    def ensure_known(self, work_id, action):
+        if self.db.execute(
+            "SELECT 1 FROM execution.work_operations WHERE actor_id=%s "
+            "AND work_id IS NOT DISTINCT FROM %s AND status IN ('running','unknown') "
+            "AND request=%s LIMIT 1",
+            (self.actor, work_id, Jsonb(action.model_dump(mode="json", exclude_defaults=True))),
+        ).fetchone():
+            raise BusinessError("unknown_unresolved", "该操作已有执行记录，请先核对原结果。")
 
     def grants(self, work_id, generation):
         rows = self.db.execute(
@@ -154,4 +177,4 @@ class WorkOperations:
 
     def receipt(self, operation):
         row = self.get(operation)
-        return WorkReceipt(**{name: row[name] for name in WorkReceipt.model_fields})
+        return WorkReceipt(**{name: row[name] for name in WorkReceipt.model_fields if name in row})

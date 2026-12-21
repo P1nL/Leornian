@@ -149,6 +149,25 @@ def test_running_grant_revocation_and_operation_cancellation(project):
     assert execute(actions, second)["status"] == "cancelled"
 
 
+def test_interrupted_terminal_never_repeats_an_unconfirmed_effect(project):
+    _, _, actions = project
+    command = WorkAction(action="terminal", text="Get-Date")
+    operation = actions.prepare("start", command)
+    actions.claim(operation["id"], "仅此一次")
+    with actions.database.transaction() as conn:
+        operations = WorkOperations(conn, actions.actor_id)
+        WorkOperations(conn, uuid4()).recover_terminal_turn(actions.session, actions.turn)
+        assert operations.receipt(operation["id"]).status == "running"
+        operations.recover_terminal_turn(actions.session, actions.turn)
+        operations.recover_terminal_turn(actions.session, actions.turn)
+        receipt = operations.receipt(operation["id"])
+        assert receipt.status == "unknown" and receipt.finished_at
+    with pytest.raises(BusinessError, match="核对"):
+        execute(actions, actions.prepare("start", command))
+    with pytest.raises(BusinessError, match="核对"):
+        replace(actions, turn=str(uuid4())).prepare("new-call", command)
+
+
 def test_git_uses_selected_files_and_preserves_other_staged_work(project):
     _, path, actions = project
 
@@ -175,6 +194,56 @@ def test_git_uses_selected_files_and_preserves_other_staged_work(project):
     assert "+value = 22" in diff["output"]
     history = execute(actions, actions.prepare("log", WorkAction(action="git_history")))
     assert "Implement ledger" in history["output"]
+
+
+def test_remote_git_requires_permission_and_decline_preserves_both_repositories(project):
+    client, path, actions = project
+    remote = path.parent / "remote.git"
+    subprocess.run(["git", "init", "--bare", "--quiet", str(remote)], check=True)
+    subprocess.run(["git", "init", "--quiet", str(path)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=path, check=True)
+    subprocess.run(["git", "add", "main.py"], cwd=path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Student", "-c", "user.email=student@example.invalid",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "First exercise"], cwd=path, check=True,
+    )
+    command = WorkAction(action="terminal", text="git push origin HEAD:main", network=True)
+    configure(client, actions.session, "extended", "existing")
+    with pytest.raises(BusinessError, match="已有权限"):
+        actions.prepare("blocked", command)
+    configure(client, actions.session, "extended", "ask")
+    row = actions.prepare("ask", command)
+    assert row["scope"]["permission"] == ["network", command.text]
+    assert execute(actions, row, "拒绝")["status"] == "declined"
+    assert subprocess.check_output(["git", "for-each-ref"], cwd=remote) == b""
+    status = subprocess.check_output(["git", "status", "--porcelain", "--", "main.py"], cwd=path)
+    assert status == b""
+    assert subprocess.check_output(["git", "rev-list", "--count", "HEAD"], cwd=path).strip() == b"1"
+
+
+def test_changing_device_owner_prevents_pending_access_and_preserves_files(project, workflow):
+    import json
+    from pathlib import Path
+
+    client, path, actions = project
+    configure(client, actions.session, "read")
+    edit = WorkAction(action="edit", path="main.py", original="21", text="42")
+    row = actions.prepare("before-switch", edit)
+    second = workflow.create_session("Other learner")
+    owner = Path(actions.settings.workspace_owner_file)
+    first = owner.read_bytes()
+    owner.write_text(json.dumps({"actor": str(second.actor.id)}), encoding="utf8")
+    endpoint = f"/v1/host/works/{actions.work_id}/file?path=main.py"
+    assert not client.get(endpoint).is_success
+    foreign = {"Authorization": "Bearer " + second.token}
+    assert client.get(endpoint, headers=foreign).status_code == 404
+    with pytest.raises(BusinessError, match="所有者"):
+        execute(actions, row, "仅此一次")
+    owner.write_bytes(first)
+    assert client.get(endpoint).json()["content"].splitlines() == ["value = 21"]
+    assert client.delete(f"/v1/host/works/{actions.work_id}").status_code == 204
+    assert not client.get(endpoint).is_success
+    assert (path / "main.py").read_text() == "value = 21\n"
 
 
 def test_open_in_original_chat_and_revoke_history_without_replaying_private_tools(project):

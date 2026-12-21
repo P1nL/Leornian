@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -210,9 +210,15 @@ class WorkTurn:
             )
         return current
 
+    def opened(self, result):
+        context = WorkContext(work_id=UUID(result["work_id"]))
+        facts = {"work_id": result["work_id"], "title": result["title"], "storage": "local"}
+        return replace(self, context=context, facts=facts)
+
     def verify(self, conn, *, check_version=True):
+        identity = {"work_actor_id": str(self.actor_id)}
         if not self.context:
-            return {}
+            return identity
         actor = PgIdentityStore(conn).get_actor(self.actor_id)
         if not actor or not WorkspaceSearch.for_actor(self.settings, actor):
             raise BusinessError("source_not_current", "当前工作区身份已改变。")
@@ -240,4 +246,4 @@ class WorkTurn:
                 self.facts["revision"]
             ):
                 raise BusinessError("stale_version", "作品已有新版本，请核对引用。")
-        return {"work_id": str(current.work_id), "work_revision": current.revision}
+        return {**identity, "work_id": str(current.work_id), "work_revision": current.revision}

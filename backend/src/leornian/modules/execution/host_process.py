@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 from leornian.shared_kernel.errors import BusinessError
 
@@ -170,7 +171,7 @@ def _tools(command: str, directory: Path):
     return shell, os.pathsep.join(map(str, paths))
 
 
-def _launch(base, work, command, extra, sid, network, timeout, emit, cancelled):
+def _launch(base, work, command, extra, sid, network, timeout, emit, cancelled, timing):
     from . import windows_process
 
     scratch = base / "scratch"
@@ -205,13 +206,17 @@ def _launch(base, work, command, extra, sid, network, timeout, emit, cancelled):
             "\n".join([*prefix, command])]
     if cancelled():
         return {"outcome": "cancelled", "exit_code": None}
-    return windows_process.execute(sid, network, work, argv, env, timeout, emit, cancelled)
+    started = monotonic()
+    result = windows_process.execute(sid, network, work, argv, env, timeout, emit, cancelled)
+    timing["tool_seconds"] = monotonic() - started
+    return result
 
 
 def run_host_process(
     root: Path, command: str, *, access: str, network: bool, timeout: int,
     emit: Callable[[str, str], None], cancelled: Callable[[], bool],
     extra_roots: tuple[Path, ...] = (),
+    timing: dict | None = None,
 ) -> dict:
     if os.name != "nt":
         raise BusinessError("precondition_failed", "请在支持主机隔离执行的 Windows 客户端运行。")
@@ -222,6 +227,8 @@ def run_host_process(
 
     from . import windows_process
 
+    started = monotonic()
+    timing = {} if timing is None else timing
     dispatching = False
     try:
         with (
@@ -238,7 +245,7 @@ def run_host_process(
             versions = _snapshot(root, work)
             dispatching = True
             result = _launch(
-                base, work, command, extra_roots, sid, network, timeout, emit, cancelled,
+                base, work, command, extra_roots, sid, network, timeout, emit, cancelled, timing,
             )
             result.update(changed_files=[], conflicts=[])
             if result["outcome"] == "completed" and access != "read":
@@ -254,3 +261,5 @@ def run_host_process(
             # The caller records UNKNOWN once the command may have taken effect.
             raise OSError("主机命令执行中断，请核对原回执。") from error
         raise BusinessError("precondition_failed", "本机无法准备或完成隔离命令执行。") from error
+    finally:
+        timing["file_environment_seconds"] = monotonic() - started - timing.get("tool_seconds", 0)

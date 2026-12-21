@@ -102,7 +102,7 @@ class DialogueTurn:
             else:
                 Runs(connection).record(call_id, unknown=True)
 
-    def finish(self, status):
+    def finish(self, status, *, close_operations=None):
         with self.database.transaction() as connection:
             active = connection.execute(
                 "SELECT id,session_key,turn_key FROM runtime.dialogue_turns "
@@ -111,17 +111,27 @@ class DialogueTurn:
             ).fetchone()
             if not active:
                 return
+            last = connection.execute(
+                "SELECT context_manifest->>'work_actor_id' AS actor_id "
+                "FROM runtime.external_calls WHERE dialogue_id=%s ORDER BY step DESC LIMIT 1",
+                (self.id,),
+            ).fetchone()
+            actor = UUID(last["actor_id"]) if last and last["actor_id"] else None
             if status in {"cancelled", "paused"} and connection.execute(
                 "SELECT 1 FROM runtime.user_waits WHERE session_key=%s AND turn_key=%s "
+                "AND (%s::uuid IS NULL OR actor_id=%s) "
                 "AND status='suspended' AND request->>'owner_released'='true'",
-                (active["session_key"], active["turn_key"]),
+                (active["session_key"], active["turn_key"], actor, actor),
             ).fetchone():
                 return
+            if actor and close_operations:
+                close_operations(connection, actor, active["session_key"], active["turn_key"])
             connection.execute(
                 "UPDATE runtime.user_waits SET status='cancelled',request=request-'continuation' "
                 "WHERE session_key=%s AND turn_key=%s "
+                "AND (%s::uuid IS NULL OR actor_id=%s) "
                 "AND status IN ('waiting','suspended','answered')",
-                (active["session_key"], active["turn_key"]),
+                (active["session_key"], active["turn_key"], actor, actor),
             )
             connection.execute(
                 "UPDATE runtime.external_calls SET status='unknown',error_code='transport_unknown' "

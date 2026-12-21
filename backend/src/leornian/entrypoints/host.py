@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import Depends, Response
 
 from leornian.agent_runtime.collaboration import Collaboration, SessionKey, WorkContext
+from leornian.agent_runtime.user_waits import UserWait
 from leornian.bootstrap.host import HostWorkflow
 from leornian.modules.execution.local_files import (
     LocalChange,
@@ -90,7 +91,9 @@ def install(app, database, bearer, settings):
             receipt = WorkOperations(connection, actor.id).receipt(operation_id)
             if receipt.work_id:
                 LocalFiles(connection, actor.id, receipt.work_id)
-            return receipt
+            return receipt.model_copy(update={
+                "approval_seconds": UserWait.approval_seconds(connection, actor.id, operation_id),
+            })
 
     @app.post("/v1/host/operations/{operation_id}/cancel", status_code=204)
     def stop_host_operation(operation_id: UUID, token: auth):
