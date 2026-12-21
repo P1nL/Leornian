@@ -22,7 +22,7 @@ vi.mock("@/lib/workspace-drafts", () => ({
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
 const activeCap: CapabilityDef = {

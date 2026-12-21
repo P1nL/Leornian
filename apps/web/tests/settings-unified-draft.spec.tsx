@@ -251,25 +251,32 @@ it.each(["/api/settings/draft", "/api/settings/apply"])("shows a denied %s write
   expect(live.services.llm.profiles[0].name).toBe("Retained draft");
 });
 
-it("stages language and appearance without changing browser preferences until Apply", async () => {
+it("can discard appearance edits before autosave and apply a later change immediately", async () => {
   render(<App page="appearance" />);
   await ready();
-  await act(async () => {
-    await settings.updateTheme("dark");
-    await settings.updateLanguage("zh");
-    await settings.updateCodeBlockShowLineNumbers(true);
-  });
-  expect(settings.theme).toBe("dark");
-  expect(settings.language).toBe("zh");
-  expect(settings.codeBlockShowLineNumbers).toBe(true);
-  expect(mocks.theme).not.toHaveBeenCalled();
-  expect(writes("/api/settings/ui")).toHaveLength(0);
-  await act(() => settings.discardDraft());
-  expect(settings.theme).toBe("snow");
-  await act(() => settings.updateTheme("dark"));
-  await act(() => settings.applyCatalog());
-  expect(mocks.theme).toHaveBeenCalledWith("dark");
-  expect(resources.ui.theme).toBe("dark");
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      await settings.updateTheme("dark");
+      await settings.updateLanguage("zh");
+      await settings.updateCodeBlockShowLineNumbers(true);
+    });
+    expect(settings.theme).toBe("dark");
+    expect(settings.language).toBe("zh");
+    expect(settings.codeBlockShowLineNumbers).toBe(true);
+    expect(mocks.theme).not.toHaveBeenCalled();
+    expect(writes("/api/settings/ui")).toHaveLength(0);
+    await act(() => settings.discardDraft());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(writes("/api/settings/ui")).toHaveLength(0);
+    expect(settings.theme).toBe("snow");
+    await act(() => settings.updateTheme("dark"));
+    await act(() => settings.applyCatalog());
+    expect(mocks.theme).toHaveBeenCalledWith("dark");
+    expect(resources.ui.theme).toBe("dark");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("removes pending state when an edit is reverted", async () => {
