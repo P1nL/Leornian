@@ -135,6 +135,55 @@ def test_gateway_streams_once_and_records_normalized_complete_receipt(asynchrono
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("ending", [
+    "complete", "partial_done", "no_boundary", "no_done", "no_finish",
+])
+def test_chat_terminal_event_precedes_proxy_disconnect(asynchronous, ending):
+    sent = []
+    usage = {"prompt_tokens": 25, "completion_tokens": 4, "cost": 0.018,
+             "prompt_tokens_details": {"cached_tokens": 12}}
+
+    def chunks():
+        finish = {} if ending == "no_finish" else {"finish_reason": "stop"}
+        yield frames({"delta": {"content": "Answer"}, **finish}, usage=usage).split(b"[DONE]")[0]
+        if ending != "no_done":
+            yield b"[DO"
+            if ending != "partial_done":
+                yield b"NE]\r\n\r"
+                if ending != "no_boundary":
+                    yield b"\n"
+        raise httpx.RemoteProtocolError("The proxy disconnected without closing its HTTP body")
+
+    async def async_chunks():
+        for part in chunks():
+            yield part
+
+    def handle(request):
+        sent.append(request)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"},
+            content=async_chunks() if asynchronous else chunks(),
+        )
+
+    gateway = ChatCompletionsGateway(Settings(
+        model_enabled=True, model_base_url="https://provider.invalid/v1",
+        model_name="test", model_api_key="owned-secret",
+    ), httpx.MockTransport(handle))
+    policy = {"timeout_seconds": 10, "connect_timeout_seconds": 2, "response_bytes": 50000}
+    request = {"model": "test", "stream": True}
+    if ending == "complete":
+        receipt = gateway.send(gateway.endpoint, request, policy=policy if asynchronous else None)
+        body = json.loads(receipt.body)
+        assert body["usage"] == usage
+        assert body["choices"][0]["message"]["content"] == "Answer"
+        assert body["choices"][0]["finish_reason"] == "stop"
+    else:
+        with pytest.raises(DeliveryUnknown):
+            gateway.send(gateway.endpoint, request, policy=policy if asynchronous else None)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
 def test_model_clock_uses_output_chunks_not_headers_or_usage_trailers(monkeypatch, asynchronous):
     started = now = 100
     monkeypatch.setattr(call_diagnostics, "time", SimpleNamespace(

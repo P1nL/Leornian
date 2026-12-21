@@ -34,6 +34,7 @@ class Exchange:
         self.started = time.monotonic()
         self.phase = "before_headers"
         self.status = self.headers_ms = self.first_body_ms = None
+        self.stream_stage = self.last_body_ms = None
         self.received_bytes = 0
         self.model_started = self.chunk_at = time.perf_counter()
         self.first_output = self.last_output = None
@@ -57,8 +58,9 @@ class Exchange:
     def received(self, chunk):
         if chunk:
             self.chunk_at = time.perf_counter()
+            self.last_body_ms = elapsed_ms(self.started)
             if self.first_body_ms is None:
-                self.first_body_ms = elapsed_ms(self.started)
+                self.first_body_ms = self.last_body_ms
         self.received_bytes += len(chunk)
 
     def output_delta(self):
@@ -77,6 +79,7 @@ class Exchange:
     def measurements(self):
         return dict(phase=self.phase, http_status=self.status, headers_ms=self.headers_ms,
                     first_body_ms=self.first_body_ms, received_bytes=self.received_bytes,
+                    stream_stage=self.stream_stage, last_body_ms=self.last_body_ms,
                     duration_ms=elapsed_ms(self.started))
 
 

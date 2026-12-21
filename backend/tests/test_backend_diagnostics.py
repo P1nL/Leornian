@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leornian.agent_runtime.call_diagnostics import Exchange, call_context
-from leornian.agent_runtime.contracts import StoredCall, TurnAccepted
+from leornian.agent_runtime.contracts import RoleSpec, StoredCall, TurnAccepted
 from leornian.agent_runtime.gateway import ChatCompletionsGateway, DeliveryUnknown
 from leornian.entrypoints.api import create_app
 from leornian.entrypoints.http_diagnostics import accepted_turn
@@ -89,6 +89,44 @@ def test_truncated_http_body_keeps_status_and_wire_phase_without_logging_content
         "private learner response", "private-api-key", "private prompt",
         "untrusted-provider-header",
     ))
+
+
+@pytest.mark.parametrize("protocol", ["openai_responses", "chat_completions"])
+def test_stream_interruption_records_only_known_protocol_stages(log_lines, protocol):
+    def chunks():
+        if protocol == "openai_responses":
+            yield b'data: {"type":"response.output_text.delta","delta":"private learner"}\n\n'
+            yield b'data: {"type":"private event name"}\n\n'
+            yield b'data: {"type":"response.completed","response":'
+        else:
+            yield b'data: {"choices":[{"finish_reason":"stop","delta":{"content":"private"}}]}\n\n'
+            yield b'data: {"choices":[],"usage":{"prompt_tokens":4,"private":7}}\n\n'
+            yield b'data: [DO'
+        raise httpx.RemoteProtocolError("private proxy error")
+
+    settings = Settings(
+        model_enabled=True, model_name="test", model_api_key="secret",
+        model_base_url="https://example.invalid", model_protocol=protocol,
+        model_context_tokens=128000, model_max_output_tokens=4096,
+    )
+    gateway = ChatCompletionsGateway(settings, httpx.MockTransport(lambda _: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=chunks(),
+    )))
+    messages = [{"role": "user", "content": "private prompt"}]
+    request = gateway.request(
+        messages, require_tool=False, allowed_tools=(),
+        policy=gateway.policy(RoleSpec(messages=messages)),
+    )
+    with pytest.raises(DeliveryUnknown, match="RemoteProtocolError"):
+        gateway.send(gateway.endpoint, request)
+    logs = log_lines()
+    error, = [row for row in logs if row["event"] == "external_call.unknown"]
+    assert error["stream_stage"] == (
+        "response.output_text.delta" if protocol == "openai_responses" else "chat_usage"
+    )
+    assert error["phase"] == "read_body"
+    assert 0 <= error["first_body_ms"] <= error["last_body_ms"] <= error["duration_ms"]
+    assert "private" not in str(logs) and "secret" not in str(logs)
 
 
 def test_connect_timeout_has_no_fabricated_http_response(log_lines):

@@ -18,6 +18,8 @@ class CompletionStream:
         self.finish_reason = None
         self.usage = None
         self.done = False
+        self.complete = False
+        self.stage = "chat_stream"
         self.progress = progress
         self.thinking = thinking
         self.phase = None
@@ -31,6 +33,14 @@ class CompletionStream:
         while "\n" in self.buffer:
             line, self.buffer = self.buffer.split("\n", 1)
             line = line.rstrip("\r")
+            if self.done:
+                if not line:
+                    self.complete = bool(self.finish_reason)
+                    self.stage = "chat_complete" if self.complete else "chat_missing_finish"
+                    return
+                if line.startswith("data:"):
+                    raise ValueError("conflicting completion trailer")
+                continue
             if not line.startswith("data:"):
                 continue
             data = line[5:].strip()
@@ -54,6 +64,7 @@ class CompletionStream:
                     self.metadata[key] = event[key]
             if event.get("usage"):
                 self.usage = event["usage"]
+                self.stage = "chat_usage"
             for choice in event.get("choices", []):
                 if choice.get("index", 0) != 0:
                     continue
@@ -74,6 +85,7 @@ class CompletionStream:
                         target["function"][key] += tool.get("function", {}).get(key) or ""
                 if choice.get("finish_reason"):
                     self.finish_reason = choice["finish_reason"]
+                    self.stage = "chat_finish"
                     for key in ("annotations", "server_tool_calls"):
                         if key in delta:
                             self.message[key] = delta[key]
@@ -121,10 +133,15 @@ class NativeCompletionStream:
         self.buffer = ""
         self.data = []
         self.terminal = None
+        self.stage = "native_stream"
         self.reasoning = []
         self.message = None
         self.open_blocks = set()
         self.tool_input = {}
+
+    @property
+    def complete(self):
+        return self.terminal is not None
 
     def feed(self, chunk):
         self.buffer += self.decoder.decode(chunk)
@@ -148,6 +165,17 @@ class NativeCompletionStream:
                 self._anthropic(kind, event)
             else:
                 self._responses(kind, event)
+            if self.complete:
+                self.stage = "native_terminal"
+            elif kind in {
+                "response.created", "response.in_progress", "response.output_item.added",
+                "response.output_text.delta", "response.output_text.done",
+                "response.function_call_arguments.delta", "response.function_call_arguments.done",
+                "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+                "response.output_item.done", "message_start", "content_block_start",
+                "content_block_delta", "content_block_stop", "message_delta",
+            }:
+                self.stage = kind
 
     def _responses(self, kind, event):
         if kind == "response.output_text.delta":

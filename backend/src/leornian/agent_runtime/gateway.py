@@ -361,9 +361,9 @@ class ChatCompletionsGateway:
             stream.feed(chunk)
         except (ValueError, KeyError, TypeError):
             raise DeliveryUnknown("invalid_completion_stream") from None
-        # Native protocols carry the complete receipt in a terminal event. Waiting for
-        # a later socket close can lose it when a proxy stalls after that event.
-        return isinstance(stream, NativeCompletionStream) and stream.terminal is not None
+        # A chat finish reason alone can precede the usage trailer and the [DONE] event.
+        trace.stream_stage = stream.stage
+        return stream.complete
 
     def send(self, endpoint: str, request: dict[str, Any], *, policy=None) -> Receipt:
         wire = self.check_destination(endpoint, request)
