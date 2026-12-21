@@ -16,6 +16,7 @@ class WorkAction(Contract):
     action: Literal[
         "open", "create", "tree", "read", "search", "edit", "write", "undo",
         "git_status", "git_diff", "git_history", "git_init", "git_commit", "terminal",
+        "git_branches", "git_new_branch", "git_remote_branches",
     ]
     path: str = Field(default="", max_length=2048)
     text: str = Field(default="", max_length=100_000)
@@ -35,6 +36,8 @@ class WorkAction(Contract):
             raise ValueError("Missing command, search text, commit message or edit id")
         if self.action == "git_commit" and (not self.paths or len(self.text) > 4096):
             raise ValueError("Specify the files and a commit message")
+        if self.action in {"git_new_branch", "git_remote_branches"} and not self.path:
+            raise ValueError("Specify the new branch or existing remote name")
         if self.action == "terminal" and self.paths:
             if len(self.paths) > 4 or len(set(self.paths)) != len(self.paths):
                 raise ValueError("Select up to four distinct input directories")

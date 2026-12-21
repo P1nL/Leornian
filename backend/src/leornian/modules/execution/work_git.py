@@ -1,9 +1,12 @@
-"""Read the selected project's local Git state without changing the index."""
+"""Inspect and update the selected project's Git history under the work grant."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 from leornian.shared_kernel.contracts import Contract
 from leornian.shared_kernel.errors import BusinessError
@@ -48,7 +51,7 @@ def _git(files: LocalFiles, *arguments: str):
             timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired as error:
-        if arguments[0] in {"commit", "init", "add"}:
+        if arguments[0] in {"commit", "init", "add", "switch"}:
             raise OSError("Git 操作超时，请核对原仓库。") from error
         raise BusinessError("precondition_failed", "读取 Git 超时，请核对仓库。") from None
     except OSError:
@@ -61,6 +64,65 @@ def git_head(files: LocalFiles):
         return None
     result = _git(files, "rev-parse", "--verify", "HEAD")
     return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
+
+
+def git_position(files: LocalFiles):
+    result = _git(files, "symbolic-ref", "--quiet", "HEAD")
+    return {"head": git_head(files), "branch": result.stdout.decode("utf8").strip() or None}
+
+
+def create_branch(files: LocalFiles, name: str, expected_head: str):
+    if (not expected_head or name.startswith("-") or name.startswith("@")
+            or _git(files, "check-ref-format", "--branch", name).returncode):
+        raise BusinessError("invalid_request", "请核对新分支名称和当前提交。")
+    if git_head(files) != expected_head:
+        raise BusinessError("stale_version", "分支起点已变化，请重新核对。")
+    if _git(files, "switch", "-c", name).returncode:
+        raise BusinessError("precondition_failed", "新分支创建失败，请查看当前仓库状态。")
+    return {"branch": name, "commit": git_head(files)}
+
+
+def remote_target(files: LocalFiles, name: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,127}", name):
+        raise BusinessError("invalid_request", "请使用已有远端名称。")
+    result = _git(files, "remote", "get-url", name)
+    address = result.stdout.decode("utf8").rstrip("\r\n")
+    if result.returncode or not address or any(c in address for c in "\r\n\0"):
+        raise BusinessError("not_found", "请先核对已关联的远端。")
+    if Path(address).is_absolute() and not address.startswith(("//", "\\\\")):
+        return address
+    parsed = urlsplit(address)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or "\\" in address):
+        raise BusinessError("precondition_failed", "请使用没有内嵌凭据的 HTTPS 仓库地址。")
+    return address
+
+
+def remote_branches(address: str):
+    """Query the approved URL outside the working repository's config and hooks."""
+    git = shutil.which("git")
+    if not git:
+        raise BusinessError("precondition_failed", "请先配置本机 Git。")
+    environment = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP")
+                   if key in os.environ}
+    environment.update(
+        GIT_ALLOW_PROTOCOL="file" if Path(address).is_absolute() else "https",
+        GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+    )
+    with TemporaryDirectory(prefix="leornian-refs-") as folder:
+        environment["GIT_CEILING_DIRECTORIES"] = str(Path(folder).parent)
+        try:
+            result = subprocess.run(
+                [git, "-c", "http.followRedirects=false", "-c", "credential.helper=",
+                 "ls-remote", "--heads", "--refs", "--", address],
+                cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise BusinessError("precondition_failed", "无法读取远端分支。") from None
+    if result.returncode:
+        raise BusinessError("precondition_failed", "请核对远端地址和访问权限。")
+    return {"output": result.stdout[:12000].decode("utf8", errors="replace")}
 
 
 def snapshot_changes(files: LocalFiles, revision: str, paths: list[str]):
@@ -103,6 +165,7 @@ def git_view(files: LocalFiles, view: str) -> GitView:
         return _model_diff(files)
     commands = {
         "status": ["status", "--short", "--branch"],
+        "branches": ["branch", "--no-color", "--list"],
         "history": ["log", "-40", "--oneline", "--decorate", "--no-show-signature"],
         "diff": ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"],
     }

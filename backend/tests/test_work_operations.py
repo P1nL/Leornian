@@ -273,6 +273,25 @@ def test_remote_git_requires_permission_and_decline_preserves_both_repositories(
     status = subprocess.check_output(["git", "status", "--porcelain", "--", "main.py"], cwd=path)
     assert status == b""
     assert subprocess.check_output(["git", "rev-list", "--count", "HEAD"], cwd=path).strip() == b"1"
+    remote_info = WorkAction(action="git_remote_branches", path="origin")
+    first = actions.prepare("inspect", remote_info)
+    assert first["scope"]["permission"] == ["git_remote_branches", str(remote)]
+    subprocess.run(["git", "remote", "set-url", "origin", str(path)], cwd=path, check=True)
+    with pytest.raises(BusinessError, match="已更新"):
+        execute(actions, first, "仅此一次")
+    subprocess.run(["git", "remote", "set-url", "origin", str(remote)], cwd=path, check=True)
+    approved = actions.prepare("inspect-again", remote_info)
+    assert execute(actions, approved, "仅此一次") == {"output": ""}
+    assert subprocess.check_output(["git", "for-each-ref"], cwd=remote) == b""
+    commit = WorkAction(action="git_commit", paths=["main.py"], text="Save changes")
+    waiting = actions.prepare("before-switch", commit)
+    branch = WorkAction(action="git_new_branch", path="practice/discount")
+    created = execute(actions, actions.prepare("branch", branch), "仅此一次")
+    assert created["branch"] == "practice/discount"
+    branches = execute(actions, actions.prepare("list", WorkAction(action="git_branches")))
+    assert "* practice/discount" in branches["output"]
+    with pytest.raises(BusinessError, match="已更新"):
+        execute(actions, waiting, "仅此一次")
 
 
 def test_changing_device_owner_prevents_pending_access_and_preserves_files(project, workflow):

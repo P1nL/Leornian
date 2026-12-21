@@ -9,7 +9,15 @@ from leornian.agent_runtime.collaboration import Collaboration, WorkContext
 from leornian.bootstrap.host import HostWorkflow, require_device
 from leornian.modules.assessment.gates import Gates
 from leornian.modules.execution.local_files import LocalEdit, LocalFiles, read_only_inputs
-from leornian.modules.execution.work_git import commit, git_view, initialize
+from leornian.modules.execution.work_git import (
+    commit,
+    create_branch,
+    git_position,
+    git_view,
+    initialize,
+    remote_branches,
+    remote_target,
+)
 from leornian.modules.execution.work_operations import WorkAction, WorkOperations
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
@@ -17,12 +25,12 @@ from leornian.modules.learning.portfolio_works import Works
 from leornian.platform.models import UserModels
 from leornian.shared_kernel.errors import BusinessError
 
-READ_ONLY = {"tree", "read", "search", "git_status", "git_diff", "git_history"}
+READ_ONLY = {"tree", "read", "search", "git_status", "git_diff", "git_history", "git_branches"}
 LOCATION = {"open", "create"}
 APPROVALS = {"仅此一次": "once", "本次会话允许": "session", "此作品始终允许": "work"}
 
 
-def _approval(action, access):
+def _approval(action, access, versions):
     if action.action in LOCATION:
         return action.action, action.path
     if action.action in READ_ONLY:
@@ -37,14 +45,24 @@ def _approval(action, access):
             return "terminal", action.text
     if action.action in {"git_commit", "git_init"}:
         return action.action, ", ".join(action.paths) or "."
+    if action.action == "git_remote_branches":
+        return action.action, versions["remote"]
+    if action.action == "git_new_branch":
+        return action.action, action.path
     if access == "read":
         return action.action, action.path or action.text
     return None
 
 
 def _state(files: LocalFiles, data: WorkAction):
+    if data.action == "git_remote_branches":
+        return {"remote": remote_target(files, data.path)}
     if data.action == "git_commit":
-        return {name: files.read(name).revision for name in data.paths}
+        return {**git_position(files), "files": {
+            name: files.read(name).revision for name in data.paths
+        }}
+    if data.action == "git_new_branch":
+        return git_position(files)
     if data.action in {"edit", "write"}:
         path = files.resolve(data.path)
         if data.action == "write" and path.exists():
@@ -107,6 +125,10 @@ def _perform(files, operation, data, scope):
         return initialize(files)
     if data.action == "git_commit":
         return commit(files, data.paths, data.text)
+    if data.action == "git_new_branch":
+        return create_branch(files, data.path, scope["versions"]["head"])
+    if data.action == "git_remote_branches":
+        return remote_branches(scope["versions"]["remote"])
     return {"output": git_view(files, data.action.removeprefix("git_")).output[:12000]}
 
 
@@ -172,7 +194,7 @@ class WorkActions:
                 versions = _state(files, data)
                 if not files.directory and data.action == "terminal":
                     raise BusinessError("precondition_failed", "运行工程命令需要打开文件夹。")
-            permission = _approval(data, control.access)
+            permission = _approval(data, control.access, versions)
             if permission and data.action not in LOCATION:
                 if any((grant.capability, grant.target) == permission
                        for grant in operations.grants(self.work_id, control.generation)):
@@ -223,7 +245,7 @@ class WorkActions:
                     )
                     scope["lifetime"] = lifetime
             else:
-                required = _approval(data, control.access)
+                required = _approval(data, control.access, scope["versions"])
                 if required and not any(
                     (grant.capability, grant.target) == required
                     for grant in operations.grants(self.work_id, control.generation)
@@ -300,7 +322,7 @@ class WorkActions:
         data = WorkAction.model_validate(row["request"])
         if scope.get("input_roots") and read_only_inputs(data.paths) != scope["input_roots"]:
             return False
-        required = _approval(data, control.access)
+        required = _approval(data, control.access, scope["versions"])
         if required and (not scope["permission"] or scope.get("lifetime")):
             return any((g.capability, g.target) == required
                        and (not scope.get("lifetime") or g.lifetime == scope["lifetime"])
@@ -346,8 +368,14 @@ def approval_card(row):
         "open": "打开本地作品", "create": "创建本地作品", "edit": "修改文件",
         "write": "创建文件", "undo": "撤销修改", "git_init": "初始化本地仓库",
         "git_commit": "提交选定文件", "terminal": "运行主机命令",
+        "git_new_branch": "从当前提交创建并切换分支",
+        "git_remote_branches": "只读查询远端分支",
     }
-    if action.action == "terminal" and action.paths:
+    if action.action == "git_remote_branches":
+        details = [action.path, row["scope"]["versions"]["remote"]]
+    elif action.action == "git_new_branch":
+        details = [action.path, row["scope"]["versions"]["head"]]
+    elif action.action == "terminal" and action.paths:
         details = [action.text, *(
             f"只读输入 Extra{i}: {path}" for i, path in enumerate(action.paths, 1)
         )]
