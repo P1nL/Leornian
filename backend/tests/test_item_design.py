@@ -117,6 +117,42 @@ def test_small_reasoning_budget_commits_training_before_requesting_independent_c
         assert row["document"]["items"] == original["items"]
 
 
+def test_truncated_response_pack_recovers_in_source_bound_batches(database, supply_setup, session):
+    from evaluations.generation_study import fixed_submission, generation_cases, pack_request
+
+    supply, tutor, settings, plan, source = supply_setup
+    case = generation_cases()["math_data"]
+    request = pack_request(case, fixed=True).model_copy(update={"node_key": "loops"})
+    accepted = supply.submit(session.token, plan.id, str(uuid4()), request)
+    observed = []
+
+    def respond(request):
+        context = json.loads(json.loads(request.content)["messages"][1]["content"])
+        task = context["author_task"]
+        observed.append(task["write_slots"])
+        answer = fixed_submission(case, "correct", source.id, task)
+        return httpx.Response(200, json={"choices": [{
+            "message": {"role": "assistant", "content": json.dumps(answer)},
+            "finish_reason": "length" if len(observed) == 1 else "stop",
+        }]})
+
+    transport = httpx.MockTransport(respond)
+    AgentLoop(tutor, ChatCompletionsGateway(settings, transport)).run(accepted.run_id)
+    assert supply.get(session.token, accepted.pack_id).status == "failed"
+    supply.repair_stage(session.token, accepted.pack_id)
+    budget = replace(settings, model_thinking="enabled", model_max_output_tokens=4096,
+                     model_context_tokens=64000)
+    AgentLoop(tutor, ChatCompletionsGateway(budget, transport)).run(accepted.run_id)
+    assert observed == [
+        list(SLOTS), ["practice_1", "practice_2", "remediation_1"],
+        ["assessment_1", "assessment_2"],
+    ]
+    with database.transaction(snapshot=True) as connection:
+        row = Packs(connection).row(session.actor, accepted.pack_id)
+        assert row["status"] == "blind_solving"
+        assert set(indexed(row["document"]["items"])) == set(SLOTS)
+
+
 def test_feedback_revises_only_reported_slot_and_keeps_old_answers(database, supply_setup, session):
     supply, tutor, settings, plan, source = supply_setup
     first = supply.submit(session.token, plan.id, str(uuid4()), request_data(automatic=True))

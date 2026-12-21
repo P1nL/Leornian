@@ -1940,7 +1940,7 @@ class TutorWorkflow:
                 return None
             if row["model_configuration_scope"] == "legacy_development":
                 if role.policy_version == "item_author.v1":
-                    ItemSupply.fit_choice_budget(role, fallback.settings)
+                    ItemSupply.fit_author_budget(role, fallback.settings)
                 return fallback
             if call and not call.applied and call.status != "prepared":
                 # Receipt consumption never needs credentials and never authorizes another send.
@@ -1972,7 +1972,7 @@ class TutorWorkflow:
             if not frozen:
                 raise BusinessError("model_unavailable", "Prepared user call has no model binding.")
             resolved = models.resolve_chat(actor, frozen)
-            ItemSupply.fit_choice_budget(role, resolved)
+            ItemSupply.fit_author_budget(role, resolved)
             gateway = ChatCompletionsGateway(resolved, transport=fallback.transport)
             gateway.model_binding = frozen
             return gateway

@@ -35,7 +35,7 @@ from leornian.modules.item_bank.authorship import (
     author_submission,
     choice_author_schema,
     indexed,
-    verified_choice_batch,
+    verified_author_batch,
 )
 from leornian.modules.item_bank.demands import Demands
 from leornian.modules.item_bank.evidence_context import EvidenceContext
@@ -1162,18 +1162,19 @@ class ItemSupply:
         )
 
     @staticmethod
-    def fit_choice_budget(role, settings):
+    def fit_author_budget(role, settings):
         if role.policy_version != "item_author.v1" or len(role.messages) < 2:
             return
         context = json.loads(role.messages[1]["content"])
         task = context.get("author_task") or {}
-        if not task or context.get("requested_item_kind") != "choice":
+        if not task or context.get("requested_item_kind") not in {"choice", "response"}:
             return
         if task.get("source_format") == "materials_position.v1":
             role.context_manifest["numbered_choice_sources"] = [
                 {key: source[key] for key in ("source_id", "revision")}
                 for source in context["materials"]
             ]
+        # Keep the stored keys readable by pending runs from the original choice workflow.
         if prior := context.get("completed_choice_batch"):
             role.context_manifest["completed_choice_batch"] = prior
             if task.get("remaining_assessments"):
@@ -1238,7 +1239,7 @@ class ItemSupply:
                 )
                 if slots := latest.context_manifest.get("choice_batch_slots"):
                     scope = pack["author_scope"]
-                    prior = verified_choice_batch(submitted, scope, slots)
+                    prior = verified_author_batch(submitted, scope, slots, pack["kind"])
                     messages = latest.request["messages"][:2]
                     context = json.loads(messages[1]["content"])
                     context["completed_choice_batch"] = prior
@@ -1596,7 +1597,9 @@ class ItemSupply:
                         prior = call.context_manifest.get("completed_choice_batch")
                         submitted = author_submission(content, sources, prior)
                         if slots := call.context_manifest.get("choice_batch_slots"):
-                            verified_choice_batch(submitted, pack["author_scope"], slots)
+                            verified_author_batch(
+                                submitted, pack["author_scope"], slots, pack["kind"],
+                            )
                         else:
                             packs.assemble_author(actor, pack, submitted)
                     else:

@@ -9,6 +9,7 @@ from leornian.modules.item_bank.generation_contracts import (
     ContextVariant,
     ThresholdVariant,
 )
+from leornian.modules.item_bank.response_contracts import AuthoredResponseQuestion
 from leornian.modules.item_bank.supply_contracts import REVIEW_ROLES, SLOTS, AuthoredQuestion
 
 
@@ -66,12 +67,13 @@ def author_submission(content, numbered_sources, prior=None):
     return submitted
 
 
-def verified_choice_batch(submission, scope, slots):
+def verified_author_batch(submission, scope, slots, kind):
     if (submission.base_pack_id != base_id(scope) or set(indexed(submission.items)) != set(slots)
             or sorted(item.slot for item in submission.blueprints) != sorted(slots)):
         raise ValueError("Include exactly the requested batch of questions and blueprints.")
+    schema = {"choice": AuthoredQuestion, "response": AuthoredResponseQuestion}[kind]
     for item in submission.items:
-        AuthoredQuestion.model_validate_json(json.dumps(item), strict=True)
+        schema.model_validate_json(json.dumps(item), strict=True)
     return submission.model_dump(mode="json")
 
 
