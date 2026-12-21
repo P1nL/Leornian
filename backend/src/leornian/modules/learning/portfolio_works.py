@@ -336,7 +336,7 @@ class Works:
 
     def publish(
         self, actor: Actor, work_id: UUID, key: str, data: WorkPublish, *,
-        legacy=False, local_files=None,
+        legacy=False, local_files=None, git_commit=None, git_changes=None,
     ) -> WorkVersion:
         work = self._begin(actor, work_id, data, legacy=legacy)
         original = self.replay(actor, work_id, key, data)
@@ -363,8 +363,9 @@ class Works:
             "(id,work_id,plan_id,plan_revision,node_key,version,parent_version_id,"
             "reused_version_id,"
             "request_key,title,content,decisions,verification,assistance,assistance_details,"
-            "scope,sources,project,local_files,local_revisions) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            "scope,sources,project,local_files,local_revisions,git_commit,git_changes) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "RETURNING *",
             (
                 uuid4(), work_id, link.plan_id if link else None,
                 link.plan_revision if link else None,
@@ -375,6 +376,7 @@ class Works:
                 Jsonb(data.project.model_dump()) if data.project else None,
                 Jsonb(local_files) if local_files else None,
                 Jsonb(data.local_revisions) if data.local_revisions else None,
+                git_commit, git_changes,
             ),
         ).fetchone()
         if legacy:

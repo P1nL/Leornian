@@ -87,6 +87,13 @@ function Snapshot({ value, zh }: { value: Version; zh: boolean }) {
     </header>
     {original ? <pre>{value.content}</pre> : <WorkContent path={value.title} content={value.content} zh={zh} />}
     {value.project && <ProjectFiles project={value.project} labels={labels.project} />}
+    {value.git_commit && <p className={portfolio.hint}>
+      {zh ? "基于提交 " : "Based on commit "}
+      <code title={value.git_commit}>{value.git_commit.slice(0, 10)}</code>
+      {!!value.git_changes?.length && (zh
+        ? `，快照含 ${value.git_changes.length} 个未提交文件`
+        : ` · ${value.git_changes.length} uncommitted files in snapshot`)}
+    </p>}
     {Object.entries(value.local_files ?? {}).map(([path, text]) => <details key={path}>
       <summary>{path}</summary>
       <pre>{text}</pre>

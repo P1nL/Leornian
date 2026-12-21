@@ -63,13 +63,16 @@ class WorkLibrary:
             original = works.replay(actor, work_id, key, data)
             if original:
                 return original
-            local_files = None
+            local_files = git_commit = git_changes = None
             if data.local_revisions:
                 from leornian.bootstrap.host import read_local_snapshot
 
                 if works.require(actor, work_id)["kind"] != "local":
                     raise BusinessError("precondition_failed", "请先打开本地作品。")
-                local_files = read_local_snapshot(
+                local_files, git_commit, git_changes = read_local_snapshot(
                     connection, actor, work_id, data.local_revisions, self.settings,
                 )
-            return works.publish(actor, work_id, key, data, local_files=local_files)
+            return works.publish(
+                actor, work_id, key, data, local_files=local_files,
+                git_commit=git_commit, git_changes=git_changes,
+            )

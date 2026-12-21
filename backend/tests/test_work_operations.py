@@ -169,7 +169,7 @@ def test_interrupted_terminal_never_repeats_an_unconfirmed_effect(project):
 
 
 def test_git_uses_selected_files_and_preserves_other_staged_work(project):
-    _, path, actions = project
+    client, path, actions = project
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=path, text=True).strip()
@@ -194,6 +194,32 @@ def test_git_uses_selected_files_and_preserves_other_staged_work(project):
     assert "+value = 22" in diff["output"]
     history = execute(actions, actions.prepare("log", WorkAction(action="git_history")))
     assert "Implement ledger" in history["output"]
+    base = f"/v1/host/works/{actions.work_id}"
+    revisions = {
+        name: client.get(base + "/file", params={"path": name}).json()["revision"]
+        for name in ("main.py", "pending.txt")
+    }
+    publish = {
+        "title": "Ledger", "content": "Selected files", "expected_revision": 0,
+        "parent_version_id": None, "local_revisions": revisions,
+    }
+    request = {"json": publish, "headers": {"Idempotency-Key": str(uuid4())}}
+    url = f"/v1/works/{actions.work_id}/versions"
+    snapshot = client.post(url, **request).json()
+    assert snapshot["git_commit"] == result["commit"]
+    assert set(snapshot["git_changes"]) == set(revisions)
+    assert snapshot["local_files"]["main.py"].encode() == (path / "main.py").read_bytes()
+    git("add", "--", "main.py")
+    git("commit", "-m", "Save both changes")
+    assert client.post(url, **request).json() == snapshot
+    assert client.get(url + "/" + snapshot["id"]).json() == snapshot
+    git("add", "--force", "--", ".env")
+    git("commit", "-m", "Test private fixture")
+    (path / ".env").write_text("must never be sent")
+    (path / "main.py").write_text("value = 23\n")
+    diff = execute(actions, actions.prepare("next-diff", WorkAction(action="git_diff")))
+    assert "+value = 23" in diff["output"]
+    assert ".env" not in diff["output"] and "must never be sent" not in diff["output"]
 
 
 def test_remote_git_requires_permission_and_decline_preserves_both_repositories(project):

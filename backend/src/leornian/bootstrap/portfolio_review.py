@@ -178,7 +178,7 @@ class PortfolioReviewWorkflow:
                 "requirements": [dict(item, index=i) for i, item in enumerate(rubric, 1)],
                 "current": work.model_dump(exclude={
                     "id", "work_id", "plan_id", "created_at", "parent_version_id",
-                    "reused_version_id",
+                    "reused_version_id", "git_commit", "git_changes",
                 }),
             }
             if work.project:

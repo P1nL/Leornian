@@ -13810,6 +13810,10 @@ export interface components {
             local_files?: {
                 [key: string]: string;
             } | null;
+            /** Git Commit */
+            git_commit?: string | null;
+            /** Git Changes */
+            git_changes?: string[] | null;
         };
         /** PracticeAssistanceReceipt */
         PracticeAssistanceReceipt: {
@@ -17950,6 +17954,10 @@ export interface components {
             local_files?: {
                 [key: string]: string;
             } | null;
+            /** Git Commit */
+            git_commit?: string | null;
+            /** Git Changes */
+            git_changes?: string[] | null;
         };
         /** WorkVersionSummary */
         WorkVersionSummary: {

@@ -7,6 +7,7 @@ from pathlib import Path
 from leornian.agent_runtime.collaboration import Collaboration
 from leornian.bootstrap.portfolio import open_local_work, unlink_local_work
 from leornian.modules.execution.local_files import LocalFiles, canonical_location
+from leornian.modules.execution.work_git import git_head, snapshot_changes
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.portfolio_works import Works
@@ -25,13 +26,15 @@ def require_device(settings, actor):
 def read_local_snapshot(connection, actor, work_id, revisions, settings):
     require_device(settings, actor)
     files = LocalFiles(connection, actor.id, work_id, writing=True, for_model=True)
+    base = git_head(files)
     selected = {}
     for name, revision in revisions.items():
         item = files.read(name)
         if item.revision != revision:
             raise BusinessError("stale_version", "本地文件已有改动，请核对后再保存版本。")
         selected[name] = item.content
-    return selected
+    changed = snapshot_changes(files, base, list(selected)) if base else None
+    return selected, base, changed
 
 
 def require_local_model_use(connection, actor, work_id, model, settings):

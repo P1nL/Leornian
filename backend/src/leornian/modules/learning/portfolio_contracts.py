@@ -120,6 +120,8 @@ class WorkVersion(WorkText):
     created_at: datetime
     link: WorkLink | None
     local_files: dict[str, str] | None = None
+    git_commit: str | None = None
+    git_changes: list[str] | None = None
 
 
 class WorkVersionSummary(VersionSource):
@@ -172,6 +174,8 @@ class PortfolioSummary(PortfolioContribution):
 
 class PortfolioVersion(PortfolioSubmission, PortfolioSummary):
     local_files: dict[str, str] | None = None
+    git_commit: str | None = None
+    git_changes: list[str] | None = None
 
 
 class PortfolioHistory(Contract):

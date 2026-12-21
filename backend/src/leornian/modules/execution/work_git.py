@@ -3,11 +3,12 @@
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from leornian.shared_kernel.contracts import Contract
 from leornian.shared_kernel.errors import BusinessError
 
-from .local_files import LocalFiles
+from .local_files import LocalFiles, private_path
 
 
 class GitView(Contract):
@@ -46,12 +47,60 @@ def _git(files: LocalFiles, *arguments: str):
             cwd=files.root, env=environment, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired as error:
+        if arguments[0] in {"commit", "init", "add"}:
+            raise OSError("Git 操作超时，请核对原仓库。") from error
+        raise BusinessError("precondition_failed", "读取 Git 超时，请核对仓库。") from None
+    except OSError:
         raise BusinessError("precondition_failed", "请核对本机 Git 安装和仓库状态。") from None
     return result
 
 
+def git_head(files: LocalFiles):
+    if not files.directory or not (files.root / ".git").is_dir() or not shutil.which("git"):
+        return None
+    result = _git(files, "rev-parse", "--verify", "HEAD")
+    return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
+
+
+def snapshot_changes(files: LocalFiles, revision: str, paths: list[str]):
+    result = _git(files, "status", "--porcelain=v1", "-z", "--no-renames", "--ignored",
+                  "--untracked-files=all", "--", *paths)
+    if result.returncode or git_head(files) != revision:
+        raise BusinessError("stale_version", "仓库已变化，请核对快照文件和当前提交。")
+    changed = {entry[3:].decode("utf8") for entry in result.stdout.split(b"\0") if entry}
+    return [name for name in paths if name in changed]
+
+
+def _model_diff(files: LocalFiles):
+    # Restrict the diff producer before reading any content from private or linked files.
+    base = git_head(files)
+    options = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+    if base:
+        options.append(base)
+    names = _git(files, "diff", "--name-only", "-z", *options, "--")
+    if names.returncode:
+        raise BusinessError("precondition_failed", "无法读取当前修改。")
+    output = bytearray()
+    for name in names.stdout.decode("utf8", errors="replace").split("\0"):
+        if not name or private_path(Path(name)):
+            continue
+        try:
+            files.resolve(name)
+        except BusinessError:
+            continue
+        diff = _git(files, "diff", *options, "--", name)
+        if diff.returncode:
+            raise BusinessError("precondition_failed", "请核对当前文件修改。")
+        output.extend(diff.stdout)
+        if len(output) >= 12000:
+            break
+    return GitView(output=output[:12000].decode("utf8", errors="replace"))
+
+
 def git_view(files: LocalFiles, view: str) -> GitView:
+    if files.for_model and view == "diff":
+        return _model_diff(files)
     commands = {
         "status": ["status", "--short", "--branch"],
         "history": ["log", "-40", "--oneline", "--decorate", "--no-show-signature"],
