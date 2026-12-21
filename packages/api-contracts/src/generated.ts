@@ -17962,6 +17962,8 @@ export interface components {
             git_commit?: string | null;
             /** Git Changes */
             git_changes?: string[] | null;
+            /** Runner Language */
+            runner_language?: ("python" | "javascript" | "typescript" | "java" | "go" | "csharp" | "c" | "cpp" | "rust" | "bash") | null;
         };
         /** WorkVersionSummary */
         WorkVersionSummary: {

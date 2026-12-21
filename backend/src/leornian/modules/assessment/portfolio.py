@@ -67,6 +67,7 @@ def portfolio_rubric(document, node_key, level):
 
 def evaluate_portfolio(
     rubric, content, opinion: PortfolioOpinion, *, files=None, receipt=None, contribution=None,
+    require_run=True,
 ):
     """Only the submitted version can support a finding about the resulting work."""
     by_index = {item.index: item for item in opinion.checks}
@@ -111,7 +112,7 @@ def evaluate_portfolio(
             criterion=criterion["criterion"], verdict=verdict, evidence=evidence,
             feedback=feedback, source_file=source_file, source_line=source_line,
         ))
-    if files:
+    if files and require_run:
         observed = receipt or {}
         if observed.get("status") == "failed" or observed.get("verified") is False:
             verdict, feedback = "revise", "本版编译、运行或输出核对失败，请先复现并修正。"
@@ -131,7 +132,7 @@ def evaluate_portfolio(
     elif "unverified" in verdicts:
         status = "insufficient_evidence"
     summary, next_step = opinion.summary, opinion.next_step
-    if files and checks[-1].verdict != "met":
+    if files and require_run and checks[-1].verdict != "met":
         summary = "本版工程还缺少通过的运行验证。"
         next_step = checks[-1].feedback
     if invalid_quote:
@@ -185,11 +186,11 @@ class PortfolioReviews:
              Jsonb(model) if model else None, Jsonb(receipt) if receipt else None),
         ).fetchone()
 
-    def record(self, review, content, opinion, *, files=None, contribution=None):
+    def record(self, review, content, opinion, *, files=None, contribution=None, require_run=True):
         result = evaluate_portfolio(
             review["rubric"], content, opinion, files=files,
             receipt=review.get("execution_receipt"),
-            contribution=contribution,
+            contribution=contribution, require_run=require_run,
         )
         self.connection.execute(
             "UPDATE assessment.portfolio_reviews SET result=%s,completed_at=now() "

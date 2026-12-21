@@ -53,6 +53,7 @@ class PortfolioService:
             "AND p.active_revision=v.plan_revision) AS active,"
             "v.decisions<>'' AS has_decisions,v.verification<>'' AS has_verification,"
             "v.project->>'language' AS project_language,"
+            "v.local_files IS NOT NULL AS local_snapshot,"
             "coalesce(jsonb_array_length(v.project->'files'),"
             "(SELECT count(*) FROM jsonb_object_keys(v.local_files))) AS file_count "
             "FROM learning.portfolio_versions v JOIN learning.plans p ON p.id=v.plan_id "

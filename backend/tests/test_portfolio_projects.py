@@ -21,11 +21,16 @@ from test_node_teaching_pacing import node_scene as node_scene
 from test_note_suggestions import note as note
 from test_note_suggestions import suggestion
 from test_tutor_runtime import setup_tutor as setup_tutor
+from test_web_browser import workspace_home as workspace_home
+from test_workspace_models import saved_provider as saved_provider
+from test_workspace_models import select_course_flash
 
 from leornian.bootstrap.execution_environments import ExecutionEnvironmentWorkflow
 from leornian.bootstrap.journey import JourneyWorkflow
+from leornian.bootstrap.portfolio_review import PortfolioReviewWorkflow
 from leornian.bootstrap.portfolio_runs import PortfolioRuns
 from leornian.entrypoints.api import create_app
+from leornian.modules.assessment.portfolio import PortfolioReviews
 from leornian.modules.execution.contracts import (
     ProjectEnvironment,
     RunnerReport,
@@ -90,6 +95,76 @@ def test_tutor_edits_only_a_saved_selection_after_learner_decision(node_scene, n
     assert updated["assistance"] == "ai_assisted" and client.put(decision).json() == updated
     assert client.get(root).json()["versions"] == []
     assert client.post(url, json={**request, "id": str(uuid4())}).status_code == 409
+
+
+@pytest.mark.parametrize("node_scene,filename,original", [
+    ({}, "essay.md", "A quiet walk"),
+    ("python-standard.v1", "main.py", "print(23)"),
+], indirect=["node_scene"])
+def test_review_uses_selected_local_snapshot_and_only_runs_projects(
+    node_scene, database, session, saved_provider, tmp_path, filename, original,
+):
+    _, _, focus, *_ = node_scene
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    folder = tmp_path / "article"
+    folder.mkdir()
+    path = folder / filename
+    path.write_text(original)
+    work = client.post("/v1/host/open", json={"path": str(folder)}).json()
+    root = f"/v1/works/{work['id']}"
+    link = {"plan_id": focus["plan_id"], "plan_revision": 1, "node_key": focus["node_key"]}
+    assert client.put(root + "/links", json=link).is_success
+    file = client.get(f"/v1/host/works/{work['id']}/file?path={filename}").json()
+    saved = client.post(root + "/versions", headers=_headers(), json={
+        "link": link, "parent_version_id": None, "expected_revision": 0,
+        "title": "Local lesson", "content": filename,
+        "local_revisions": {filename: file["revision"]},
+    }).json()
+    path.write_text("later change")
+    url = f"/v1/portfolio/versions/{saved['id']}"
+    command = {"command_id": str(uuid4()), "expected_stdout": "23\n"}
+    if filename.endswith(".py"):
+        assert saved["runner_language"] == "python"
+        envs = ExecutionEnvironmentWorkflow(database)
+        ready_engine(envs)
+        preparation = claim(envs)
+        release = envs.report(preparation.job_id, release_report(preparation))
+        queued = client.post(url + "/runs", json=command)
+        assert queued.status_code == 202, queued.text
+        journey = JourneyWorkflow(database)
+        run = journey.claim(
+            "local-runner", [ProjectEnvironment(**release.environment())], portfolio_data=True,
+        )
+        assert run.program.files[0].content == original
+        journey.report(run.job_id, RunnerReport(claim_token=run.claim_token, cases=[{
+            "exit_code": 0, "outcome": "completed", "stdout": "23\n", "stderr": "",
+            "portfolio_data": "",
+        }]))
+    else:
+        assert not saved["runner_language"]
+        assert client.post(url + "/runs", json=command).status_code == 409
+    requested = client.post(url + "/review", headers=_headers(), json={"level": "stage"})
+    assert requested.is_success, requested.text
+    reviews = PortfolioReviewWorkflow(database, settings)
+    with database.transaction() as conn:
+        record = PortfolioReviews(conn).for_run(session.actor, UUID(requested.json()["run_id"]))
+        role = reviews.role(conn, session.actor, record, [])
+        current = json.loads(role.messages[-1]["content"])
+        assert current["current"]["local_files"] == {filename: original}
+        assert ("execution_receipt" in current) == bool(saved["runner_language"])
+        reviews.apply(conn, session.actor, record, json.dumps({
+            "summary": "已核对", "next_step": "继续", "checks": [{
+                "index": 1, "verdict": "met", "evidence": original, "feedback": "已核对原文",
+            }],
+        }))
+        result = PortfolioReviews(conn).latest(session.actor, UUID(saved["id"]), "stage")["result"]
+        assert result["status"] == "accepted"
+        assert len(result["checks"]) == (2 if saved["runner_language"] else 1)
+        assert result["checks"][0]["source_file"] == filename
+    assert client.request("DELETE", root + "/links", json=link).is_success
+    assert client.post(url + "/runs", json={"command_id": str(uuid4())}).status_code == 409
+    assert path.read_text() == "later change"
 
 
 @pytest.mark.parametrize("node_scene", ["python-standard.v1"], indirect=True)

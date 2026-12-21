@@ -6,13 +6,16 @@ import type { components } from "@leornian/api-contracts";
 import { setupRead, setupWrite } from "./first-run-client";
 import { WorkContent } from "./WorkContent";
 import WorkDiscussion, { type WorkReference } from "./WorkDiscussion";
-import { CompareSuggestion, WorkHistory, type WorkEditorProps } from "./WorkEditor";
+import { CompareSuggestion, WorkHistory, WorkNotes, type WorkEditorProps, type WorkNotesValue } from "./WorkEditor";
 import { fileSelection, mergeWorkText, replaceSelection } from "./work-text";
 import styles from "./WorkSurface.module.css";
 
 type Schema = components["schemas"];
 type LocalText = Schema["LocalText"];
 type Tree = Schema["LocalTree"];
+const emptyNotes: WorkNotesValue = {
+  scope: "local", assistance: "unknown", decisions: "", verification: "", assistance_details: "", sources: "",
+};
 const binary = /\.(?:pdf|png|webp|jpe?g)$/i;
 const canPreview = /\.(?:csv|tsv|json|txt|md|markdown|tex)$/i;
 const nameOf = (path: string) => path.split("/").pop();
@@ -96,6 +99,7 @@ export default function LocalWorkEditor({ work, link, outline, zh, setBar, flush
   const [git, showGit] = useState<string>();
   const [history, showHistory] = useState(false);
   const [versionId, setVersion] = useState("");
+  const [notes, setNotes] = useState(emptyNotes);
   const [revision, reload] = useState(0);
   const [creating, create] = useState(false);
   const [newPath, name] = useState("");
@@ -311,9 +315,10 @@ export default function LocalWorkEditor({ work, link, outline, zh, setBar, flush
       publishKey.current ||= crypto.randomUUID();
       const value = await setupWrite<Schema["WorkVersion"]>(`v1/works/${work.id}/versions`, "POST", {
         title: work.title, content: Object.keys(revisions).join("\n"), expected_revision: 0,
-        link, parent_version_id: versionId || null, scope: "local", local_revisions: revisions,
+        link, parent_version_id: versionId || null, ...notes, local_revisions: revisions,
       }, publishKey.current);
       setVersion(value.id);
+      setNotes(emptyNotes);
       publishKey.current = "";
       showHistory(true);
       showGit(undefined);
@@ -390,6 +395,11 @@ export default function LocalWorkEditor({ work, link, outline, zh, setBar, flush
                 const text = ev.target.value;
                 show(draft.saved, draft.saved.content.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text);
               }} />)}
+        {link && draft && !history && git === undefined && !binary.test(path) &&
+          <WorkNotes value={notes} edit={fields => {
+            publishKey.current = "";
+            setNotes(previous => ({ ...previous, ...fields }));
+          }} />}
         {conflict && draft && <div className={styles.suggestion}>
           <p>{zh ? "外部版本和当前内容修改了同一位置。" : "Overlapping changes in your editor and on disk."}</p>
           <pre><del>{conflict.content}</del>{"\n"}<ins>{draft.text}</ins></pre>

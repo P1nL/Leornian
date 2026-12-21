@@ -40,7 +40,13 @@ function submission(document: Document): Schema["WorkSave"] {
   return { ...text, expected_revision: revision };
 }
 
-function WorkNotes({ value, edit }: { value: Document | Version; edit?: (fields: Partial<Document>) => void }) {
+export type WorkNotesValue = Pick<Document,
+  "assistance" | "scope" | "decisions" | "verification" | "assistance_details" | "sources">;
+
+export function WorkNotes({ value, edit }: {
+  value: WorkNotesValue;
+  edit?: (fields: Partial<WorkNotesValue>) => void;
+}) {
   const { i18n } = useTranslation();
   const labels = programmingLabels(i18n.language).routeOutline.portfolio;
   const detailKeys = ["decisions", "verification", "assistance_details", "sources"] as const;
@@ -158,11 +164,12 @@ export function WorkHistory({ work, zh, outline, versionId, restore }: Pick<Work
       {restore && <button onClick={() => restore(view)}>{latest ? labels.edit : labels.reuse}</button>}
       {previous?.id === comparison && previous.link?.plan_id === view.link?.plan_id && view.link &&
         <ProjectChanges id={view.id} base={previous.id} labels={labels.project} />}
-      {view.link && view.project && <ProjectRuns key={`runs:${view.id}`} id={view.id} workId={work.id}
+      {view.link && (view.project || view.runner_language) && <ProjectRuns key={`runs:${view.id}`} id={view.id} workId={work.id}
         planId={view.link.plan_id} labels={labels.project} onRun={setExecution} />}
       {view.link && outline?.planId === view.link.plan_id && <PortfolioReview key={`review:${view.id}`}
         latest={latest && view.link.plan_revision === outline.revision} versionId={view.id}
-        outline={outline} labels={labels} project={!!view.project || !!view.local_files} execution={execution} />}
+        outline={outline} labels={labels} project={!!view.project || !!view.runner_language}
+        localSnapshot={!!view.local_files} execution={execution} />}
     </>}
   </div>;
 }

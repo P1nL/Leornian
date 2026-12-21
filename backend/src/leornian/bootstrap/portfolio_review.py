@@ -15,6 +15,7 @@ from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.planning import Plans
 from leornian.modules.learning.portfolio import PortfolioService
+from leornian.modules.learning.portfolio_contracts import snapshot_project
 from leornian.modules.learning.portfolio_works import Works
 from leornian.modules.tutor.application import Tutor
 from leornian.modules.tutor.infrastructure import PgTutorStore
@@ -53,6 +54,14 @@ PROJECT_REVIEW_POLICY = (
     "relevant. Only the attached execution_receipt documents observed local behavior for "
     "its exact input. A learner-supplied expected output does not establish correctness on "
     "other inputs, deployment or real-world use."
+)
+
+FILE_REVIEW_POLICY = (
+    " Quote a contiguous excerpt from one of current.local_files for each finding. "
+    "The file list in content is an index only. Evaluate observable writing, data, "
+    "design or source text against the agreed goals. This snapshot supplies no execution "
+    "evidence. A requirement for actual runtime behavior or external results remains "
+    "unverified without a matching trusted receipt."
 )
 
 TRANSFER_REVIEW_POLICY = (
@@ -109,7 +118,7 @@ class PortfolioReviewWorkflow:
                 return self._view(connection, actor, original)
             latest = reviews.latest(actor, version_id, level)
             receipt = None
-            if work.project:
+            if work.project or snapshot_project(work.local_files):
                 receipt = PortfolioRuns.review_receipt(connection, actor, version_id)
             if latest:
                 view = self._view(connection, actor, latest)
@@ -162,6 +171,7 @@ class PortfolioReviewWorkflow:
             return self._view(connection, actor, review)
 
     def _model_access(self, connection, actor, work, model):
+        Works(connection).require_version_link(actor, work)
         if work.local_files:
             from leornian.bootstrap.host import require_local_model_use
 
@@ -192,8 +202,12 @@ class PortfolioReviewWorkflow:
                     "reused_version_id", "git_commit", "git_changes",
                 }),
             }
-            if work.project:
+            file_policy = ""
+            if work.project or snapshot_project(work.local_files):
                 data["execution_receipt"] = review.get("execution_receipt")
+                file_policy = PROJECT_REVIEW_POLICY
+            elif work.local_files:
+                file_policy = FILE_REVIEW_POLICY
             previous = PortfolioService(connection).prior_version(actor, work)
             if previous and not work.local_files:
                 data["previous"] = previous.model_dump(include={"version", "node_key", "content"})
@@ -205,8 +219,7 @@ class PortfolioReviewWorkflow:
                     ]
             transfer = any(item.get("transfer") for item in rubric)
             messages = [
-                {"role": "system", "content": REVIEW_POLICY
-                 + (PROJECT_REVIEW_POLICY if work.project or work.local_files else "")
+                {"role": "system", "content": REVIEW_POLICY + file_policy
                  + (TRANSFER_REVIEW_POLICY if transfer else "")},
                 {"role": "user", "content": json.dumps(
                     data, ensure_ascii=False, separators=(",", ":"),
@@ -231,6 +244,7 @@ class PortfolioReviewWorkflow:
             )
             result = PortfolioReviews(connection).record(
                 review, work.content, opinion, files=files, contribution=work,
+                require_run=bool(work.project or snapshot_project(work.local_files)),
             )
         except (ValueError, TypeError):
             raise ModelProtocolError("invalid_evaluation_output") from None

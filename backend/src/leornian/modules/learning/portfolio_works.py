@@ -17,6 +17,7 @@ from leornian.modules.learning.portfolio_contracts import (
     WorkThread,
     WorkVersion,
     WorkVersionSummary,
+    snapshot_project,
 )
 from leornian.shared_kernel.errors import BusinessError
 
@@ -26,8 +27,10 @@ def _link(row):
 
 
 def _version(row):
+    project = snapshot_project(row.get("local_files"))
     return WorkVersion(
-        link=_link(row), **{key: row[key] for key in WorkVersion.model_fields if key != "link"},
+        link=_link(row), runner_language=project.language if project else None,
+        **{key: row[key] for key in WorkVersion.model_fields if key in row},
     )
 
 
@@ -168,6 +171,15 @@ class Works:
             (work_id, key),
         ).fetchone():
             raise BusinessError("not_found", "找不到对应的作品讨论。")
+
+    def require_version_link(self, actor, work):
+        self.require(actor, work.work_id)
+        if not self.db.execute(
+            "SELECT 1 FROM learning.work_links WHERE work_id=%s AND plan_id=%s "
+            "AND plan_revision=%s AND node_key=%s",
+            (work.work_id, work.plan_id, work.plan_revision, work.node_key),
+        ).fetchone():
+            raise BusinessError("stale_version", "本版作品与课程节点的关联已解除。")
 
     def _associate(self, work_id, link):
         self.db.execute(

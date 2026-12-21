@@ -2,15 +2,38 @@ from datetime import datetime
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints, ValidationError, field_validator
 
-from leornian.modules.execution.contracts import ProjectSource
+from leornian.modules.execution.contracts import PROJECT_ENTRYPOINTS, ProjectLanguage, ProjectSource
 from leornian.modules.identity.contracts import Actor
 from leornian.modules.learning.contracts import NodeKey, ShortText
 from leornian.modules.learning.personal_notes import NoteSuggestion, NoteSuggestionInput
 from leornian.shared_kernel.contracts import Contract
 
 PortfolioNote = Annotated[str, StringConstraints(max_length=4000)]
+
+
+def snapshot_project(files: dict[str, str] | None) -> ProjectSource | None:
+    """Offer the isolated project profile only for an unambiguous frozen entry."""
+    if not files:
+        return None
+    entries = [(language, name) for language, name in PROJECT_ENTRYPOINTS.items() if name in files]
+    if not entries:
+        entries = [
+            (language, path) for language, name in PROJECT_ENTRYPOINTS.items()
+            for path in files if path.endswith("." + name.rsplit(".", 1)[1])
+        ]
+    if len(entries) != 1:
+        return None
+    language, entry = entries[0]
+    try:
+        return ProjectSource.model_validate({
+            "language": language, "entrypoint": entry,
+            "files": [{"path": path, "content": files[path]} for path in sorted(files)],
+        })
+    except ValidationError:
+        # Framework projects outside the Runner contract stay on the host.
+        return None
 
 
 class WorkNode(Contract):
@@ -122,6 +145,7 @@ class WorkVersion(WorkText):
     local_files: dict[str, str] | None = None
     git_commit: str | None = None
     git_changes: list[str] | None = None
+    runner_language: ProjectLanguage | None = None
 
 
 class WorkVersionSummary(VersionSource):

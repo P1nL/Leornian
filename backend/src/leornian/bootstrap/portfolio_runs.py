@@ -15,6 +15,8 @@ from leornian.modules.execution.portfolio_contracts import (
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.portfolio import PortfolioService
+from leornian.modules.learning.portfolio_contracts import snapshot_project
+from leornian.modules.learning.portfolio_works import Works
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -54,11 +56,16 @@ class PortfolioRuns:
 
     @staticmethod
     def evidence_in(connection, actor, contributions):
-        ids = [item["id"] for item in contributions if item.get("project_language")]
+        ids = [
+            item["id"] for item in contributions
+            if item.get("project_language") or item.get("local_snapshot")
+        ]
         rows = Execution(connection).portfolio_runs(actor, ids, latest_only=True)
         latest = {result.version_id: result for result in map(_result, rows)}
         for item in contributions:
             run = latest.get(item["id"])
+            if run and item.get("local_snapshot"):
+                item["project_language"] = run.environment.language
             item.update(
                 run_id=run.command_id if run else None,
                 run_recorded_at=(run.reported_at or run.created_at) if run else None,
@@ -107,6 +114,9 @@ class PortfolioRuns:
         with self.database.transaction(snapshot=True) as connection:
             actor = Identity(PgIdentityStore(connection)).authenticate(token)
             work = PortfolioService(connection).get_version(actor, version_id)
+            project = work.project or snapshot_project(work.local_files)
+            if not project:
+                raise BusinessError("precondition_failed", "本版没有可打包的受控工程。")
             row = Execution(connection).example(actor, command_id)
             if not row or row["example_input"].get("kind") != "portfolio" or (
                 row["example_input"].get("version_id") != str(work.id)
@@ -118,7 +128,7 @@ class PortfolioRuns:
             initial_data = self._restore(connection, actor, work, row["example_input"])
         delivery = io.BytesIO()
         with ZipFile(delivery, "w", compression=ZIP_DEFLATED) as archive:
-            for item in work.project.files:
+            for item in project.files:
                 archive.writestr("src/" + item.path, item.content)
             archive.writestr("input/data.txt", initial_data)
             archive.writestr("input/stdin.txt", result.stdin)
@@ -126,7 +136,7 @@ class PortfolioRuns:
             archive.writestr("output/stdout.txt", result.output.stdout)
             archive.writestr("receipt.json", json.dumps({
                 "version_id": str(version_id), "version": work.version,
-                "command_id": str(command_id), "entrypoint": work.project.entrypoint,
+                "command_id": str(command_id), "entrypoint": project.entrypoint,
                 "environment": result.environment.model_dump(mode="json"),
                 "restore_from": row["example_input"].get("restore_from"),
                 "expected_stdout": result.expected_stdout, "verified": result.verified,
@@ -135,7 +145,7 @@ class PortfolioRuns:
                 f"# {work.title} · v{work.version}\n\n{work.content}\n\n"
                 f"在本机课程环境 {result.environment.language} "
                 f"{result.environment.runtime_version} "
-                f"中导入 src 下的工程文件，入口为 {work.project.entrypoint}。"
+                f"中导入 src 下的工程文件，入口为 {project.entrypoint}。"
                 "使用 input/data.txt 初始化 /exports/data.txt，输入 input/stdin.txt，"
                 "将标准输出与更新后的数据文件分别与 output 下的文件对照。"
                 "具体环境和本次验证结果见 receipt.json。\n"
@@ -164,6 +174,9 @@ class PortfolioRuns:
             portfolio.current_draft(actor, draft_plan_id, version_id) if draft_plan_id
             else portfolio.get_version(actor, version_id, active=True)
         )
+        if not draft_plan_id and work.local_files:
+            Works(connection).require_version_link(actor, work)
+            work = work.model_copy(update={"project": snapshot_project(work.local_files)})
         if not work.project:
             raise BusinessError("precondition_failed", "请先将工程文件保存为作品版本。")
         Gates(connection).require_no_exam(actor)

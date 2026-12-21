@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { selectClass } from "@/components/settings/shared";
 import { Button } from "@/shared/ui/Button";
 import type { components } from "@leornian/api-contracts";
@@ -15,12 +16,14 @@ type Props = {
   versionId: string;
   latest: boolean;
   project?: boolean;
+  localSnapshot?: boolean;
   execution?: string;
   outline: CourseOutline;
   labels: ReturnType<typeof programmingLabels>["routeOutline"]["portfolio"];
 };
 
-export function PortfolioReview({ versionId, latest, outline, labels, project, execution }: Props) {
+export function PortfolioReview({ versionId, latest, outline, labels, project, localSnapshot, execution }: Props) {
+  const { i18n } = useTranslation();
   const [level, setLevel] = useState<Review["level"]>("stage");
   const [sending, setSending] = useState(false);
   const path = `/v1/portfolio/versions/${encodeURIComponent(versionId)}/review`;
@@ -87,6 +90,11 @@ export function PortfolioReview({ versionId, latest, outline, labels, project, e
       </> : !latest && <p>{labels.missing}</p>}
       {canSubmit && <>
         <p className="text-xs text-muted-foreground">{labels.disclosure}</p>
+        {localSnapshot && <p className="text-xs text-muted-foreground">
+          {i18n.language.startsWith("zh")
+            ? "评阅使用本版快照中保存的文件，磁盘上的后续修改需另存新版。"
+            : "Review uses the files saved in this snapshot. Save a new version to include later edits."}
+        </p>}
         {project && <p className="text-xs text-muted-foreground">{labels.project.disclosure}</p>}
         <Button size="sm" variant="secondary" loading={sending} onClick={() => void submit()}>
           {sending ? labels.sending : labels.submit}

@@ -52651,6 +52651,29 @@
               }
             ],
             "title": "Git Changes"
+          },
+          "runner_language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "python",
+                  "javascript",
+                  "typescript",
+                  "java",
+                  "go",
+                  "csharp",
+                  "c",
+                  "cpp",
+                  "rust",
+                  "bash"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Language"
           }
         },
         "additionalProperties": false,
