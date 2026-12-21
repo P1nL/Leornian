@@ -32,6 +32,7 @@ const labels = {
   "tutor.thinking": "教学处理进度已更新",
   "tutor.stage_reply": "当前阶段回复已保存",
   "tutor.conversation_hidden": "会话已从最近列表隐藏",
+  "tutor.conversation_restored": "会话已恢复到最近列表",
   "learning.plan_drafted": "入门计划草案已保存",
   "learning.plan_confirmed": "已确认当前计划",
   "assessment.queued": "代码作答已接收，等待隔离执行",
