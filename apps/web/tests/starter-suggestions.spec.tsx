@@ -23,6 +23,17 @@ it('uses the observed revision for manual generation and keeps unknown outcomes 
   expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
 })
 
+it('keeps an unresolved dispatch visible after the original loading deadline', async () => {
+  vi.useFakeTimers()
+  fetcher.mockResolvedValueOnce(response({ suggestions: [], stale: true, status: 'working' }))
+  fetcher.mockResolvedValueOnce(response({ suggestions: [], stale: false, status: 'unknown' }))
+  render(<StarterSuggestions onPick={vi.fn()} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(41000) })
+  expect(screen.getByRole('status')).toHaveTextContent('outcome unknown')
+  expect(screen.queryByRole('button', { name: 'Suggest what to explore next' })).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it('identifies a local alternative and only fills the composer on selection', async () => {
   fetcher.mockResolvedValueOnce(response({ suggestions: [], stale: false, status: 'idle' }))
   fetcher.mockResolvedValueOnce(response({

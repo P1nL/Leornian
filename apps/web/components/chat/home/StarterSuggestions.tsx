@@ -111,7 +111,9 @@ export default function StarterSuggestions({
   const { value: { chat } } = usePageCustomization();
   const { starters, recent } = useStarterVisibility();
   const personalAdvice = allowAdvice && starters && recent;
-  const [view, setView] = useState<View>({ kind: "loading" });
+  const [result, setResult] = useState<{ workspaceId: string; view: View }>();
+  const view: View = result?.workspaceId === workspaceId ? result.view : { kind: "loading" };
+  const setView = useCallback((value: View) => setResult({ workspaceId, view: value }), [workspaceId]);
   const [open, setOpen] = useState<string | null>(null);
   const panelId = useId();
   const reduced = useReducedMotion();
@@ -144,17 +146,24 @@ export default function StarterSuggestions({
     const generation = ++generationRef.current;
     revisionRef.current = "";
     const controller = new AbortController();
-    setView({ kind: "loading" });
     const deadline = setTimeout(() => {
       if (generation !== generationRef.current) return;
       controller.abort();
       if (timerRef.current) clearTimeout(timerRef.current);
-      setView(current => current.kind === "ready" || current.kind === "idle" ? current : { kind: "idle", note: "error" });
+      setView({ kind: "idle", note: "error" });
     }, REFRESH_TIMEOUT_MS);
-    void (async () => {
+    const collect = async (attempt: number) => {
       const payload = await load(controller.signal);
       if (controller.signal.aborted || generation !== generationRef.current) return;
       revisionRef.current = payload?.revision ?? "";
+      const pending = payload?.status === "working" ||
+        (!payload?.status && payload?.stale && !payload.suggestions.length);
+      if (pending && attempt < RESETTLE_ATTEMPTS) {
+        setView({ kind: "working" });
+        timerRef.current = setTimeout(() => void collect(attempt + 1), RESETTLE_MS);
+        return;
+      }
+      clearTimeout(deadline);
       if (payload?.status === "unknown") {
         setView({ kind: "unknown" });
         return;
@@ -163,43 +172,16 @@ export default function StarterSuggestions({
         setView(ready(payload));
         return;
       }
-      // Nothing yet. If the backend says a set is on its way, wait for it and
-      // show that something is happening; otherwise hand over the control.
-      if (!payload?.stale || payload.status === "error" || payload.status === "no-material") {
-        setView({ kind: "idle", note: payload?.status === "no-material" ? "no-material" : "error" });
-        return;
-      }
-      setView({ kind: "working" });
-      let attempt = 0;
-      const collect = () => {
-        void load(controller.signal).then((next) => {
-          if (controller.signal.aborted || generation !== generationRef.current) return;
-          revisionRef.current = next?.revision ?? "";
-          if (next?.status === "unknown") {
-            setView({ kind: "unknown" });
-            return;
-          }
-          if (next?.suggestions.length) {
-            setView(ready(next));
-            return;
-          }
-          if (next?.stale && next.status !== "error" && next.status !== "no-material" && ++attempt < RESETTLE_ATTEMPTS) {
-            timerRef.current = setTimeout(collect, RESETTLE_MS);
-            return;
-          }
-          // Gave it long enough. Stop spinning and let the learner decide.
-          setView({ kind: "idle", note: next?.status === "no-material" ? "no-material" : "error" });
-        });
-      };
-      timerRef.current = setTimeout(collect, RESETTLE_MS);
-    })();
+      setView({ kind: "idle", note: payload?.status === "no-material" ? "no-material" : "error" });
+    };
+    void collect(0);
     return () => {
       controller.abort();
       clearTimeout(deadline);
       refreshRef.current?.abort();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [load, personalAdvice, refreshRead]);
+  }, [load, personalAdvice, refreshRead, setView]);
 
   const generate = useCallback(async () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -236,7 +218,7 @@ export default function StarterSuggestions({
       if (!controller.signal.aborted && generation === generationRef.current)
         setView({ kind: "idle", note: "error", asked: true });
     }
-  }, [workspaceId]);
+  }, [workspaceId, setView]);
 
   const suggestion = view.kind === "ready" ? view.item : null;
   let advice: ReactNode = null;
