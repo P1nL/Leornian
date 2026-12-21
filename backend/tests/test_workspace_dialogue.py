@@ -131,8 +131,9 @@ def test_workspace_stop_and_stream_resume_do_not_redispatch(database, saved_prov
 
 
 def test_opening_workspace_reads_suggestions_without_inference(saved_provider, monkeypatch):
-    from deeptutor.services import chat_hints, suggestions
+    from deeptutor.services import chat_hints, mastery_hints, reading_hints, suggestions
     from deeptutor.services.session import get_session_store
+    from deeptutor.services.settings.starter_settings import save_starter_settings
 
     from leornian.entrypoints.workspace_api import workspace_key
 
@@ -156,6 +157,104 @@ def test_opening_workspace_reads_suggestions_without_inference(saved_provider, m
     assert starters.status_code == 200 and starters.json()["stale"] is False
     hint = client.get(f"/api/sessions/{sid}/ask-hint")
     assert hint.status_code == 200 and hint.json()["hint"]
+    monkeypatch.setattr(reading_hints, "_call_llm", unexpected)
+    monkeypatch.setattr(mastery_hints, "_generate", unexpected)
+    monkeypatch.setattr(reading_hints, "_response_language", lambda: "zh")
+    reading = "/api/reading/workspaces/book/ask-hint?selection=fragment"
+    mastery = "/api/mastery-paths/topics/iteration/ask-hint"
+    assert client.get(reading).json()["hint"] == "这段话的依据是什么？"
+    assert client.get(mastery).json()["hint"] == "可以换个例子解释吗？"
+    monkeypatch.setattr(reading_hints, "_response_language", lambda: "en")
+    assert client.get(reading).json()["hint"] == "What supports this passage?"
+    save_starter_settings({"ask_hint_enabled": False})
+    assert client.get(reading).json()["hint"] == client.get(mastery).json()["hint"] == ""
+
+
+def test_starter_refresh_only_uses_owned_titles_and_preserves_unknown(
+    database, session, saved_provider, monkeypatch,
+):
+    from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+    from deeptutor.services import suggestions
+    from deeptutor.services.session import get_session_store
+
+    from leornian.agent_runtime.gateway import ChatCompletionsGateway, Receipt
+    from leornian.entrypoints.workspace_api import workspace_key
+
+    client, catalog, settings = saved_provider
+    client.headers["X-Leornian-Workspace"] = workspace_key(settings.workspace_home).decode()
+    sid = uuid4().hex
+
+    async def seed():
+        store = get_session_store()
+        await store.create_session(session_id=sid, title="Iteration")
+        await store.add_message(sid, "user", "private chat body")
+        await store.create_session(session_id=uuid4().hex, title="unrelated title")
+
+    asyncio.run(seed())
+    turn = DialogueTurn.start(database, LOCAL_ADMIN_ID, sid, uuid4().hex, "chat")
+    call = turn.dispatch("fixture", "owned", [], "high",
+                         check_context=lambda _: {"work_actor_id": str(session.actor.id)})
+    turn.complete(call, {}, "stop", 0.1)
+    turn.finish("succeeded")
+    sent = []
+
+    def send(gateway, endpoint, request, *, policy):
+        sent.append(request)
+        if len(sent) == 1:
+            return Receipt(http_status=401, body='{"error":{"code":"unauthorized"}}')
+        if len(sent) > 2:
+            raise TimeoutError
+        return Receipt(http_status=200, body=json.dumps({
+            "choices": [{"finish_reason": "stop", "message": {
+                "role": "assistant", "content": '{"label":"Loop","prompt":"Explain loops."}',
+            }}],
+            "usage": {"input_tokens": 65, "output_tokens": 9},
+        }))
+
+    monkeypatch.setattr(suggestions, "_generate", lambda *_: pytest.fail("unmanaged request"))
+    monkeypatch.setattr(ChatCompletionsGateway, "send", send)
+    monkeypatch.setattr("leornian.agent_runtime.gateway.resolve_destination", lambda *_: "1.1.1.1")
+    path = "/api/dashboard/suggestions"
+    assert client.get(path).json()["status"] == "idle"
+    local = client.post(path + "/refresh").json()
+    assert local["status"] == "local" and not sent
+    catalog.update(select_course_flash)
+    headers = {"X-Starter-Revision": local["revision"]}
+    refused = client.post(path + "/refresh", headers=headers).json()
+    assert refused["status"] == "local" and len(sent) == 1
+    headers = {"X-Starter-Revision": refused["revision"]}
+    fresh = client.post(path + "/refresh", headers=headers).json()
+    assert fresh["status"] == "ready" and fresh["suggestions"][0]["label"] == "Loop"
+    assert client.get(path).json() == fresh
+    assert client.post(path + "/refresh", headers=headers).json() == fresh
+    assert len(sent) == 2
+    visible = json.dumps(sent[0])
+    assert "Iteration" in visible and "unrelated title" not in visible
+    assert "private chat body" not in visible
+    headers = {"X-Starter-Revision": fresh["revision"]}
+    unknown = client.post(path + "/refresh", headers=headers).json()
+    assert unknown["status"] == "unknown"
+    assert client.get(path).json() == unknown
+    assert client.post(path + "/refresh", headers=headers).json() == unknown
+    assert len(sent) == 3
+    with database.transaction(snapshot=True) as conn:
+        statuses = conn.execute(
+            "SELECT status,usage,http_status FROM runtime.external_calls "
+            "WHERE dialogue_id=ANY(%s::uuid[]) ORDER BY dispatched_at",
+            ([refused["revision"], fresh["revision"], unknown["revision"]],),
+        ).fetchall()
+    assert [row["status"] for row in statuses] == ["failed_known", "result_recorded", "unknown"]
+    assert statuses[0]["http_status"] == 401
+    assert statuses[1]["usage"]["input_tokens"] == 65
+    assert statuses[1]["http_status"] == 200
+    work = DialogueTurn.start(database, LOCAL_ADMIN_ID, sid, uuid4().hex, "chat")
+    call = work.dispatch("fixture", "owned", [], "high", check_context=lambda _: {
+        "work_actor_id": str(session.actor.id), "work_id": str(uuid4()),
+    })
+    work.complete(call, {}, "stop", 0.1)
+    work.finish("succeeded")
+    assert client.get(path).json()["status"] == "no-material"
+    assert len(sent) == 3
 
 
 def test_ordered_inline_content_is_local_and_typed():

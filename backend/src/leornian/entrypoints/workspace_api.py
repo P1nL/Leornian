@@ -318,6 +318,10 @@ def install_workspace(app, settings, database, bearer, tutor):
         if route["reference"].startswith("deeptutor.api.routers.video_learning:"):
             continue
         dependencies = policies[route["auth"]]
+        if route["reference"] == "deeptutor.api.routers.dashboard:router":
+            from leornian.entrypoints.workspace_suggestions import install_starter_routes
+
+            unavailable += install_starter_routes(app, database, settings, dependencies)
         if route["reference"] == "deeptutor.api.routers.co_writer:router":
             dependencies = [*dependencies, note_usage]
         elif route["options"].get("prefix") == "/api/reading":

@@ -32,7 +32,8 @@ interface SuggestionPayload {
   suggestions: Suggestion[];
   /** True when the backend is regenerating this set behind the request. */
   stale: boolean;
-  status?: "ready" | "working" | "no-material" | "error";
+  status?: "ready" | "working" | "no-material" | "error" | "idle" | "unknown" | "local";
+  revision?: string;
 }
 
 /**
@@ -53,13 +54,16 @@ const REFRESH_TIMEOUT_MS = 40000;
 /** Empty material and failed generation are different, actionable states. */
 type View =
   | { kind: "loading" }
-  | { kind: "ready"; item: Suggestion }
+  | { kind: "ready"; item: Suggestion; local?: boolean }
   | { kind: "working" }
+  | { kind: "unknown" }
   /** `asked`: the learner requested this set, so an empty one gets explained. */
   | { kind: "idle"; note?: "no-material" | "error"; asked?: boolean };
 
 // The backend offers one line at a time; take the first should it send more.
-const ready = (items: Suggestion[]): View => ({ kind: "ready", item: items[0] });
+const ready = (payload: SuggestionPayload): View => ({
+  kind: "ready", item: payload.suggestions[0], local: payload.status === "local",
+});
 
 /**
  * Ways to start, each a handful of complete requests. The prompts say what to
@@ -115,6 +119,8 @@ export default function StarterSuggestions({
   useOutsideClick(menuRef, open !== null, () => setOpen(null));
   const refreshRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
+  const revisionRef = useRef("");
+  const [refreshRead, setRefreshRead] = useState(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(
@@ -136,6 +142,7 @@ export default function StarterSuggestions({
   useEffect(() => {
     if (!personalAdvice) return;
     const generation = ++generationRef.current;
+    revisionRef.current = "";
     const controller = new AbortController();
     setView({ kind: "loading" });
     const deadline = setTimeout(() => {
@@ -147,8 +154,13 @@ export default function StarterSuggestions({
     void (async () => {
       const payload = await load(controller.signal);
       if (controller.signal.aborted || generation !== generationRef.current) return;
+      revisionRef.current = payload?.revision ?? "";
+      if (payload?.status === "unknown") {
+        setView({ kind: "unknown" });
+        return;
+      }
       if (payload?.suggestions.length) {
-        setView(ready(payload.suggestions));
+        setView(ready(payload));
         return;
       }
       // Nothing yet. If the backend says a set is on its way, wait for it and
@@ -162,8 +174,13 @@ export default function StarterSuggestions({
       const collect = () => {
         void load(controller.signal).then((next) => {
           if (controller.signal.aborted || generation !== generationRef.current) return;
+          revisionRef.current = next?.revision ?? "";
+          if (next?.status === "unknown") {
+            setView({ kind: "unknown" });
+            return;
+          }
           if (next?.suggestions.length) {
-            setView(ready(next.suggestions));
+            setView(ready(next));
             return;
           }
           if (next?.stale && next.status !== "error" && next.status !== "no-material" && ++attempt < RESETTLE_ATTEMPTS) {
@@ -182,7 +199,7 @@ export default function StarterSuggestions({
       refreshRef.current?.abort();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [load, personalAdvice]);
+  }, [load, personalAdvice, refreshRead]);
 
   const generate = useCallback(async () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -194,13 +211,26 @@ export default function StarterSuggestions({
     try {
       const response = await apiFetch(
         apiUrl(scopedUrl("/api/dashboard/suggestions/refresh", workspaceId)),
-        { method: "POST", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REFRESH_TIMEOUT_MS)]) },
+        {
+          method: "POST",
+          headers: { "X-Starter-Revision": revisionRef.current },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REFRESH_TIMEOUT_MS)]),
+        },
       );
       if (!response.ok) throw new Error('Suggestion refresh failed');
       const payload = (await response.json()) as SuggestionPayload;
       if (controller.signal.aborted || generation !== generationRef.current) return;
+      revisionRef.current = payload.revision ?? "";
+      if (payload.status === "working") {
+        setRefreshRead(value => value + 1);
+        return;
+      }
+      if (payload.status === "unknown") {
+        setView({ kind: "unknown" });
+        return;
+      }
       setView(payload.suggestions.length
-        ? ready(payload.suggestions)
+        ? ready(payload)
         : { kind: "idle", note: payload.status === "no-material" ? "no-material" : "error", asked: true });
     } catch {
       if (!controller.signal.aborted && generation === generationRef.current)
@@ -210,7 +240,13 @@ export default function StarterSuggestions({
 
   const suggestion = view.kind === "ready" ? view.item : null;
   let advice: ReactNode = null;
-  if (view.kind === "working") {
+  if (view.kind === "unknown") {
+    advice = (
+      <span role="status" className="dt-starter-advice-status">
+        {t("Suggestion request outcome unknown. Automatic retries are paused.")}
+      </span>
+    );
+  } else if (view.kind === "working") {
     advice = (
       <span className="dt-starter-advice-status">
         <Loader2 size={12} strokeWidth={1.8} className="animate-spin" />
@@ -230,7 +266,9 @@ export default function StarterSuggestions({
             className="dt-starter-advice-main"
           >
             <ExploreNextMark className="shrink-0" />
-            <span className="dt-starter-advice-label">{t("navigation.ideasForYou")}</span>
+            <span className="dt-starter-advice-label">
+              {t(view.kind === "ready" && view.local ? "Local suggestion" : "navigation.ideasForYou")}
+            </span>
             <span className="dt-starter-advice-text">{suggestion.label}</span>
           </button>
         </Tooltip>

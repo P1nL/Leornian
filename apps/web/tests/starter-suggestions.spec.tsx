@@ -9,6 +9,34 @@ const response = (payload: object) => ({ ok: true, json: async () => payload })
 beforeEach(() => fetcher.mockReset())
 afterEach(() => vi.useRealTimers())
 
+it('uses the observed revision for manual generation and keeps unknown outcomes visible', async () => {
+  fetcher.mockResolvedValueOnce(response({ suggestions: [], stale: false, status: 'idle', revision: 'first' }))
+  fetcher.mockResolvedValue(response({ suggestions: [], stale: false, status: 'unknown', revision: 'second' }))
+  const mounted = render(<StarterSuggestions onPick={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Suggest what to explore next' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('outcome unknown')
+  expect(fetcher.mock.calls[1][1].headers['X-Starter-Revision']).toBe('first')
+  mounted.unmount()
+  render(<StarterSuggestions onPick={vi.fn()} />)
+  expect(await screen.findByRole('status')).toHaveTextContent('outcome unknown')
+  expect(screen.queryByRole('button', { name: 'Suggest what to explore next' })).toBeNull()
+  expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+})
+
+it('identifies a local alternative and only fills the composer on selection', async () => {
+  fetcher.mockResolvedValueOnce(response({ suggestions: [], stale: false, status: 'idle' }))
+  fetcher.mockResolvedValueOnce(response({
+    suggestions: [{ label: 'Iteration', prompt: 'Explain iteration' }], stale: false, status: 'local',
+  }))
+  const pick = vi.fn()
+  render(<StarterSuggestions onPick={pick} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Suggest what to explore next' }))
+  const choice = await screen.findByRole('button', { name: /Local suggestion.*Iteration/ })
+  expect(pick).not.toHaveBeenCalled()
+  fireEvent.click(choice)
+  expect(pick).toHaveBeenCalledWith('Explain iteration')
+})
+
 it('distinguishes missing learning material from a provider failure and allows retry', async () => {
   fetcher.mockResolvedValue(response({ suggestions: [], stale: false, status: 'error' }))
   render(<StarterSuggestions onPick={vi.fn()} workspaceId="ws_a" />)

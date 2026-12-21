@@ -39,6 +39,33 @@ class DialogueTurn:
                 "WHERE principal=%s AND status='running'", (principal,),
             ).fetchall()
 
+    @staticmethod
+    def ordinary_sessions(connection, principal, owner, sessions):
+        rows = connection.execute(
+            "SELECT t.session_key FROM runtime.dialogue_turns t "
+            "JOIN runtime.external_calls c ON c.dialogue_id=t.id "
+            "WHERE t.principal=%s AND t.session_key=ANY(%s::text[]) "
+            "AND t.status='succeeded' AND c.status='result_recorded' "
+            "GROUP BY t.session_key HAVING bool_and(t.surface='chat' "
+            "AND (c.context_manifest->>'work_actor_id') IS NOT DISTINCT FROM %s "
+            "AND NOT (c.context_manifest ? 'work_id'))",
+            (principal, list(sessions), str(owner)),
+        )
+        return {r["session_key"] for r in rows}
+
+    @staticmethod
+    def latest(database, principal, session):
+        with database.transaction(snapshot=True) as connection:
+            return connection.execute(
+                "SELECT id,status,created_at < now()-interval '90 seconds' AS expired "
+                "FROM runtime.dialogue_turns WHERE principal=%s AND session_key=%s "
+                "ORDER BY created_at DESC LIMIT 1", (principal, session),
+            ).fetchone()
+
+    def record_receipt(self, call_id, receipt):
+        with self.database.transaction() as connection:
+            Runs(connection).record(call_id, receipt, unknown=receipt is None)
+
     def dispatch(self, provider, model, tools, effort, *, check_context=None):
         with self.database.transaction() as connection:
             row = connection.execute(
