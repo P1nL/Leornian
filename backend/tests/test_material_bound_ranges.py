@@ -11,6 +11,7 @@ from leornian.bootstrap.teaching_context import TeachingContext
 from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.modules.knowledge.material_contracts import DocumentPermissionAction, MaterialSpan
 from leornian.modules.knowledge.materials import digest
+from leornian.modules.knowledge.policy import MaterialPolicies, PolicyPatch
 from leornian.modules.knowledge.retrieval_contracts import MaterialSearchInput
 from leornian.modules.learning.material_contracts import MaterialBindingInput
 from leornian.modules.tutor.contracts import TeachingFocus
@@ -131,22 +132,33 @@ def test_disjoint_ranges_in_one_chunk_stay_separate_and_exclude_outside_text(ses
     assert selection.coverage.status == "unavailable"
 
 
-def test_hybrid_uses_parent_recall_but_only_reranks_the_bound_slice(session, rag):
+@pytest.mark.parametrize("rerank_mode", ["required", "auto"])
+def test_hybrid_uses_parent_recall_but_only_reranks_the_bound_slice(
+    database, session, rag, rerank_mode,
+):
     _, binding = bind_code_ranges(session, rag, ["print(x)"])
+    if rerank_mode == "required":
+        with database.transaction() as conn:
+            policies = MaterialPolicies(conn)
+            policies.save(session.actor, PolicyPatch(
+                expected_revision=policies.read(session.actor).revision, rerank=rerank_mode,
+            ))
     sent = len(rag["sent"])
     searches, search = submit_search(
         session, rag, binding, query="display each element", mode="hybrid"
     )
     selection = selected(session, rag, searches, search)
     assert [e.text for e in selection.evidence] == ["print(x)"]
-    assert len(rag["sent"]) == sent + 2
-    embedding, rerank = rag["sent"][-2:]
+    assert len(rag["sent"]) == sent + (2 if rerank_mode == "required" else 1)
+    embedding = rag["sent"][sent]
     assert embedding["model"] == "fixture-embedding"
     assert embedding["parameters"]["text_type"] == "query"
     assert embedding["input"]["texts"] == ["display each element"]
-    assert rerank["model"] == "fixture-rerank"
-    assert rerank["input"]["documents"] == ["print(x)"]
-    assert rerank["input"]["query"] == "display each element"
+    if rerank_mode == "required":
+        rerank = rag["sent"][-1]
+        assert rerank["model"] == "fixture-rerank"
+        assert rerank["input"]["documents"] == ["print(x)"]
+        assert rerank["input"]["query"] == "display each element"
     assert selection.coverage.semantic_quality == "not_certified"
 
 

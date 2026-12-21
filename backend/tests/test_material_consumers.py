@@ -191,7 +191,19 @@ def test_plan_and_lesson_consume_exact_material_citations_with_automatic_demands
         for message in wires[0]["messages"] if message["content"].startswith(prefix)
     ]
     assert context["node"]["selected_lesson"]["id"] == str(saved.id)
-    citations = context["materials"]["material_citations"]
+    materials = context["materials"]
+    assert materials["material_citations_from"] == "bound_materials"
+    citations = [
+        {"binding_id": binding["binding_id"], "binding_revision": binding["binding_revision"],
+         "purpose": binding["purpose"], "ref": block["ref"]}
+        for binding in materials["bound_materials"] for block in binding["blocks"]
+    ]
+    with database.transaction() as connection:
+        teaching = MaterialBindings(connection).for_scope(
+            session.actor, goal.id, "teaching", plan_id=plan.id, plan_revision=1,
+            node_key="iteration",
+        )
+    assert citations == [c.model_dump(mode="json") for c in binding_citations(teaching)]
     assert citations and all(c["purpose"] == "teaching" for c in citations)
 
 
