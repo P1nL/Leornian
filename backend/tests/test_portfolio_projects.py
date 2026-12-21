@@ -223,7 +223,7 @@ UPGRADE = """class Ledger {
 
 
 @pytest.fixture
-def java_controller(node_scene, database, tmp_path):
+def java_controller(node_scene, database, tmp_path, request):
     settings = replace(node_scene[-1], runner_token=str(uuid4()))
     runtime = engineering_release("java")
     envs = ExecutionEnvironmentWorkflow(database)
@@ -243,7 +243,12 @@ def java_controller(node_scene, database, tmp_path):
     with socket.socket() as api:
         api.bind(("127.0.0.1", 0))
         address = f"http://127.0.0.1:{api.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level="error"))
+        # Browser scenarios already run the workspace lifespan on the product shell's loop.
+        # This companion serves only the isolated controller's execution API.
+        lifespan = "off" if "workspace_home" in request.fixturenames else "auto"
+        server = uvicorn.Server(uvicorn.Config(
+            create_app(settings), log_level="error", lifespan=lifespan,
+        ))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [api]}, daemon=True)
         thread.start()
         try:

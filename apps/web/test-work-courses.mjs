@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const env = process.env;
 const port = Number(env.DT_TEST_SHELL_PORT);
-assert(env.LEORNIAN_DT_BROWSER_TEST === "1" && env.DT_TEST_ACTOR && env.DT_TEST_FIRST && env.DT_TEST_SECOND);
+assert(env.LEORNIAN_DT_BROWSER_TEST === "1" && env.DT_TEST_ACTOR && env.DT_TEST_FIRST);
 assert(port > 0 && ![5184, 5185, 8088].includes(port));
 const browser = await chromium.launch({
   executablePath: env.LEORNIAN_TEST_BROWSER || (existsSync(chromium.executablePath())
@@ -38,7 +38,7 @@ async function associate(index) {
   await button("解除节点关联").waitFor();
   await menu.locator("summary").click();
 }
-try {
+async function courses() {
   await openCourse(env.DT_TEST_FIRST);
   await associate(0);
   await associate(1);
@@ -70,6 +70,79 @@ try {
   await drawer.waitFor({ state: "hidden" });
   assert.deepEqual(problems, []);
   console.log("Multiple works and course links, version comparison, review and keyboard dismissal passed");
+}
+
+async function ledger() {
+  const [main, legacy, upgrade] = JSON.parse(env.DT_TEST_SOURCES);
+  const program = drawer.getByLabel("工程源码");
+  const run = async (input, output, previous) => {
+    const restore = drawer.getByLabel("运行数据", { exact: false });
+    const check = drawer.getByLabel("核对预期输出");
+    await drawer.getByLabel("程序输入").fill(input + "\n");
+    if (previous) await restore.selectOption(previous);
+    await check.check();
+    await drawer.getByLabel("逐字匹配，包含末尾换行").fill(output + "\n");
+    await page.waitForFunction(async () => {
+      const response = await fetch("/leornian/v1/execution-environments", { cache: "no-store" });
+      if (!response.ok) throw Error(`Environment status ${response.status}`);
+      const state = await response.json();
+      return state.engine.status === "ready" && state.demands.some(demand =>
+        demand.status === "ready" && demand.release?.language === "java");
+    }, null, { polling: 2000, timeout: 40000 });
+    const queue = page.waitForResponse(r => r.url().endsWith("/runs") && r.request().method() === "POST");
+    await button("本机运行").click();
+    const response = await queue;
+    const receipt = await response.json();
+    assert.equal(response.status(), 202, JSON.stringify(receipt));
+    const option = drawer.getByLabel("查看运行记录").locator(`option[value="${receipt.command_id}"]`);
+    await option.filter({ hasText: input === "fail" ? "运行未完成" : "运行完成" })
+      .waitFor({ state: "attached", timeout: 90000 });
+    if (input === "fail") {
+      await drawer.getByText(/IllegalStateException: write failed/).waitFor();
+      assert.equal(await restore.locator(`option[value="${receipt.command_id}"]`).count(), 0);
+    } else {
+      await drawer.locator("pre:visible").filter({ hasText: new RegExp(`^${output}\\s*$`) }).waitFor();
+    }
+    console.log("Runner", input, output, receipt.command_id);
+    return receipt.command_id;
+  };
+  await page.goto(`http://127.0.0.1:${port}/programming/study#/c/${env.DT_TEST_FIRST}`, { waitUntil: "domcontentloaded" });
+  await page.locator('button[aria-label="路线与节点"]:not(.dt-viewer-panel button)').click();
+  await page.getByRole("button", { name: "课程作品", exact: true }).click();
+  await button("创建作品").click();
+  await drawer.getByLabel("作品名称").fill("家庭记账");
+  await drawer.getByLabel("作品正文").fill("金额单位为分");
+  const add = drawer.locator("summary", { hasText: "添加代码" });
+  if (await add.count()) await add.click();
+  await drawer.getByLabel("编程语言").selectOption("java");
+  await program.fill(main);
+  await drawer.locator("summary", { hasText: "工程文件" }).click();
+  await button("新建文件").click();
+  await drawer.getByLabel("文件路径").fill("Ledger.java");
+  await button("新建文件").click();
+  await program.fill(legacy);
+  await button("保存新版本").click();
+  await button("继续修改").waitFor();
+  await drawer.locator("summary", { hasText: "运行与验证" }).click();
+  const credit = await run("工资,12345", "12345");
+  await button("继续修改").click();
+  await drawer.getByRole("combobox", { name: "工程文件" }).selectOption("1");
+  await program.fill(upgrade);
+  await button("保存新版本").click();
+  await button("继续修改").waitFor();
+  await drawer.locator("summary", { hasText: "运行与验证" }).click();
+  const debit = await run("餐费,-2200", "10145", credit);
+  await run("fail", "10145", debit);
+  await run("balance", "10145", debit);
+  await run("餐费,-2200", "10145", credit);
+  const download = page.waitForEvent("download");
+  await button("下载交付包").click();
+  await (await download).saveAs(env.DT_TEST_DELIVERY);
+}
+
+try {
+  if (env.DT_TEST_DELIVERY) await ledger();
+  else await courses();
 } catch (error) {
   console.error(error, problems, (await page.locator("body").innerText()).slice(-650));
   throw error;

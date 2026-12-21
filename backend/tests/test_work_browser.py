@@ -3,15 +3,19 @@
 import json
 import os
 import subprocess
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
+from zipfile import ZipFile
 
 import pytest
 from test_goal_flow import event_id
 from test_item_supply import run_model
 from test_node_teaching_pacing import node_scene as node_scene
+from test_portfolio_projects import LEGACY, MAIN, UPGRADE
+from test_portfolio_projects import java_controller as java_controller
 from test_tutor_runtime import setup_tutor as setup_tutor
 from test_web_browser import ROOT, product_shell
 from test_web_browser import workspace_home as workspace_home
@@ -94,7 +98,45 @@ def test_work_across_courses(workspace_home, session, tmp_path, node_scene, work
     assert versions[0]["parent_version_id"] == versions[1]["id"]
 
 
-def scripted_provider(monkeypatch, steps):
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_DOCKER") != "1",
+    reason="requires the product build and the Java runner image",
+)
+@pytest.mark.parametrize("node_scene", ["java-standard.v1"], indirect=True)
+def test_work_java_upgrade(workspace_home, session, tmp_path, node_scene, java_controller):
+    client, _, _, course, _, source = node_scene
+    settings = replace(
+        source, workspace_home=str(workspace_home),
+        workspace_owner_file=str(tmp_path / "owner/workspace/identity.json"),
+    )
+    target = tmp_path / "delivery.zip"
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-courses.mjs"], cwd=ROOT, check=True, timeout=660,
+            env={**env, "DT_TEST_FIRST": str(course.id), "DT_TEST_DELIVERY": str(target),
+                 "DT_TEST_SOURCES": json.dumps([MAIN, LEGACY, UPGRADE])},
+        )
+    assert java_controller.poll() is None
+    work, = client.get("/v1/works").json()
+    second, first = client.get(f"/v1/works/{work['id']}/versions").json()
+    assert second["parent_version_id"] == first["id"]
+    runs = client.get(f"/v1/portfolio/versions/{second['id']}/runs").json()
+    repeated, restored, failure, debit = runs
+    assert failure["output"]["exit_code"] == 1
+    assert "IllegalStateException: write failed" in failure["output"]["stderr"]
+    assert "portfolio_data" not in failure["output"]
+    assert restored["restore_from"] == debit["command_id"]
+    assert repeated["restore_from"] == debit["restore_from"]
+    assert restored["output"] == debit["output"] == repeated["output"]
+    with ZipFile(target) as bundle:
+        assert bundle.read("src/Ledger.java").decode() == UPGRADE
+        assert bundle.read("input/data.txt").decode() == "工资,12345\n"
+        assert bundle.read("output/stdout.txt") == b"10145\n"
+        assert bundle.read("output/data.txt").decode() == "v2,工资,12345\nv2,餐费,-2200\n"
+        assert json.loads(bundle.read("receipt.json"))["version_id"] == second["id"]
+
+
+def scripted_provider(monkeypatch, steps, schemas=None):
     from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
     from openai.types.chat import ChatCompletionChunk
 
@@ -102,8 +144,13 @@ def scripted_provider(monkeypatch, steps):
 
     async def provider(**kwargs):
         index = len(requests)
-        requests.append(kwargs["messages"])
+        requests.append(deepcopy(kwargs["messages"]))
+        if schemas is not None:
+            schemas.append(deepcopy(kwargs.get("tools")))
         step = steps[index]
+        if callable(step):
+            receipts = [row for row in requests[-1] if row["role"] == "tool"]
+            step = step(json.loads(receipts[-1]["content"]))
         if isinstance(step, dict):
             delta = {"role": "assistant", "tool_calls": [{
                 "id": "call_" + uuid4().hex, "index": 0, "type": "function",
@@ -209,13 +256,85 @@ def test_work_selection_and_file_context(
 
 
 @pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+def test_work_prefix_and_identity(
+    workspace_home, session, tmp_path, saved_provider, monkeypatch, workflow,
+):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "project"
+    project.mkdir()
+    path = project / "main.py"
+    path.write_text("# start\n" * 100 + "print(21)\n", encoding="utf8", newline="\n")
+    (project / "other.py").write_text("print(9000)", encoding="utf8")
+    tools = []
+    requests = scripted_provider(
+        monkeypatch, [f"文件回合 {i} 已完成。" for i in range(1, 5)], tools,
+    )
+    work = client.post("/v1/host/open", json={"path": str(project)}).json()
+    second = workflow.create_session("Second learner")
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"], cwd=ROOT, check=True, timeout=240,
+            env={**env, "DT_TEST_PROJECT": str(project), "DT_TEST_PREFIX": "1",
+                 "DT_TEST_OWNER_FILE": str(settings.workspace_owner_file),
+                 "DT_TEST_SECOND_ACTOR": str(second.actor.id)},
+        )
+    assert len(requests) == 4
+    assert tools[0] and all(item == tools[0] for item in tools)
+    for previous, current in zip(requests, requests[1:], strict=False):
+        assert current[:len(previous)] == previous
+    print("Stable prefix message counts", [len(row) for row in requests])
+    combined = json.dumps(requests[-1], ensure_ascii=False)
+    assert combined.count("print(21)") == 1 and "print(9000)" not in combined
+    assert "delta" in combined and "42" in combined
+    assert path.read_text(encoding="utf8").endswith("print(42)\n")
+    assert not client.get(f"/v1/host/works/{work['id']}/file?path=main.py").is_success
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_HOST") != "1",
+    reason="requires a Windows host and the product build",
+)
+def test_running_work_resume(
+    database, workspace_home, session, tmp_path, saved_provider, monkeypatch,
+):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("print(25)\n", encoding="utf8")
+    steps = [
+        {"action": "terminal", "text": "Write-Output 'started'; Start-Sleep -Seconds 100"},
+        "停止结果已记录。",
+    ]
+    requests = scripted_provider(monkeypatch, steps)
+    work = client.post("/v1/host/open", json={"path": str(project)}).json()
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"], cwd=ROOT, check=True, timeout=220,
+            env={**env, "DT_TEST_PROJECT": str(project), "DT_TEST_RESUME": "1"},
+        )
+    assert len(requests) == 2
+    with database.transaction(snapshot=True) as connection:
+        rows = connection.execute(
+            "SELECT operation,status,result->>'stdout' AS stdout FROM execution.work_operations "
+            "WHERE actor_id=%s AND work_id=%s", (session.actor.id, work["id"]),
+        ).fetchall()
+    assert len(rows) == 1 and rows[0]["status"] == "cancelled"
+    assert rows[0]["stdout"].strip() == "started"
+
+
+@pytest.mark.skipif(
     os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_HOST") != "1",
     reason="requires the product build, a Windows host, Git and a JDK",
 )
 def test_work_java_host(
     database, workspace_home, session, tmp_path, saved_provider, monkeypatch,
 ):
-    _, catalog, settings = saved_provider
+    client, catalog, settings = saved_provider
     catalog.update(select_course_flash)
     project = tmp_path / "Ledger"
     source = (
@@ -223,6 +342,19 @@ def test_work_java_host(
         "System.out.println(12345 + 2200); } }\n"
     )
     check = {"action": "terminal", "text": "javac Main.java; java Main"}
+
+    def explain(receipt):
+        assert receipt["stdout"].strip() == "14545" and receipt["exit_code"] == 0
+        return (
+            "javac 将 Main.java 编译为 Main.class 字节码，java Main 启动虚拟机并运行入口。"
+            f"本机输出 {receipt['stdout'].strip()}，退出码为 {receipt['exit_code']}。"
+            "能成功退出只说明程序执行完了。支出后余额应该增加还是减少？"
+        )
+
+    def verify(receipt):
+        assert receipt["stdout"].strip() == "10145" and receipt["exit_code"] == 0
+        return f"新一次执行得到 {receipt['stdout'].strip()} 分，符合你先前给出的扣减预期。"
+
     steps = [
         {"action": "create", "path": str(project)},
         {"action": "write", "path": "Main.java", "text": source},
@@ -232,11 +364,14 @@ def test_work_java_host(
         {"action": "git_commit", "paths": ["Main.java", ".gitignore"], "text": "Add ledger"},
         "已读取 Git 回执。",
         check,
-        "请对照支出应扣减的规则核对实际输出。",
+        explain,
+        {"action": "edit", "path": "Main.java", "original": "12345 + 2200",
+         "text": "10145"},
+        "已保留原式。应怎样计算所有支出，而非写死一个结果？",
         {"action": "edit", "path": "Main.java", "original": "12345 + 2200",
          "text": "12345 - 2200"},
         check,
-        "请检查修订后的输出。",
+        verify,
         {"action": "terminal", "text": "Write-Output 'started'; Start-Sleep -Seconds 45"},
         "已核对停止回执。",
     ]
@@ -253,6 +388,15 @@ def test_work_java_host(
     assert "12345 + 2200" in subprocess.check_output(
         ["git", "show", "HEAD:Main.java"], cwd=project, text=True,
     )
+    work, = client.get("/v1/works").json()
+    base = f"/v1/works/{work['id']}/versions"
+    version, = client.get(base).json()
+    snapshot = client.get(f"{base}/{version['id']}").json()
+    assert snapshot["git_commit"] == subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=project, text=True,
+    ).strip()
+    assert snapshot["git_changes"] == ["Main.java"]
+    assert snapshot["local_files"]["Main.java"] == file.read_text(encoding="utf8")
     with database.transaction(snapshot=True) as connection:
         rows = connection.execute(
             "SELECT operation,status,result->>'stdout' AS stdout FROM execution.work_operations "
@@ -261,7 +405,9 @@ def test_work_java_host(
     assert [row["operation"] for row in rows] == [
         step["action"] for step in steps if isinstance(step, dict)
     ]
-    assert [row["status"] for row in rows] == ["completed"] * 8 + ["cancelled"]
+    assert [row["status"] for row in rows] == ["completed"] * 6 + [
+        "declined", "completed", "completed", "cancelled",
+    ]
     assert [row["stdout"].strip() for row in rows if row["operation"] == "terminal"] == [
         "14545", "10145", "started",
     ]
