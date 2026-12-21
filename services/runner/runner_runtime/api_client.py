@@ -9,6 +9,7 @@ import urllib.request
 from .sandbox import _stop_requested
 
 API = os.environ.get("LEORNIAN_RUNNER_API", "http://127.0.0.1:8088")
+_local_api = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def api(path, token, payload, *, timeout=10):
@@ -16,7 +17,7 @@ def api(path, token, payload, *, timeout=10):
         API + path, data=json.dumps(payload).encode(),
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _local_api.open(request, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -65,14 +66,24 @@ def _release_authorizer(program, token):
 
 
 def _execution_authorizer(claim, token, release_authorize=None):
+    initial = True
+
     def authorize():
+        nonlocal initial
         if _stop_requested():
             return False
+        before_start, initial = initial, False
         try:
-            current = api(
-                "/internal/executions/" + claim["job_id"] + "/verify", token,
-                {"claim_token": claim["claim_token"]}, timeout=2,
-            )["allowed"]
+            path = "/internal/executions/" + claim["job_id"] + "/verify"
+            body = {"claim_token": claim["claim_token"]}
+            try:
+                current = api(path, token, body, timeout=2)["allowed"]
+            except TimeoutError:
+                # This read-only check precedes all execution. Never extend the
+                # withdrawal window once a program could already be running.
+                if not before_start or _stop_requested():
+                    raise
+                current = api(path, token, body, timeout=2)["allowed"]
             if not current:
                 print("Runner execution authorization withdrawn.", flush=True)
             if current and release_authorize is not None:

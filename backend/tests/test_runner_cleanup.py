@@ -167,3 +167,22 @@ def test_failed_verification_closes_execution_without_reporting_revocation(runne
     monkeypatch.setattr(api_client, "api", lambda *args, **kwargs: {"allowed": False})
     revoked = api_client._execution_authorizer(claim, "controller")
     assert not revoked() and revoked.failure is None
+
+
+def test_only_initial_read_can_recheck_a_timeout(runner, monkeypatch):
+    from runner_runtime import api_client
+
+    replies = iter((TimeoutError(), True, TimeoutError(), True))
+
+    def reading(*args, **kwargs):
+        result = next(replies)
+        if isinstance(result, TimeoutError):
+            raise result
+        return {"allowed": result}
+
+    monkeypatch.setattr(api_client, "api", reading)
+    verify = api_client._execution_authorizer({"job_id": "job", "claim_token": "claim"}, "test")
+    assert verify()
+    assert not verify()
+    assert verify.failure == "execution_verification_unavailable"
+    assert next(replies) is True
