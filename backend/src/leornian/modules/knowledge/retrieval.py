@@ -607,12 +607,28 @@ class Retrieval:
         lexical = rows
         if binding or engine == "native":
             wanted = set(query_terms)
-            lexical = [
-                row for row in rows
-                if wanted.intersection(index_terms(row["text"]).split())
-                or (not binding and wanted
-                    and set(focus or wanted) <= set(terms(" ".join(row["section_path"]))))
-            ]
+            section_terms = set(focus or wanted)
+            prose = (not binding and not focus and query.isascii()
+                     and all(word.isalpha() for word in wanted))
+            lexical = []
+            coverage_scores = {}
+            for row in rows:
+                words = set(index_terms(row["text"]).split())
+                if not wanted.intersection(words) and (
+                    binding or not wanted
+                    or not section_terms <= set(terms(" ".join(row["section_path"])))
+                ):
+                    continue
+                lexical.append(row)
+                # Prefer passages covering several requested English words, allowing
+                # regular plurals while retaining the exact index order for ties.
+                if prose:
+                    coverage_scores[row["id"]] = sum(
+                        word in words or (len(word) >= 4 and word + "s" in words)
+                        for word in wanted if len(word) > 1
+                    )
+            if prose:
+                lexical.sort(key=lambda row: coverage_scores[row["id"]], reverse=True)
         if engine != "native":
             from leornian.modules.knowledge.course_retrievers import rank
 
