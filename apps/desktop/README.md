@@ -43,6 +43,10 @@ $python = Join-Path $resources 'python/python.exe'
 
 V4 打包阶段校验内嵌 Python 能加载 `win32file` 和 Windows 进程隔离模块。按正式依赖锁生成的 CPython 3.12.10 和 pywin32 312 在隔离状态目录完成了 API 就绪检查、实际作品打开、原件读取及写回。实际隔离命令运行 Python 得到 `92`，另一组命令验证了只回写授权项目内的 `result.txt`。本次使用独立测试数据库，尚未覆盖全新 Windows 安装后的完整升级过程。
 
+2026-12-21 阶段交付在本机组装了独立的 Windows 体验包。使用 `tauri build --config $config --no-bundle` 时，将编译得到的 `leornian-desktop.exe` 放到此次打包输出目录，与 `runtime` 同级，可命名为 `Leornian.exe`。移动体验包时要一起保留该目录。桌面工作区使用独立的本机状态和模型配置，首次使用可跳过可选的隔离运行环境。
+
+本机用隔离状态启动随包数据库、API、前台及资料 Worker、relay 和正式前端，分别回读 8123 的接口与 5203 的页面。桌面窗口进入聊天并可从资源菜单访问作品。第一次关闭后出现窗口消失而后台驻留，手动释放本次测试实例，下一次正常关闭。`a20af8e` 增加主窗口销毁时释放当前进程的工作区关联，并在退出时兜底。重新编译后通过标题栏关闭，进程退出，5203、8123 和 5463 均已释放。未在这次启动中导入 WSL 发行版或启用该实例的 Runner。
+
 ## 历史前端实现
 
 技术：React、TypeScript、Vite、Tauri 2；JavaScript 与 Rust 依赖已初始化和锁定。
