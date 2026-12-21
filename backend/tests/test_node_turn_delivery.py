@@ -191,6 +191,16 @@ def test_inline_handoff_never_invents_a_step_or_accepts_conflicting_closure():
         expand_inline_handoff({"surface": "conversation", "handoff": "wrap_up"}, draft)
     with pytest.raises(ScopeChoiceError):
         expand_inline_handoff({"surface": "quiet", "handoff": "can_continue"}, draft)
+    with pytest.raises(ScopeChoiceError):
+        expand_inline_handoff(
+            {"surface": "quiet", "handoff": "wait_for_reply", "wrap_up_request": "结束"},
+            draft,
+        )
+    with pytest.raises(ScopeChoiceError):
+        expand_inline_handoff(
+            {"surface": "quiet", "handoff": "wait_for_reply"},
+            {**draft, "interaction": {"type": "composer"}},
+        )
     assert draft == {"text": "可以。"}
 
 
@@ -198,6 +208,7 @@ def test_inline_handoff_respects_default_conversation_and_the_resolved_quiet_sco
     for choice, surface, step in (
         ({"handoff": "can_continue"}, "conversation", "can_continue"),
         ({"handoff": "by_scope", "surface": "quiet"}, "quiet", "wait_for_reply"),
+        ({"handoff": "wait_for_reply", "surface": "quiet"}, "quiet", "wait_for_reply"),
     ):
         draft = {"text": "看一下比较式。"}
         choice["resume_at"] = "条件判断"

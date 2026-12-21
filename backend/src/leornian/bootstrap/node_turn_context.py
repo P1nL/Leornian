@@ -446,14 +446,16 @@ def inline_author_policy(*, explicit_finish=False, focused=False, inline_handoff
             "Quote explicit practice requests/deferrals in practice_choice. "
             "For a debugging request set debug_context.relation to new or continue, give "
             "debug_help.fallback and quote the learner's explicit choice in help_request. "
-            "A new failure or example starts a new problem. Continue only from preceding_debug "
-            "showing prior help. A concept question need not continue debugging. Never use "
+            "A new failure or example starts a new problem. Continue only when preceding_debug "
+            "shows help and the bug remains open. If the learner explains the cause or fix "
+            "and only checks their understanding, use resolved without debug_help. Never use "
             "none for an active bug. Quote the current words for new, continue, resolved or "
             "topic_change. In observation quote the tutor's previous offer and the learner's "
             "one-time limit if present, null otherwise; give a short factual reason. "
             "Only explicit future changes can set debug_default_change. Use the same "
             "condition_quote throughout. " + DEBUG_ADMISSION_POLICY + FOCUSED_CONDITION_POLICY
-            + " For a hint give one direction, leaving the diagnosis and solution open. "
+            + " For fallback=hint or a requested hint, point to one check. Leave the "
+            "diagnosis, result and fix to the learner even when you chose the hint. "
             + schema_label + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
             + TEXT_TURN_RULES
         )

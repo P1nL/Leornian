@@ -430,7 +430,10 @@ class TeachingDelivery:
                 task = {**task, "issues": resume_author["issues"],
                         "repair_strategy": resume_author["strategy"], "protocol_repair": {}}
             task = {**task, "context_manifest": updated}
-            if checking_admission and reusable_draft(pending, updated["turn_scope"], admission):
+            if checking_admission and reusable_draft(
+                pending, updated["turn_scope"], admission,
+                messages=messages if manifest.get("course_staged_reads") else (),
+            ):
                 try:
                     reused_candidate = node_candidate(task, json.dumps(pending["draft"]))
                 except (ValueError, TypeError):

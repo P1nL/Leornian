@@ -31,7 +31,11 @@ def expand_inline_handoff(choice, draft, *, reply_envelope=False):
         choice["finish_intent"] = handoff
         return
     choice["finish_intent"] = "continue"
-    if handoff == "by_scope":
+    quiet_wait = (
+        handoff == "wait_for_reply" and choice.get("surface") == "quiet"
+        and not choice.get("wrap_up_request") and "interaction" not in draft
+    )
+    if handoff == "by_scope" or quiet_wait:
         if resume:
             draft["pacing"] = {"resume_at": resume}
         return
@@ -179,18 +183,41 @@ def reply_contract(scope, text_repair, *, explicit_pacing=False):
     return "Return text and pacing; interaction only for an actual question. No scope fields."
 
 
-def reusable_draft(pending, scope, admission):
+def _plain_explanation(pending, scope, admission, messages):
+    """A disputed debug link can leave an ordinary answer unchanged for full review."""
+    choice = pending["choice"]
+    checked = admission.get("checked") or {}
+    draft = pending["draft"]
+    return (
+        scope == {"surface": "conversation", "debug_context": {"relation": "unknown"}}
+        and choice["surface"] == "conversation" and choice.get("finish_intent") == "continue"
+        and choice["debug_context"]["relation"] == "continue"
+        and admission["reasons"] == ["continued_problem_unconfirmed"]
+        and not admission["memory_allowed"] and not admission["condition_confirmed"]
+        and checked.get("relation") == "closed" and messages == [checked.get("relation_quote")]
+        and not checked.get("preference_evidence")
+        and not any(choice.get(key) for key in (
+            "debug_help", "help_request", "matched_condition_id", "preference_evidence",
+        ))
+        and draft.keys() == {"text", "pacing"} and "leornian-ui" not in draft["text"]
+    )
+
+
+def reusable_draft(pending, scope, admission, *, messages=()):
     draft = pending.get("draft")
     choice = pending["choice"]
     actual = scope.get("debug_help") or {}
-    if (not draft or not admission["relation_confirmed"]
+    if (not draft
             or scope["surface"] not in {"quiet", "conversation"}
             or choice.get("debug_default_change") or actual.get("set_default")
             or admission["default_allowed"]
             or "condition_match_unconfirmed" in admission["reasons"]
-            or choice.get("wrap_up_request") or choice.get("practice_choice")
-            or choice["debug_context"]["relation"] != scope["debug_context"]["relation"]):
+            or choice.get("wrap_up_request") or choice.get("practice_choice")):
         return False
+    if (not admission["relation_confirmed"]
+            or choice["debug_context"]["relation"] != scope["debug_context"]["relation"]):
+        if not _plain_explanation(pending, scope, admission, messages):
+            return False
     request = choice.get("help_request") or {}
     mode = request.get("mode") or (choice.get("debug_help") or {}).get("fallback")
     if choice["surface"] != scope["surface"] and not (

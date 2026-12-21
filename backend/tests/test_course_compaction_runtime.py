@@ -635,6 +635,56 @@ def test_inline_hint_and_followup_keep_blind_admission_and_independent_review(
         exchange_turn("这一行再提示我一下。", "continue", "hint", "注意下标从哪里开始。")
 
 
+def test_closed_debug_explanation_still_gets_independent_review(inline_scene, session):
+    _, _, _, _, tutor, settings = inline_scene
+    question = "我发现表里没有这个键。键不存在和值为零是两回事，对吗？"
+    reply = "对，零可以是已有键对应的值，键是否存在需要另外核对。"
+
+    def author(wire):
+        policy = wire["messages"][0]["content"]
+        if policy.startswith("Check debugging evidence"):
+            assert reply not in str(wire)
+            return httpx.Response(200, json=body(json.dumps({
+                "relation": "closed", "relation_quote": question,
+                "reason": "学员已说明缺键原因，只在核对概念。",
+            })))
+        assert "use resolved without debug_help" in policy
+        assert "For fallback=hint" in policy
+        first = question not in str(wire)
+        return httpx.Response(200, json=body(json.dumps({
+            "text": "先对照查找键和已有键。" if first else reply,
+            "scope_choice": {
+                "surface": "quiet" if first else "conversation", "handoff": "wait_for_reply",
+                "resume_at": "核对字典中的键",
+                "debug_context": {
+                    "relation": "new" if first else "continue",
+                    "quote": "查字典时报错" if first else "我发现表里没有这个键",
+                },
+                **({"debug_help": {"fallback": "hint"}} if first else {}),
+                "observation": {"offer_quote": None, "limit_quote": None, "uncertain": False,
+                                "reason": "核对相同的字典。"},
+            },
+        })))
+
+    gateway, sent = hosted(settings, author)
+    for text in ("查字典时报错，帮我看看。", question):
+        accepted = say(inline_scene, text)
+        assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
+    rows = calls(tutor.database, accepted.run_id)
+    assert [row["context_manifest"]["course_phase"] for row in rows] == [
+        "author", "debug_admission", "review",
+    ]
+    manifest = rows[-1]["context_manifest"]
+    assert manifest["review_candidate_id"] == str(rows[0]["id"])
+    assert manifest["turn_scope"] == {
+        "surface": "conversation", "debug_context": {"relation": "unknown"},
+    }
+    assert not manifest.get("debug_memory") and not manifest.get("debugging_problem")
+    assert not manifest["debug_admission"]["default_allowed"]
+    assert not manifest["debug_admission"]["memory_allowed"]
+    assert course_payload(sent[-1])["candidate"]["text"] == reply
+
+
 @pytest.mark.parametrize("inline_scene", [
     {"course_stable_facts": True}, {"course_focused_review": True},
     {"course_split_excerpts": True}, {"course_split_excerpts": True, "course_fact_review": True},
