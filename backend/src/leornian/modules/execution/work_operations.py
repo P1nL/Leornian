@@ -28,7 +28,7 @@ class WorkAction(Contract):
 
     @model_validator(mode="after")
     def valid(self):
-        if self.action in {"open", "create", "read", "edit", "write"} and not self.path:
+        if self.action in {"create", "read", "edit", "write"} and not self.path:
             raise ValueError("A path is required")
         if self.action == "edit" and not self.original:
             raise ValueError("Select the exact original text")
@@ -191,6 +191,17 @@ class WorkOperations:
             (Jsonb(scope), self.actor, operation),
         ).rowcount:
             raise BusinessError("unknown_unresolved", "原操作已派发，请核对执行结果。")
+
+    def pick(self, operation, location):
+        if not self.db.execute(
+            "UPDATE execution.work_operations "
+            "SET scope=jsonb_set(scope,'{selected_location}',%s) "
+            "WHERE id=%s AND actor_id=%s AND status='pending' AND operation='open' "
+            "AND coalesce(request->>'path','')='' AND NOT cancel_requested "
+            "AND (NOT scope ? 'selected_location' OR scope->'selected_location'=%s)",
+            (Jsonb(location), operation, self.actor, Jsonb(location)),
+        ).rowcount:
+            raise BusinessError("stale_version", "原选择已处理或已变化，请核对当前消息。")
 
     def finish(self, operation, status, result):
         if not self.db.execute(

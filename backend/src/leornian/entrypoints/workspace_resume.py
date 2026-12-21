@@ -3,17 +3,20 @@
 import asyncio
 from contextlib import suppress
 from copy import copy
+from uuid import UUID
 
 from deeptutor.multi_user.context import get_current_user
 from deeptutor.runtime.coordination.worker_identity import owner_process_may_be_alive
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session._turn_runtime_shared import _TurnExecution
 
+from leornian.agent_runtime.collaboration import WorkContext
 from leornian.agent_runtime.dialogue import DialogueTurn
 from leornian.agent_runtime.user_waits import UserWait
+from leornian.bootstrap.work_actions import WorkActions, tool_output
 from leornian.bootstrap.work_context import local_owner
 from leornian.entrypoints.dialogue import ordinary_store
-from leornian.entrypoints.workspace_actions import recovered_wait
+from leornian.entrypoints.workspace_actions import WORK_TOOL, recovered_wait
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -51,6 +54,56 @@ class ResumedJournal:
             raise BusinessError("resume_not_allowed", "恢复时只能继续原消息。")
         message["content"] = self.prefix + message["content"]
         return await self.store.add_message(**message)
+
+
+async def _record_interruption(journal, settings, wait, row, events):
+    """An accepted decision can have had an effect even when no stream event survived."""
+    session = await ordinary_store(wait.session)
+    messages = await session.get_messages_for_context(wait.session)
+    last = messages[-1] if messages else None
+    if not last or (last.get("metadata") or {}).get("turn_id") != wait.turn:
+        raise BusinessError("stale_version", "原对话分支已改变。")
+    saved = row["request"]["continuation"]
+    context = WorkContext.model_validate(saved["work"]) if saved["work"] else None
+    actions = WorkActions(
+        wait.database, settings, wait.actor_id, wait.session, wait.turn,
+        context.work_id if context else None, saved["binding"], context,
+    )
+    operation = row["request"]["operation"]
+    fence = journal.lease.fencing_token
+    await journal._check(wait.turn, fence)
+    receipt = await asyncio.to_thread(
+        actions.recorded, UUID(operation), wait.call, interrupted=True,
+    )
+    summary = {
+        "completed": "本机操作已完成，回复中断。请核对原操作回执。",
+        "declined": "已拒绝本机操作。",
+        "cancelled": "本机操作已取消。",
+        "failed": "本机操作失败，请核对原操作回执。",
+    }.get(receipt["status"], "本机操作结果未知，请先核对原结果。")
+    if not any(
+        event["type"] == "tool_result" and event["metadata"].get("operation_id") == operation
+        and "work_result" in (event["metadata"].get("tool_metadata") or {}) for event in events
+    ):
+        await journal.append_events(wait.turn, [{
+            "type": "tool_result", "content": tool_output(receipt),
+            "metadata": {
+                "trace_kind": "tool_result", "tool_name": WORK_TOOL, "operation_id": operation,
+                "tool_call_id": wait.call, "call_id": wait.call, "action": receipt["action"],
+                "tool_metadata": {"work_result": receipt},
+            },
+        }], fencing_token=fence)
+    if last["role"] == "user":
+        await journal.add_message(
+            session_id=wait.session, role="assistant", capability="chat", content=summary,
+            parent_message_id=last["id"], metadata={"turn_id": wait.turn}, events=[],
+        )
+    if await journal.transition_turn(
+        wait.turn, "failed", expected_status=journal.turn["status"], fencing_token=fence,
+        error=summary, failure_code="interrupted_after_approval", retryable=False,
+    ):
+        await asyncio.to_thread(wait.resolve, receipt)
+        await asyncio.to_thread(DialogueTurn(wait.database, row["dialogue_id"]).finish, "failed")
 
 
 async def _continue(runtime, execution, wait, row, queue):
@@ -150,7 +203,9 @@ async def restore_waits(container, database, settings):
         if await coordinator.get_lease(turn_id):
             continue
         turn = await store.get_turn(turn_id)
-        if (not turn or turn["status"] != "waiting_input"
+        answered = row["status"] == "answered"
+        if (not turn or (turn["status"] != "waiting_input"
+                         and not (answered and turn["status"] == "running"))
                 or turn["session_id"] != row["session_key"] or turn["capability"] != "chat"
                 or coordinator.mode == "memory" and not row["request"].get("owner_released")
                 and owner_process_may_be_alive(turn)):
@@ -173,6 +228,14 @@ async def restore_waits(container, database, settings):
             resumed = copy(runtime)
             resumed.store = ResumedJournal(runtime, turn, lease, prefix)
             wait = UserWait(database, actor, row["session_key"], turn_id, row["tool_call_id"])
+            if answered:
+                try:
+                    await _record_interruption(resumed.store, settings, wait, row, events)
+                except (BusinessError, OSError):
+                    # An expired authorization leaves the generic worker-loss sweep in charge.
+                    pass
+                await coordinator.release_turn(lease)
+                continue
             if not await asyncio.to_thread(wait.suspend):
                 await coordinator.release_turn(lease)
                 continue

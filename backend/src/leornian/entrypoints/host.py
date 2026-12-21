@@ -27,6 +27,10 @@ def install(app, database, bearer, settings):
     def open_local(data: OpenLocation, token: auth):
         return workflow.open(token, data)
 
+    @app.put("/v1/host/operations/{operation_id}/selection", status_code=204)
+    def select_local(operation_id: UUID, data: OpenLocation, token: auth):
+        workflow.select(token, operation_id, data)
+
     @app.delete("/v1/host/works/{work_id}", status_code=204)
     def detach_local(work_id: UUID, token: auth):
         workflow.detach(token, work_id)

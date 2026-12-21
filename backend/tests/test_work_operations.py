@@ -12,6 +12,7 @@ from test_workspace_models import select_course_flash
 
 from leornian.agent_runtime.collaboration import Collaboration
 from leornian.agent_runtime.dialogue import DialogueTurn
+from leornian.agent_runtime.user_waits import UserWait
 from leornian.bootstrap.work_actions import WorkActions
 from leornian.bootstrap.work_context import WORK_DATA, WorkTurn, scope_work_history
 from leornian.modules.execution.work_operations import WorkAction, WorkOperations
@@ -389,6 +390,32 @@ def test_open_in_original_chat_and_revoke_history_without_replaying_private_tool
     scope_work_history(context, None)
     assert context.runtime.model_history == [] and context.runtime.previous_model_turn is None
     assert not context.conversation_history and not any(context.metadata.values())
+
+
+def test_picker_binds_a_single_unchanged_location_to_the_pending_message(project):
+    client, path, actions = project
+    chat = replace(actions, session=uuid4().hex, work_id=None)
+    operation = chat.prepare("pick", WorkAction(action="open"))
+    endpoint = f"/v1/host/operations/{operation['id']}/selection"
+    choice = {"path": str(path / "main.py")}
+    assert not client.put(endpoint, json=choice).is_success
+    wait = UserWait(chat.database, chat.actor_id, chat.session, chat.turn, "pick")
+    wait.start(chat.turn, "approval", {"operation": str(operation["id"])})
+    with pytest.raises(BusinessError, match="选择作品"):
+        execute(chat, operation, "仅此一次")
+    assert not client.put(endpoint, json={"path": str(path / ".env")}).is_success
+    assert client.put(endpoint, json=choice).status_code == 204
+    assert client.put(endpoint, json=choice).status_code == 204
+    assert not client.put(endpoint, json={"path": str(path)}).is_success
+    (path / "main.py").rename(path / "original.py")
+    (path / "main.py").write_text("changed\n")
+    with pytest.raises(BusinessError, match="被替换"):
+        execute(chat, operation, "仅此一次")
+    wait.answer({"text": "拒绝"})
+    assert not client.put(endpoint, json=choice).is_success
+    assert execute(chat, operation, "拒绝")["status"] == "declined"
+    with chat.database.transaction() as conn:
+        assert Collaboration(conn, chat.actor_id).context(chat.session) is None
 
 
 def test_selective_read_checks_revision_and_reuses_a_small_delta(project, session):

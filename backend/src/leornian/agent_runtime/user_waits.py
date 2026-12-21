@@ -31,7 +31,8 @@ class UserWait:
                 "AND d.turn_key=w.turn_key AND d.principal=%s AND d.status='running' "
                 "JOIN LATERAL (SELECT status FROM runtime.external_calls WHERE dialogue_id=d.id "
                 "ORDER BY step DESC LIMIT 1) c ON c.status='result_recorded' "
-                "WHERE w.actor_id=%s AND w.status IN ('waiting','suspended') "
+                "WHERE w.actor_id=%s AND (w.status IN ('waiting','suspended') "
+                "OR (w.kind='approval' AND w.status='answered')) "
                 "AND w.request ? 'continuation'", (principal, actor_id),
             ).fetchall()
 

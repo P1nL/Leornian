@@ -111,6 +111,17 @@ def canonical_location(raw: str, *, create: bool) -> Path:
     return location
 
 
+def picked_location(raw: str) -> dict:
+    """Keep the selected device identity private to the pending local operation."""
+    try:
+        path = canonical_location(raw, create=False)
+        if private_path(path):
+            raise BusinessError("precondition_failed", "请选择用于本次协作的普通文件或目录。")
+        return {"path": str(path), "identity": list(_identity(path))}
+    except OSError:
+        raise BusinessError("stale_version", "所选位置已变化，请重新选择。") from None
+
+
 def read_only_inputs(paths: list[str]) -> dict[str, list[str]]:
     """Bind a supplementary command input to the selected directory on this device."""
     roots = {}

@@ -8,7 +8,12 @@ from uuid import UUID
 from leornian.agent_runtime.collaboration import Collaboration, WorkContext
 from leornian.bootstrap.host import HostWorkflow, require_device, work_course_links
 from leornian.modules.assessment.gates import Gates
-from leornian.modules.execution.local_files import LocalEdit, LocalFiles, read_only_inputs
+from leornian.modules.execution.local_files import (
+    LocalEdit,
+    LocalFiles,
+    picked_location,
+    read_only_inputs,
+)
 from leornian.modules.execution.work_git import (
     commit,
     create_branch,
@@ -181,6 +186,32 @@ class WorkActions:
                 self._files(conn, actor)
             return row
 
+    def recorded(self, operation, call, *, interrupted=False):
+        """Recover an effect's identity and outcome without replaying its inputs or output."""
+        with self.database.transaction() as conn:
+            actor = self._owner(conn)
+            operations = WorkOperations(conn, self.actor_id)
+            row = operations.get(operation, lock=True)
+            if (row["session_key"] != self.session or row["turn_key"] != self.turn
+                    or row["call_key"] != call or not self._scope_current(conn, row)):
+                raise BusinessError("resume_not_allowed", "该操作不属于当前协作范围。")
+            work_id = row["work_id"]
+            if row["operation"] in LOCATION and (row["result"] or {}).get("work_id"):
+                work_id = UUID(row["result"]["work_id"])
+                if interrupted and not self.work_id:
+                    current = Collaboration(conn, self.actor_id).context(self.session)
+                    self.work_id = current.work_id if current else None
+            if work_id:
+                if work_id != self.work_id:
+                    raise BusinessError("stale_version", "原作品已切换。")
+                self._files(conn, actor)
+            if interrupted and row["status"] in {"running", "pending"}:
+                operations.recover_terminal_turn(self.session, self.turn)
+                row = operations.get(operation)
+            return {
+                "operation_id": str(operation), "action": row["operation"], "status": row["status"],
+            }
+
     def prepare(self, call: str, data: WorkAction):
         with self.database.transaction() as conn:
             actor = self._owner(conn)
@@ -199,7 +230,11 @@ class WorkActions:
                 operations.ensure_known(self.work_id, data)
             versions = {}
             if data.action in LOCATION:
-                if not Path(data.path).is_absolute():
+                if self.work_id:
+                    raise BusinessError(
+                        "precondition_failed", "请从普通对话或作品首页打开其他作品。",
+                    )
+                if data.path and not Path(data.path).is_absolute():
                     raise BusinessError("invalid_request", "请让用户选择本机绝对路径。")
             else:
                 files = self._files(conn, actor)
@@ -252,6 +287,12 @@ class WorkActions:
                     operations.finish(operation, "declined", result)
                     return row, result
                 lifetime = APPROVALS[answer]
+                if data.action == "open" and not data.path:
+                    selected = scope.get("selected_location")
+                    if not selected or lifetime != "once":
+                        raise BusinessError("precondition_failed", "请在本条消息中选择作品。")
+                    if picked_location(selected["path"]) != selected:
+                        raise BusinessError("stale_version", "所选文件或目录已被替换。")
                 if inputs:
                     scope["input_roots"] = read_only_inputs(inputs)
                 if lifetime != "once" and data.action not in LOCATION:
@@ -302,8 +343,14 @@ class WorkActions:
                             raise BusinessError(
                                 "precondition_failed", "请在普通对话中打开新作品，或使用作品首页。",
                             )
+                        location = data.path
+                        if data.action == "open" and not location:
+                            selected = scope["selected_location"]
+                            if picked_location(selected["path"]) != selected:
+                                raise BusinessError("stale_version", "所选文件或目录已被替换。")
+                            location = selected["path"]
                         work = HostWorkflow(self.database, self.settings).open_in(
-                            conn, actor, data.path, create=data.action == "create",
+                            conn, actor, location, create=data.action == "create",
                         )
                         controls.bind(self.session, WorkContext(work_id=work.id))
                         result = {"work_id": str(work.id), "title": work.title}
@@ -330,6 +377,10 @@ class WorkActions:
         current = operations.get(row["id"])
         if current["cancel_requested"] or current["status"] != "running":
             return False
+        return self._scope_current(conn, row)
+
+    def _scope_current(self, conn, row):
+        operations = WorkOperations(conn, self.actor_id)
         control = Collaboration(conn, self.actor_id).get(self.session, "work")
         scope = row["scope"]
         if (row["generation"] != control.generation or scope["revision"] != control.revision
@@ -383,6 +434,13 @@ class WorkActions:
 
 def approval_card(row):
     action = WorkAction.model_validate(row["request"])
+    if action.action == "open" and not action.path:
+        return {"questions": [{
+            "id": str(row["id"]), "header": "打开本地作品",
+            "prompt": "请选择要在本次对话中打开的文件或文件夹。",
+            "local_work_picker": True, "allow_free_text": False, "multi_select": False,
+            "options": [{"label": "拒绝"}],
+        }]}
     allowed = ["仅此一次"] if action.action in LOCATION else list(APPROVALS)
     names = {
         "open": "打开本地作品", "create": "创建本地作品", "edit": "修改文件",

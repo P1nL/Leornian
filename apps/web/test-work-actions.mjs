@@ -258,6 +258,31 @@ async function resume() {
   console.log("Restored live host receipt across reload and stopped the original process");
 }
 
+async function chooseLocalFolder() {
+  const composer = page.locator(".dt-composer-surface textarea:visible").first();
+  await page.locator(".dt-composer-surface").getByText("deepseek-flash", { exact: true }).first().waitFor({ state: "attached" });
+  await page.locator(".leornian-startup-owl").waitFor({ state: "hidden" });
+  await composer.fill("我想打开一个本地项目，请让我选择文件夹。");
+  await composer.press("Enter");
+  const choose = page.getByRole("button", { name: "选择文件夹", exact: true });
+  await choose.waitFor();
+  page.once("dialog", dialog => void dialog.dismiss());
+  await choose.click();
+  await page.getByRole("button", { name: "选择文件", exact: true }).waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await choose.waitFor();
+  const selected = page.waitForResponse(response =>
+    response.url().endsWith("/selection") && response.request().method() === "PUT");
+  page.once("dialog", dialog => void dialog.accept(env.DT_TEST_PROJECT));
+  await choose.click();
+  assert.equal((await selected).status(), 204);
+  await page.getByText("已打开所选项目。", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "project", exact: true }).click();
+  await file.waitFor();
+  assert.equal(await file.inputValue(), "print(65)\n");
+  assert.deepEqual(failures, []);
+}
+
 async function engineering() {
   const composer = page.locator(".dt-composer-surface textarea:visible").first();
   const finish = async (text, scope = drawer) => {
@@ -337,6 +362,7 @@ async function engineering() {
 try {
   await page.goto(`http://127.0.0.1:${port}/chat`, { waitUntil: "domcontentloaded" });
   if (env.DT_TEST_ENGINEERING === "1") await engineering();
+  else if (env.DT_TEST_PICKER === "1") await chooseLocalFolder();
   else if (env.DT_TEST_GATE) await gateAndRecord();
   else if (env.DT_TEST_PREFIX === "1") await prefix();
   else if (env.DT_TEST_RESUME === "1") await resume();

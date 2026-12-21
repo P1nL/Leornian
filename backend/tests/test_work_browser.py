@@ -255,11 +255,12 @@ def scripted_provider(monkeypatch, steps, schemas=None):
         if callable(step):
             receipts = [row for row in requests[-1] if row["role"] == "tool"]
             step = step(json.loads(receipts[-1]["content"]))
-        if isinstance(step, dict):
+        if isinstance(step, (dict, list)):
+            batch = step if isinstance(step, list) else [step]
             delta = {"role": "assistant", "tool_calls": [{
-                "id": "call_" + uuid4().hex, "index": 0, "type": "function",
-                "function": {"name": "local_work", "arguments": json.dumps(step)},
-            }]}
+                "id": "call_" + uuid4().hex, "index": i, "type": "function",
+                "function": {"name": "local_work", "arguments": json.dumps(action)},
+            } for i, action in enumerate(batch)]}
             reason = "tool_calls"
         else:
             delta = {"role": "assistant", "content": step}
@@ -278,6 +279,32 @@ def scripted_provider(monkeypatch, steps, schemas=None):
     fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=provider)))
     monkeypatch.setattr(AgenticChatPipeline, "_build_openai_client", lambda self: fake)
     return requests
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+def test_work_picker_resumes_without_sending_device_path(
+    workspace_home, session, tmp_path, saved_provider, monkeypatch,
+):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    folder = tmp_path / "private-parent" / "project"
+    folder.mkdir(parents=True)
+    (folder / "main.py").write_bytes(b"print(65)\n")
+    requests = scripted_provider(monkeypatch, [{"action": "open"}, "已打开所选项目。"])
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"], cwd=ROOT, check=True, timeout=210,
+            env={**env, "DT_TEST_PROJECT": str(folder), "DT_TEST_PICKER": "1"},
+        )
+    assert len(requests) == 2
+    assert "private-parent" not in json.dumps(requests)
+    work, = client.get("/v1/works").json()
+    assert work["title"] == folder.name
+    tool, = [row for row in requests[-1] if row["role"] == "tool"]
+    assert json.loads(tool["content"])["work_id"] == work["id"]
 
 
 @pytest.mark.skipif(

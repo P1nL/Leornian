@@ -33,8 +33,10 @@ def work_schema():
         "function": {
             "name": WORK_TOOL,
             "description": (
-                "Use for the user's local project, only on their request. open/create takes an "
-                "absolute path and requires user approval; other paths relative to that work. "
+                "Use for the user's local project, only on their request. To open an existing "
+                "project without a complete location, omit path on open so the user can select "
+                "a local file or folder in this message. Never invent paths. Explicit open/create "
+                "paths must be absolute and approved; other paths relative to that work. "
                 "tree, read (optional character offset), search (text), write (new file text), "
                 "edit (unique original and replacement text), undo (text=change id). "
                 "git_init and git_commit (paths and text=message) only as requested. "
@@ -56,6 +58,7 @@ class WorkspaceLoopHost(AgentLoopHost):
     def __init__(self, loop, messages, state, checkpoint_boundary):
         super().__init__(loop, messages, state, checkpoint_boundary)
         self.actions = None
+        self.batch = []
         work = loop.work
         if work and work.binding:
             self.actions = WorkActions(
@@ -97,6 +100,13 @@ class WorkspaceLoopHost(AgentLoopHost):
         decision = await asyncio.to_thread(wait.pending)
         if decision["id"] != row["id"] or decision["status"] != "answered":
             raise BusinessError("resume_not_allowed", "原请求已处理或已失效。")
+        batch = row["request"].get("batch") or [{"id": call}]
+        previous = {}
+        for item in batch:
+            if item.get("operation"):
+                previous[item["id"]] = await asyncio.to_thread(
+                    self.actions.recorded, UUID(item["operation"]), item["id"],
+                )
         answer = decision["answer"]
         metadata = {"tool_call_id": call, "call_id": call}
         await self.stream.progress(
@@ -132,13 +142,29 @@ class WorkspaceLoopHost(AgentLoopHost):
             arguments = row["request"].get("ask_user", {})
             result = answer
             receipt = {"decision": "received"}
-        self.messages.extend([
-            {"role": "assistant", "content": "", "tool_calls": [{
-                "id": call, "type": "function",
-                "function": {"name": name, "arguments": tool_output(arguments)},
-            }]},
-            {"role": "tool", "name": name, "tool_call_id": call, "content": tool_output(result)},
-        ])
+        calls = []
+        replies = []
+        for item in batch:
+            ref = item["id"]
+            tool_name = item.get("name", name)
+            if ref == call:
+                args, outcome = arguments, result
+            elif ref in previous:
+                outcome = previous[ref]
+                args = {"action": outcome["action"]}
+            elif item.get("recorded"):
+                args, outcome = {}, {"status": "result_recorded", "content_available": False}
+            else:
+                args = {}
+                outcome = {"status": item.get("status", "not_executed"), "executed": False}
+            calls.append({
+                "id": ref, "type": "function",
+                "function": {"name": tool_name, "arguments": tool_output(args)},
+            })
+            replies.append({"role": "tool", "name": tool_name, "tool_call_id": ref,
+                            "content": tool_output(outcome)})
+        self.messages.append({"role": "assistant", "content": "", "tool_calls": calls})
+        self.messages.extend(replies)
         await asyncio.to_thread(wait.resolve, receipt)
 
     async def _receive(self, wait, row, dispatch):
@@ -181,7 +207,7 @@ class WorkspaceLoopHost(AgentLoopHost):
     async def _approve(self, operation, call_id, metadata):
         wait = self._wait(call_id)
         card = approval_card(operation)
-        request = {"operation": str(operation["id"]), "ask_user": card,
+        request = {"operation": str(operation["id"]), "ask_user": card, "batch": self.batch,
                    "continuation": self._continuation()}
         row = await asyncio.to_thread(wait.start, wait.turn, "approval", request)
         await self.stream.tool_result(
@@ -263,9 +289,7 @@ class WorkspaceLoopHost(AgentLoopHost):
             result = {"status": error.code, "message": error.message}
         except OSError:
             result = {"status": "failed", "message": "请核对本机文件和目录。"}
-        if wait:
-            await asyncio.to_thread(wait.resolve, {"operation_id": metadata["operation_id"]})
-        return result, metadata
+        return result, metadata, wait
 
     async def dispatch_tools(self):
         if not any(call["name"] == WORK_TOOL for call in self.result.tool_calls):
@@ -276,19 +300,33 @@ class WorkspaceLoopHost(AgentLoopHost):
             calls = kwargs.pop("tool_calls")
             native = [call for call in calls if call["name"] != WORK_TOOL]
             outcome = await original(tool_calls=native, **kwargs) if native else DispatchOutcome()
-            for call in calls:
+            recorded = {message.get("tool_call_id") for message in outcome.tool_messages}
+            self.batch = [{"id": call["id"], "name": call["name"],
+                           "recorded": call["id"] in recorded} for call in calls]
+            blocked = outcome.pause
+            for call, item in zip(calls, self.batch, strict=True):
                 if call["name"] != WORK_TOOL:
                     continue
-                if outcome.pause:
-                    result = {"status": "pending_user_input", "executed": False}
+                if blocked:
+                    result = {"status": "not_executed", "executed": False}
                 else:
-                    result, metadata = await self._work_call(call)
+                    result, metadata, wait = await self._work_call(call)
+                    if "operation_id" in metadata:
+                        item["operation"] = metadata["operation_id"]
+                    else:
+                        item["status"] = result.get("status", "not_executed")
+                    blocked = (result.get("status") in {"declined", "unknown_unresolved"}
+                               or result.get("outcome") in {"cancelled", "unknown"})
                     await self.stream.tool_result(
                         tool_name=WORK_TOOL, result=tool_output(result),
                         source=self.loop.source, stage=self.loop.stage,
                         metadata={**metadata, "trace_kind": "tool_result",
                                   "tool_metadata": {"work_result": result}},
                     )
+                    if wait:
+                        await asyncio.to_thread(
+                            wait.resolve, {"operation_id": metadata["operation_id"]},
+                        )
                 outcome.tool_messages.append({
                     "role": "tool", "tool_call_id": call["id"], "name": WORK_TOOL,
                     "content": tool_output(result),

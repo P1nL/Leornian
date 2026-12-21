@@ -5,9 +5,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from leornian.agent_runtime.collaboration import Collaboration
+from leornian.agent_runtime.user_waits import UserWait
 from leornian.bootstrap.portfolio import open_local_work, unlink_local_work
-from leornian.modules.execution.local_files import LocalFiles, canonical_location
+from leornian.modules.execution.local_files import LocalFiles, canonical_location, picked_location
 from leornian.modules.execution.work_git import git_head, snapshot_changes
+from leornian.modules.execution.work_operations import WorkOperations
 from leornian.modules.identity.application import Identity
 from leornian.modules.identity.infrastructure import PgIdentityStore
 from leornian.modules.learning.portfolio_works import Works
@@ -79,6 +81,22 @@ class HostWorkflow:
     def open(self, token, data):
         with self.access(token) as (connection, actor):
             return self.open_in(connection, actor, data.path, create=data.create)
+
+    def select(self, token, operation_id, data):
+        with self.access(token) as (connection, actor):
+            operations = WorkOperations(connection, actor.id)
+            row = operations.get(operation_id, lock=True)
+            if (data.create or row["work_id"] or row["operation"] != "open"
+                    or row["request"].get("path") or row["status"] != "pending"):
+                raise BusinessError("precondition_failed", "当前操作无需选择本地作品。")
+            wait = UserWait(
+                self.database, actor.id, row["session_key"], row["turn_key"], row["call_key"],
+            ).current(connection)
+            if (wait["generation"] != row["generation"] or wait["kind"] != "approval"
+                    or wait["status"] not in {"waiting", "suspended"}
+                    or wait["request"].get("operation") != str(operation_id)):
+                raise BusinessError("stale_version", "这次选择已经失效。")
+            operations.pick(operation_id, picked_location(data.path))
 
     def open_in(self, connection, actor, raw, *, create):
         require_device(self.settings, actor)

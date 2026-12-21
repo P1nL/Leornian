@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { useCardSubmission } from "@/hooks/use-card-submission";
+import { LocalWorkPicker } from "@/leornian/LocalWorkPicker";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import { decodeEscapedUnicodeForDisplay } from "@/lib/markdown-display";
 import {
@@ -39,6 +40,7 @@ export interface AskUserOption {
 
 export interface AskUserQuestion {
   id: string;
+  local_work_picker?: boolean;
   prompt: string;
   header: string | null;
   multi_select: boolean;
@@ -165,7 +167,7 @@ export function extractAskUserPayload(
       const toolMetadata = meta.tool_metadata;
       if (!toolMetadata || typeof toolMetadata !== "object") continue;
       const askUser = (toolMetadata as Record<string, unknown>).ask_user;
-      const normalised = normaliseAskUserPayload(askUser);
+      const normalised = normaliseAskUserPayload(askUser, { operationId: meta.operation_id });
       if (!normalised) continue;
       latest = {
         payload: normalised,
@@ -528,7 +530,7 @@ export function extractMessageSegments(
         toolMetadata && typeof toolMetadata === "object"
           ? (toolMetadata as Record<string, unknown>).ask_user
           : null;
-      const normalised = normaliseAskUserPayload(askUser);
+      const normalised = normaliseAskUserPayload(askUser, { operationId: meta.operation_id });
       if (!normalised) {
         // Any other tool's result is trace material for the region.
         appendTraceEvent(event);
@@ -910,7 +912,7 @@ function normaliseAskUserPayload(
    * options are still being typed into it. A dispatched call always has at
    * least one question and is rejected without one, as before.
    */
-  { allowNoQuestions = false }: { allowNoQuestions?: boolean } = {},
+  { allowNoQuestions = false, operationId }: { allowNoQuestions?: boolean; operationId?: unknown } = {},
 ): AskUserPayload | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -926,6 +928,8 @@ function normaliseAskUserPayload(
       const optionsRaw = Array.isArray(q.options) ? q.options : [];
       questions.push({
         id: String(q.id || `q${questions.length + 1}`),
+        ...(q.local_work_picker === true && typeof operationId === "string" && q.id === operationId
+          ? { local_work_picker: true } : {}),
         prompt,
         header:
           typeof q.header === "string" && q.header.trim()
@@ -1017,6 +1021,10 @@ export const AskUserOptions = memo(function AskUserOptions({
         defaultCollapsed={defaultCollapsed ?? false}
       />
     );
+  }
+  const [question] = data.payload.questions;
+  if (question?.local_work_picker && data.payload.questions.length === 1 && !data.streaming) {
+    return <LocalWorkPicker operationId={question.id} onSubmit={onSubmit} />;
   }
   return (
     <InteractiveAskUserCard
