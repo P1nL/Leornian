@@ -1,5 +1,6 @@
 import asyncio
 import json
+import subprocess
 from uuid import UUID, uuid4
 
 import pytest
@@ -138,6 +139,14 @@ def test_local_uncommitted_snapshot_preview_and_targeted_undo(
     folder.mkdir()
     original = folder / "data.csv"
     original.write_bytes(b"\xef\xbb\xbfcol\r\n1\r\n")
+    subprocess.run(["git", "init", "--quiet"], cwd=folder, check=True)
+    subprocess.run(["git", "add", "data.csv"], cwd=folder, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Student", "-c", "user.email=student@example.invalid",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "First sample"],
+        cwd=folder, check=True,
+    )
+    baseline = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=folder, text=True)
     (folder / "scan.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
     (folder / "photo.png").write_bytes(b"<html>")
     work = client.post("/v1/host/open", json={"path": str(folder)}).json()
@@ -165,6 +174,8 @@ def test_local_uncommitted_snapshot_preview_and_targeted_undo(
     versions = f"/v1/works/{work['id']}/versions"
     saved = client.post(versions, json=snapshot, headers=_key()).json()
     assert saved["local_files"] == {"data.csv": edit["content"]}
+    assert saved["git_commit"] == baseline.strip()
+    assert saved["git_changes"] == ["data.csv"]
     original.write_bytes(b"other")
     request = url + "/undo?command_id=" + str(uuid4())
     assert client.post(request).status_code == 409
