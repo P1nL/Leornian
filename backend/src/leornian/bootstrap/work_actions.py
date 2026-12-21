@@ -8,7 +8,7 @@ from uuid import UUID
 from leornian.agent_runtime.collaboration import Collaboration, WorkContext
 from leornian.bootstrap.host import HostWorkflow, require_device
 from leornian.modules.assessment.gates import Gates
-from leornian.modules.execution.local_files import LocalEdit, LocalFiles
+from leornian.modules.execution.local_files import LocalEdit, LocalFiles, read_only_inputs
 from leornian.modules.execution.work_git import commit, git_view, initialize
 from leornian.modules.execution.work_operations import WorkAction, WorkOperations
 from leornian.modules.identity.application import Identity
@@ -28,6 +28,9 @@ def _approval(action, access):
     if action.action in READ_ONLY:
         return None
     if action.action == "terminal":
+        if action.paths:
+            scope = json.dumps(action.paths, ensure_ascii=False) + "\n" + action.text
+            return ("network_inputs" if action.network else "terminal_inputs"), scope
         if action.network:
             return "network", action.text
         if access != "extended":
@@ -204,15 +207,20 @@ class WorkActions:
             if row["status"] != "pending":
                 return row, row["result"] or {"status": row["status"]}
             permission = scope["permission"]
+            inputs = data.paths if data.action == "terminal" else []
             if permission:
                 if answer not in APPROVALS:
                     result = {"status": "declined", "feedback": answer}
                     operations.finish(operation, "declined", result)
                     return row, result
                 lifetime = APPROVALS[answer]
+                if inputs:
+                    scope["input_roots"] = read_only_inputs(inputs)
                 if lifetime != "once" and data.action not in LOCATION:
                     generation = control.generation if lifetime == "session" else None
-                    operations.grant(self.work_id, generation, *permission)
+                    operations.grant(
+                        self.work_id, generation, *permission, inputs=scope.get("input_roots"),
+                    )
                     scope["lifetime"] = lifetime
             else:
                 required = _approval(data, control.access)
@@ -221,6 +229,11 @@ class WorkActions:
                     for grant in operations.grants(self.work_id, control.generation)
                 ):
                     raise BusinessError("precondition_failed", "该次操作的许可已撤销。")
+                if inputs:
+                    bound = operations.input_grant(self.work_id, control.generation, required)
+                    if not bound or bound != read_only_inputs(inputs):
+                        raise BusinessError("stale_version", "只读输入目录已更换，请重新授权。")
+                    scope["input_roots"] = bound
             if data.action not in LOCATION:
                 files = self._files(conn, actor, writing=data.action not in READ_ONLY)
                 if _state(files, data) != scope["versions"]:
@@ -285,6 +298,8 @@ class WorkActions:
                 or scope["defaults_revision"] != control.defaults_revision):
             return False
         data = WorkAction.model_validate(row["request"])
+        if scope.get("input_roots") and read_only_inputs(data.paths) != scope["input_roots"]:
+            return False
         required = _approval(data, control.access)
         if required and (not scope["permission"] or scope.get("lifetime")):
             return any((g.capability, g.target) == required
@@ -305,7 +320,7 @@ class WorkActions:
                 with self.database.transaction() as conn:
                     self._files(conn, self._owner(conn))
                     return not self._active(conn, row)
-            except BusinessError:
+            except (BusinessError, OSError):
                 return True
 
         output = {"stdout": "", "stderr": ""}
@@ -318,6 +333,8 @@ class WorkActions:
         result = run_host_process(
             root, data.text, access=row["scope"]["access"], network=data.network,
             timeout=data.timeout, emit=write, cancelled=stopped, timing=timing,
+            extra_roots=tuple(Path(path) for path in data.paths),
+            approved_inputs=row["scope"].get("input_roots"),
         )
         return {**output, **result, "timing": timing}
 
@@ -330,7 +347,15 @@ def approval_card(row):
         "write": "创建文件", "undo": "撤销修改", "git_init": "初始化本地仓库",
         "git_commit": "提交选定文件", "terminal": "运行主机命令",
     }
-    details = [action.path, *action.paths, action.text]
+    if action.action == "terminal" and action.paths:
+        details = [action.text, *(
+            f"只读输入 Extra{i}: {path}" for i, path in enumerate(action.paths, 1)
+        )]
+    elif action.action == "edit":
+        replacement = action.text or "（删除原文）"
+        details = [action.path, f"原文\n{action.original}", f"替换为\n{replacement}"]
+    else:
+        details = [action.path, *action.paths, action.text]
     if action.network:
         details.append("此命令请求网络访问。")
     prompt = names[action.action] + "\n" + "\n".join(item for item in details if item)

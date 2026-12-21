@@ -1,6 +1,7 @@
 """Local effects have their own receipts, independent of model request receipts."""
 
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -34,6 +35,14 @@ class WorkAction(Contract):
             raise ValueError("Missing command, search text, commit message or edit id")
         if self.action == "git_commit" and (not self.paths or len(self.text) > 4096):
             raise ValueError("Specify the files and a commit message")
+        if self.action == "terminal" and self.paths:
+            if len(self.paths) > 4 or len(set(self.paths)) != len(self.paths):
+                raise ValueError("Select up to four distinct input directories")
+            for raw in self.paths:
+                path = Path(raw)
+                if (not path.is_absolute() or path == Path(path.anchor)
+                        or ".." in path.parts or raw.startswith(("//", "\\\\"))):
+                    raise ValueError("Use absolute local directory paths")
         if self.network and self.action != "terminal":
             raise ValueError("Only terminal commands can request network access")
         if "\0" in self.text + self.path + self.original + "".join(self.paths):
@@ -104,12 +113,22 @@ class WorkOperations:
         )
         return [WorkGrant(**row) for row in rows]
 
-    def grant(self, work_id, generation, capability, target):
+    def grant(self, work_id, generation, capability, target, *, inputs=None):
         self.db.execute(
-            "INSERT INTO execution.work_grants(id,actor_id,work_id,generation,capability,target) "
-            "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-            (uuid4(), self.actor, work_id, generation, capability, target),
+            "INSERT INTO execution.work_grants"
+            "(id,actor_id,work_id,generation,capability,target,input_roots) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (uuid4(), self.actor, work_id, generation, capability, target, Jsonb(inputs or {})),
         )
+
+    def input_grant(self, work_id, generation, permission):
+        row = self.db.execute(
+            "SELECT input_roots FROM execution.work_grants "
+            "WHERE actor_id=%s AND work_id=%s AND (generation IS NULL OR generation=%s) "
+            "AND capability=%s AND target=%s ORDER BY generation NULLS LAST LIMIT 1",
+            (self.actor, work_id, generation, *permission),
+        ).fetchone()
+        return row["input_roots"] if row else None
 
     def revoke(self, work_id, grant_id):
         self.db.execute(

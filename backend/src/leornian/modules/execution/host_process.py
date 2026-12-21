@@ -13,7 +13,7 @@ from time import monotonic
 
 from leornian.shared_kernel.errors import BusinessError
 
-from .local_files import private_path
+from .local_files import private_path, read_only_inputs
 
 _MAX_FILES = 25000
 _MAX_SIZE = 512 * 1024**2
@@ -216,13 +216,18 @@ def run_host_process(
     root: Path, command: str, *, access: str, network: bool, timeout: int,
     emit: Callable[[str, str], None], cancelled: Callable[[], bool],
     extra_roots: tuple[Path, ...] = (),
+    approved_inputs: dict[str, list[str]] | None = None,
     timing: dict | None = None,
 ) -> dict:
     if os.name != "nt":
         raise BusinessError("precondition_failed", "请在支持主机隔离执行的 Windows 客户端运行。")
     if (access not in {"read", "work", "extended"} or not command.strip() or "\0" in command
-            or timeout <= 0 or type(network) is not bool or extra_roots and access != "extended"):
+            or timeout <= 0 or type(network) is not bool):
         raise BusinessError("invalid_request", "请核对命令和已授予的项目范围。")
+    if extra_roots and not approved_inputs and access != "extended":
+        raise BusinessError("precondition_failed", "请先核对额外输入目录的授权。")
+    if approved_inputs and read_only_inputs([str(path) for path in extra_roots]) != approved_inputs:
+        raise BusinessError("stale_version", "只读输入目录已更换，请重新授权。")
     import pywintypes
 
     from . import windows_process

@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -166,6 +167,33 @@ def test_interrupted_terminal_never_repeats_an_unconfirmed_effect(project):
         execute(actions, actions.prepare("start", command))
     with pytest.raises(BusinessError, match="核对"):
         replace(actions, turn=str(uuid4())).prepare("new-call", command)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer required")
+def test_extended_command_input_needs_approval_and_tracks_its_directory(project):
+    client, path, actions = project
+    folder = path.parent / "资料"
+    folder.mkdir()
+    (folder / "config.txt").write_text("fee=42")
+    command = WorkAction(action="terminal", text="Get-Content Extra1:\\config.txt",
+                         paths=[folder.as_posix()], timeout=30)
+    configure(client, actions.session, "extended", "existing")
+    with pytest.raises(BusinessError, match="已有权限"):
+        actions.prepare("without-grant", command)
+    configure(client, actions.session, "extended")
+    first = actions.prepare("read-input", command)
+    assert first["scope"]["permission"][0] == "terminal_inputs"
+    result = execute(actions, first, "此作品始终允许")
+    assert result["outcome"] == "completed" and result["stdout"].strip() == "fee=42"
+    configure(client, actions.session, "extended", "existing")
+    next_read = actions.prepare("read-again", command)
+    assert next_read["scope"]["permission"] is None
+    folder.rename(path.parent / "原目录")
+    folder.mkdir()
+    (folder / "config.txt").write_text("other project")
+    with pytest.raises(BusinessError, match="已更换"):
+        execute(actions, next_read)
+    assert (folder / "config.txt").read_text() == "other project"
 
 
 def test_git_uses_selected_files_and_preserves_other_staged_work(project):

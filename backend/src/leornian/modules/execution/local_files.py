@@ -111,6 +111,17 @@ def canonical_location(raw: str, *, create: bool) -> Path:
     return location
 
 
+def read_only_inputs(paths: list[str]) -> dict[str, list[str]]:
+    """Bind a supplementary command input to the selected directory on this device."""
+    roots = {}
+    for raw in paths:
+        path = canonical_location(raw, create=False)
+        if path != Path(raw) or not path.is_dir() or private_path(path):
+            raise BusinessError("precondition_failed", "请选择本机普通文件夹作为只读输入。")
+        roots[str(path)] = list(_identity(path))
+    return roots
+
+
 class LocalFiles:
     def __init__(
         self, connection, actor_id: UUID, work_id: UUID, *, writing=False, for_model=False,
