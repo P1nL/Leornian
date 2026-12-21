@@ -720,6 +720,32 @@ def test_compressed_published_history_uses_one_cutoff_then_appends_current_autho
     assert len(recovered["conversation_history"]) < len(records)
 
 
+def test_pressure_preserves_recent_messages_when_cutting_them_expands_their_quotes():
+    records = [
+        {"turn_id": str(i), "completed_at": f"2026-12-10T12:{i:02}:00+00:00",
+         "learner_text": "请核对", "tutor_text": "答复。" * length}
+        for i, length in enumerate([300, 2, 2, 2, 48, 48])
+    ]
+    history = {
+        "conversation_history": records,
+        "prior_replies": [
+            {"turn_id": r["turn_id"], "learner_excerpt": r["learner_text"],
+             "tutor_excerpt": r["tutor_text"]} for r in records[-2:]
+        ],
+    }
+    request = {"messages": [
+        {"role": "system", "content": "Tutor"},
+        {"role": "user", "content": CONTEXT_PREFIX + encode({"history": history})},
+    ]}
+    prefix = PublishedHistoryPrefix({"input_limit": 1600})
+    wire = prefix(request)
+    assert prefix.compaction["reason"] == "pressure"
+    assert estimate_tokens(wire) <= 1600
+    snapshot = json.loads(wire["messages"][1]["content"].removeprefix(SNAPSHOT_PREFIX))
+    assert snapshot["history"]["conversation_history"] == records[-2:]
+    assert course_payload(wire)["history"]["prior_replies"] == history["prior_replies"]
+
+
 @pytest.mark.parametrize("phase", ["author", "review"])
 def test_default_prefix_keeps_visible_delivery_ahead_of_changing_node_and_session(phase):
     def group(key, when, text):

@@ -421,7 +421,7 @@ def test_product_author_and_review_receive_only_confirmed_preference_effects(
         "standing_change": None, "current_help_source": source, "known_defaults": [],
     }
     assert author_context(sent)["debug_preference_effects"] == expected_effects
-    review = json.loads(sent[-1]["messages"][-1]["content"])
+    review = course_payload(sent[-1])
     assert review["turn_evidence"]["debug_preference_effects"] == expected_effects
     assert "claim_boundaries" in review["debug_preference_claim_checks"]
     assert saved is None

@@ -526,6 +526,17 @@ class PublishedHistoryPrefix:
                     low = middle + 1
             candidate = pack(high, excerpts)
             candidate_size = size(candidate)
+            # Cutting a very recent turn can expand its selected excerpts back into
+            # full evidence. Compare the last two cuts before dropping the entire tail.
+            if high == len(records):
+                for keep in (1, 2):
+                    position = len(records) - keep
+                    if position <= cut:
+                        break
+                    recent = pack(position, excerpts)
+                    recent_size = size(recent)
+                    if recent_size <= candidate_size:
+                        high, candidate, candidate_size = position, recent, recent_size
             if excerpts and (candidate_size > limit or self.overflow and candidate_size >= before):
                 candidate = pack(high, False)
                 use_excerpts = False
