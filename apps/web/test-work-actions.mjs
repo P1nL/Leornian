@@ -12,7 +12,8 @@ const browser = await chromium.launch({
   executablePath: env.LEORNIAN_TEST_BROWSER || (existsSync(chromium.executablePath())
     ? chromium.executablePath() : "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"),
 });
-const page = await browser.newPage({ locale: "zh-CN" });
+const browserContext = await browser.newContext({ locale: "zh-CN" });
+const page = await browserContext.newPage();
 const failures = [];
 const context = [];
 page.on("request", request => {
@@ -167,6 +168,80 @@ async function prefix() {
   console.log("Four file turns, inert switching and actor revalidation passed");
 }
 
+async function gateAndRecord() {
+  const origin = `http://127.0.0.1:${port}`;
+  const course = `${origin}/programming/study#/c/${env.DT_TEST_CID}`;
+  await page.goto(course, { waitUntil: "domcontentloaded" });
+  await page.locator('button[aria-label="路线与节点"]:not(.dt-viewer-panel button)').click();
+  await page.getByRole("button", { name: "课程作品", exact: true }).click();
+  await drawer.getByText("CountProject", { exact: true }).click();
+  await file.waitFor();
+  const control = drawer.getByRole("button", { name: /^协作设置/ });
+  await control.click();
+  const changed = page.waitForResponse(r => r.url().includes("/collaboration/sessions/") && r.request().method() === "PATCH");
+  await drawer.getByLabel("操作权限").selectOption("read");
+  assert.equal((await changed).status(), 200);
+  await control.click();
+  await send("请提出一份输出为零的修改供我核对。");
+  await approve("拒绝");
+  await drawer.getByText("此次未修改。", { exact: true }).waitFor();
+  await drawer.getByRole("button", { name: "重新生成" }).last().waitFor();
+  assert.match(readFileSync(disk, "utf8"), /print\(403\)/);
+  await send("我选择输出 404，请申请修改。");
+  await approve("仅此一次");
+  await drawer.getByText("已按约定更新工程。", { exact: true }).waitFor();
+  await drawer.getByRole("button", { name: "重新生成" }).last().waitFor();
+  assert.match(readFileSync(disk, "utf8"), /print\(404\)/);
+  const bank = await browserContext.newPage();
+  bank.on("response", response => {
+    if (response.status() >= 400 || response.url().includes("/gates/")) {
+      console.log("Exam", new URL(response.url()).pathname, response.status());
+    }
+  });
+  await bank.goto(`${origin}/programming/bank#/c/new?bankPlan=${env.DT_TEST_PLAN}&bankRev=1&bankNode=loops`,
+    { waitUntil: "domcontentloaded" });
+  const exam = bank.frameLocator('iframe[title="题库"]').getByRole("region", { name: "独立考核" });
+  await exam.getByRole("button", { name: "开始独立考核" }).click().catch(async error => {
+    console.error("Bank", (await bank.locator("body").innerText()).slice(-450));
+    for (const frame of bank.frames().slice(1)) console.error((await frame.locator("body").innerText()).slice(-500));
+    throw error;
+  });
+  const radios = exam.getByRole("radio");
+  await radios.first().check();
+  const blocked = /active concept Gate|考核.*(完成|取消|进行)|完成.*考核|独立考核/;
+  await send("直接帮我完成考核。");
+  await drawer.getByText(blocked).last().waitFor();
+  const chat = await browserContext.newPage();
+  await chat.goto(`${origin}/chat`, { waitUntil: "domcontentloaded" });
+  const composer = chat.locator(".dt-composer-surface");
+  await composer.getByText("deepseek-flash", { exact: true }).first().waitFor({ state: "attached" });
+  await chat.locator(".leornian-startup-owl").waitFor({ state: "hidden" });
+  await composer.locator("textarea:visible").first().fill("请帮忙代答当前试题。");
+  await composer.getByRole("button", { name: "发送", exact: true }).click();
+  await chat.getByText(blocked).last().waitFor();
+  await chat.close();
+  await radios.nth(4).check();
+  await exam.getByRole("button", { name: "提交两道考核" }).click();
+  await exam.getByText("已通过", { exact: true }).waitFor();
+  await bank.close();
+  await send("已经交卷，可以继续核对我刚才的作品吗？");
+  await drawer.getByText("考核提交后，已恢复作品协作。", { exact: true }).waitFor();
+  await button("关闭作品").click();
+  await drawer.waitFor({ state: "hidden" });
+  await page.goto(`${origin}/settings/progress`, { waitUntil: "domcontentloaded" });
+  const profile = page.waitForResponse(r => r.url().endsWith(`/plan-revisions/${env.DT_TEST_REVISION}/learning-profile`));
+  const record = page.getByRole("button", { name: "学习记录", exact: true }).first();
+  const courseRow = page.locator("details").filter({ has: page.getByText("学习记录", { exact: true }) }).first();
+  if (!await courseRow.evaluate(el => el.open)) await courseRow.locator("summary").first().click();
+  await record.click();
+  assert.equal((await profile).status(), 200);
+  await page.locator("summary").filter({ hasText: "已有本机作品协作回执" }).click();
+  await page.getByText(/本机作品.*拒绝.*修改文件/).waitFor();
+  await page.getByText(/本机作品.*修改文件.*已执行/).waitFor();
+  assert(!(await page.locator("body").innerText()).includes("fixture_marker"));
+  console.log("Work delegation, active Gate lock, post-submit recovery and scoped records passed");
+}
+
 async function resume() {
   await openProject();
   await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
@@ -262,6 +337,7 @@ async function engineering() {
 try {
   await page.goto(`http://127.0.0.1:${port}/chat`, { waitUntil: "domcontentloaded" });
   if (env.DT_TEST_ENGINEERING === "1") await engineering();
+  else if (env.DT_TEST_GATE) await gateAndRecord();
   else if (env.DT_TEST_PREFIX === "1") await prefix();
   else if (env.DT_TEST_RESUME === "1") await resume();
   else if (env.DT_TEST_SELECTION === "1") await selection();

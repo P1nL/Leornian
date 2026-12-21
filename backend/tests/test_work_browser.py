@@ -10,18 +10,28 @@ from types import SimpleNamespace
 from uuid import uuid4
 from zipfile import ZipFile
 
+import httpx
 import pytest
+from test_concept_gates import gate_setup as gate_setup
+from test_concept_gates import practice, prepare
+from test_dt_model_protocols import responses_result, responses_user_texts, sse_response
 from test_goal_flow import event_id
-from test_item_supply import run_model
+from test_item_supply import finish, run_model
+from test_item_supply import supply_setup as supply_setup
 from test_node_teaching_pacing import node_scene as node_scene
 from test_portfolio_projects import LEGACY, MAIN, UPGRADE
 from test_portfolio_projects import java_controller as java_controller
+from test_target_results import course, goal
 from test_tutor_runtime import setup_tutor as setup_tutor
 from test_web_browser import ROOT, product_shell
 from test_web_browser import workspace_home as workspace_home
 from test_workspace_models import saved_provider as saved_provider
 from test_workspace_models import select_course_flash
 
+from leornian.agent_runtime.gateway import ChatCompletionsGateway
+from leornian.agent_runtime.loop import AgentLoop
+from leornian.bootstrap.portfolio_review import PortfolioReviewWorkflow
+from leornian.bootstrap.tutor import TutorWorkflow
 from leornian.entrypoints.api import create_app
 from leornian.modules.learning.contracts import GoalInput
 from leornian.modules.tutor.contracts import PlanningInput
@@ -99,6 +109,100 @@ def test_work_across_courses(workspace_home, session, tmp_path, node_scene, work
 
 
 @pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+def test_local_manuscript_review(
+    database, workspace_home, session, tmp_path, node_scene, saved_provider, workflow, monkeypatch,
+):
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    folder = tmp_path / "问候练习"
+    folder.mkdir()
+    manuscript = folder / "短文.md"
+    manuscript.write_text("# 问候\n旧稿", encoding="utf8", newline="\n")
+    work = client.post("/v1/host/open", json={"path": str(folder)}).json()
+    sent = []
+    request = PortfolioReviewWorkflow.request
+
+    def respond(wire):
+        sent.append(json.loads(wire.content))
+        opinion = {
+            "summary": "本版已写明问候内容。", "next_step": "尝试另一种问候语。",
+            "checks": [{
+                "index": 1, "verdict": "met", "evidence": "屏幕上显示「你好」。",
+                "feedback": "明确了显示内容。",
+            }],
+        }
+        return sse_response({
+            "type": "response.completed", "response": responses_result(json.dumps(opinion)),
+        })
+
+    def process_review(self, token, version_id, level, key):
+        review = request(self, token, version_id, level, key)
+        gateway = ChatCompletionsGateway(settings, httpx.MockTransport(respond))
+        AgentLoop(TutorWorkflow(database, settings), gateway).run(review.run_id)
+        return self.get(token, version_id, level)
+
+    monkeypatch.setattr("leornian.agent_runtime.gateway.resolve_destination", lambda *_: "1.1.1.1")
+    monkeypatch.setattr(PortfolioReviewWorkflow, "request", process_review)
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-courses.mjs"], cwd=ROOT, check=True, timeout=180,
+            env={**env, "DT_TEST_FIRST": str(node_scene[3].id),
+                 "DT_TEST_MANUSCRIPT": str(manuscript)},
+        )
+    wire, = sent
+    text, = responses_user_texts(wire)
+    payload = json.loads(text)
+    assert payload["current"]["local_files"] == {"短文.md": "# 问候\n屏幕上显示「你好」。"}
+    assert "execution_receipt" not in payload
+    assert manuscript.read_text(encoding="utf8") == "外部编辑产生的新稿"
+    version, = client.get(f"/v1/works/{work['id']}/versions").json()
+    review = client.get(f"/v1/portfolio/versions/{version['id']}/review").json()
+    assert review["status"] == "accepted" and review["execution_command_id"] is None
+    assert not workflow.snapshot(session.token).node_progress
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_DOCKER") != "1",
+    reason="requires the product build and the Java runner image",
+)
+@pytest.mark.parametrize("node_scene", ["java-standard.v1"], indirect=True)
+def test_local_java_snapshot(
+    workspace_home, session, tmp_path, node_scene, java_controller, saved_provider,
+):
+    client, _, settings = saved_provider
+    folder = tmp_path / "本地记账"
+    folder.mkdir()
+    files = {"Main.java": MAIN, "Ledger.java": UPGRADE}
+    for name, source in files.items():
+        (folder / name).write_text(source, encoding="utf8", newline="\n")
+    work = client.post("/v1/host/open", json={"path": str(folder)}).json()
+    target = tmp_path / "local-delivery.zip"
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-courses.mjs"], cwd=ROOT, check=True, timeout=300,
+            env={**env, "DT_TEST_FIRST": str(node_scene[3].id), "DT_TEST_DELIVERY": str(target),
+                 "DT_TEST_LOCAL_LEDGER": str(folder)},
+        )
+    assert java_controller.poll() is None
+    assert (folder / "Ledger.java").read_text(encoding="utf8") == "// 外部改稿"
+    assert (folder / "Main.java").read_text(encoding="utf8") == "// 交付前改稿"
+    version, = client.get(f"/v1/works/{work['id']}/versions").json()
+    result, = client.get(f"/v1/portfolio/versions/{version['id']}/runs").json()
+    assert result["verified"] and result["compilation"]["exit_code"] == 0
+    assert result["output"]["exit_code"] == 0
+    with ZipFile(target) as bundle:
+        for name, source in files.items():
+            assert bundle.read(f"src/{name}").decode() == source
+        assert bundle.read("input/stdin.txt").decode() == "工资,12345\n"
+        assert bundle.read("output/stdout.txt") == b"12345\n"
+        assert bundle.read("output/data.txt").decode() == "v2,工资,12345\n"
+        assert json.loads(bundle.read("receipt.json"))["version_id"] == version["id"]
+
+
+@pytest.mark.skipif(
     os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1" or os.getenv("LEORNIAN_TEST_DOCKER") != "1",
     reason="requires the product build and the Java runner image",
 )
@@ -162,11 +266,11 @@ def scripted_provider(monkeypatch, steps, schemas=None):
             reason = "stop"
 
         async def chunks():
-            for part, finish in ((delta, None), ({}, reason)):
+            for part, finish_reason in ((delta, None), ({}, reason)):
                 yield ChatCompletionChunk(
                     id="chatcmpl-test", created=1, model=kwargs["model"],
                     object="chat.completion.chunk",
-                    choices=[{"index": 0, "delta": part, "finish_reason": finish}],
+                    choices=[{"index": 0, "delta": part, "finish_reason": finish_reason}],
                 )
 
         return chunks()
@@ -292,6 +396,75 @@ def test_work_prefix_and_identity(
     assert "delta" in combined and "42" in combined
     assert path.read_text(encoding="utf8").endswith("print(42)\n")
     assert not client.get(f"/v1/host/works/{work['id']}/file?path=main.py").is_success
+
+
+@pytest.mark.skipif(
+    os.getenv("LEORNIAN_DT_BROWSER_TEST") != "1",
+    reason="requires the product build",
+)
+@pytest.mark.parametrize("supply_setup", [course(
+    {**goal("Iteration", "concept"), "definition_id": "concept.application",
+     "definition_version": "1"}, goal("Boundary", "concept", "supervise"),
+)], indirect=True)
+def test_work_gate_and_learning_record(
+    database, workspace_home, session, tmp_path, supply_setup, request, saved_provider, monkeypatch,
+):
+    import test_concept_gates
+
+    monkeypatch.setattr(
+        test_concept_gates, "finish", lambda *args: finish(*args, covered_targets=["Iteration"]),
+    )
+    gate_setup = request.getfixturevalue("gate_setup")
+    gates, _, (_, tutor, _, plan, _) = gate_setup
+    practice(session, gate_setup)
+    gate = prepare(database, session, gate_setup)
+    conversation = tutor.conversation(session.token, plan.goal_id)
+    client, catalog, settings = saved_provider
+    catalog.update(select_course_flash)
+    project = tmp_path / "CountProject"
+    project.mkdir()
+    file = project / "main.py"
+    file.write_text("print(403)  # fixture_marker\n", encoding="utf8")
+    work = client.post("/v1/host/open", json={"path": str(project)}).json()
+    links = f"/v1/works/{work['id']}/links"
+    link = {"plan_id": str(plan.id), "plan_revision": 1, "node_key": "loops"}
+    assert client.put(links, json=link).status_code == 200
+    edit = {"action": "edit", "path": "main.py", "original": "print(403)"}
+    steps = [
+        {**edit, "text": "print(0)"}, "此次未修改。",
+        {**edit, "text": "print(404)"}, "已按约定更新工程。",
+        "考核提交后，已恢复作品协作。",
+    ]
+    requests = scripted_provider(monkeypatch, steps)
+    with product_shell(create_app(settings), workspace_home, session, tmp_path) as env:
+        subprocess.run(
+            ["node", "apps/web/test-work-actions.mjs"], cwd=ROOT, check=True, timeout=300,
+            env={**env, "DT_TEST_PROJECT": str(project), "DT_TEST_GATE": str(gate.id),
+                 "DT_TEST_CID": str(conversation.id), "DT_TEST_PLAN": str(plan.id),
+                 "DT_TEST_REVISION": str(plan.latest.id)},
+        )
+    assert gates.view(session.token, gate.id).gate.status == "passed"
+    assert len(requests) == len(steps)
+    assert file.read_text(encoding="utf8") == "print(404)  # fixture_marker\n"
+    with database.transaction(snapshot=True) as conn:
+        rows = conn.execute(
+            "SELECT id,status FROM execution.work_operations WHERE actor_id=%s "
+            "AND work_id=%s ORDER BY created_at", (session.actor.id, work["id"]),
+        ).fetchall()
+    assert [row["status"] for row in rows] == ["declined", "completed"]
+    receipt_ids = {str(row["id"]) for row in rows}
+    url = f"/v1/plan-revisions/{plan.latest.id}/learning-profile"
+    profile = client.get(url).json()
+    assert "fixture_marker" not in json.dumps(profile)
+    linked = [
+        (dimension["dimension"], item["source"]) for node in profile["nodes"]
+        for dimension in node["dimensions"] for item in dimension["evidence"]
+        if item["receipt_id"] in receipt_ids
+    ]
+    assert linked == [("collaboration", "portfolio")] * 2
+    assert client.request("DELETE", links, json=link).is_success
+    updated = client.get(url).text
+    assert not any(receipt in updated for receipt in receipt_ids)
 
 
 @pytest.mark.skipif(

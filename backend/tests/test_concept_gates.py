@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from uuid import uuid4
 
 import httpx
@@ -19,6 +20,7 @@ from leornian.agent_runtime.gateway import ChatCompletionsGateway
 from leornian.agent_runtime.loop import AgentLoop
 from leornian.bootstrap.concept_gate import ConceptGate
 from leornian.bootstrap.knowledge import KnowledgeWorkflow
+from leornian.bootstrap.work_context import WorkTurn
 from leornian.entrypoints.api import create_app
 from leornian.modules.assessment.gate_contracts import GateRequest, GateSubmission
 from leornian.modules.item_bank.exposure import Exposures
@@ -117,6 +119,45 @@ def submit_data(wrong=False):
             {"slot": "assessment_2", "selected_key": "B" if wrong else "A"},
         ]
     )
+
+
+def test_active_exam_blocks_fresh_chat_and_prepared_companions_until_submission(
+    database, session, gate_setup, tmp_path,
+):
+    from leornian.agent_runtime.dialogue import DialogueTurn
+
+    gates, _, (_, _, settings, _, _) = gate_setup
+    owner = tmp_path / "identity.json"
+    owner.write_text(json.dumps({"actor": str(session.actor.id)}), encoding="utf8")
+    settings = replace(settings, workspace_home=str(tmp_path), workspace_owner_file=str(owner))
+
+    def start(surface):
+        return WorkTurn.prepare(
+            database, settings, str(uuid4()), model="test", base_url="", api_key="",
+            companion=surface,
+        )
+
+    practice(session, gate_setup)
+    ready = prepare(database, session, gate_setup)
+    surfaces = [None, "reading", "notes"]
+    prepared = [start(surface) for surface in surfaces]
+    gates.start(session.token, ready.id)
+    for prior, surface in zip(prepared, surfaces, strict=True):
+        with pytest.raises(BusinessError, match="active concept Gate"):
+            start(surface)
+        turn = DialogueTurn.start(database, "test", prior.session, str(uuid4()), surface or "chat")
+        with pytest.raises(BusinessError, match="active concept Gate"):
+            turn.dispatch("fixture", "test", [], "high", check_context=prior.verify)
+        turn.finish("failed")
+        with database.transaction(snapshot=True) as conn:
+            assert not conn.execute(
+                "SELECT 1 FROM runtime.external_calls WHERE dialogue_id=%s", (turn.id,),
+            ).fetchone()
+    gates.submit(session.token, ready.id, str(uuid4()), submit_data())
+    for surface in surfaces:
+        current = start(surface)
+        with database.transaction() as conn:
+            assert current.verify(conn)
 
 
 def test_concept_gate_hidden_until_start_and_atomic_completion(

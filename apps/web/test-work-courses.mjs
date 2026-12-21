@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
 const env = process.env;
@@ -21,13 +22,13 @@ page.on("response", response => {
   const path = new URL(response.url()).pathname;
   if (response.status() >= 400 && path.includes("/works")) problems.push(`${response.status()} ${path}`);
 });
-async function openCourse(conversation) {
+async function openCourse(conversation, title = "输入边界") {
   await page.goto(`http://127.0.0.1:${port}/programming/study#/c/${conversation}`, { waitUntil: "domcontentloaded" });
   await page.locator('button[aria-label="路线与节点"]:not(.dt-viewer-panel button)').click();
   await page.getByRole("button", { name: "课程作品", exact: true }).click();
   await button("查看全部").click();
-  await drawer.getByText("输入边界", { exact: true }).click();
-  await drawer.getByLabel("作品正文").waitFor();
+  await drawer.getByText(title, { exact: true }).click();
+  if (title === "输入边界") await drawer.getByLabel("作品正文").waitFor();
 }
 async function associate(index) {
   if (!await menu.evaluate(el => el.open)) await menu.locator("summary").click();
@@ -72,9 +73,38 @@ async function courses() {
   console.log("Multiple works and course links, version comparison, review and keyboard dismissal passed");
 }
 
+async function manuscript() {
+  await openCourse(env.DT_TEST_FIRST, "问候练习");
+  await associate(0);
+  await drawer.locator("nav").getByText("短文.md", { exact: true }).click();
+  const text = drawer.getByRole("textbox", { name: "短文.md", exact: true });
+  assert.equal(await text.inputValue(), "# 问候\n旧稿");
+  const submitted = "# 问候\n屏幕上显示「你好」。";
+  await text.fill(submitted);
+  const saved = page.waitForResponse(r => r.url().endsWith("/versions") && r.request().method() === "POST");
+  await button("保存已打开文件的快照").click();
+  const response = await saved;
+  assert(response.ok(), await response.text());
+  const version = await response.json();
+  assert.equal(version.local_files["短文.md"], submitted);
+  assert.equal(version.runner_language, null);
+  assert.equal(readFileSync(env.DT_TEST_MANUSCRIPT, "utf8"), submitted);
+  writeFileSync(env.DT_TEST_MANUSCRIPT, "外部编辑产生的新稿");
+  const submit = button("提交 AI 评阅");
+  await submit.waitFor();
+  assert.equal(await button("本机运行").count(), 0);
+  const review = page.waitForResponse(r => r.url().endsWith(`/versions/${version.id}/review`) && r.request().method() === "POST");
+  await submit.click();
+  const result = await review;
+  assert(result.ok(), await result.text());
+  assert.equal((await result.json()).version_id, version.id);
+  await drawer.getByText("本版已写明问候内容。", { exact: true }).waitFor();
+  await drawer.getByText(/短文\.md:2 · 屏幕上显示「你好」。/).waitFor();
+  assert.deepEqual(problems, []);
+  console.log("Local manuscript read, linked, saved and reviewed at the submitted revision");
+}
+
 async function ledger() {
-  const [main, legacy, upgrade] = JSON.parse(env.DT_TEST_SOURCES);
-  const program = drawer.getByLabel("工程源码");
   const run = async (input, output, previous) => {
     const restore = drawer.getByLabel("运行数据", { exact: false });
     const check = drawer.getByLabel("核对预期输出");
@@ -106,6 +136,32 @@ async function ledger() {
     console.log("Runner", input, output, receipt.command_id);
     return receipt.command_id;
   };
+  const saveDelivery = async () => {
+    const download = page.waitForEvent("download");
+    await button("下载交付包").click();
+    await (await download).saveAs(env.DT_TEST_DELIVERY);
+  };
+  if (env.DT_TEST_LOCAL_LEDGER) {
+    await openCourse(env.DT_TEST_FIRST, "本地记账");
+    await associate(0);
+    for (const name of ["Main.java", "Ledger.java"]) {
+      await drawer.locator("nav").getByText(name, { exact: true }).click();
+      await drawer.getByRole("textbox", { name, exact: true }).waitFor();
+    }
+    const saved = page.waitForResponse(r => r.url().endsWith("/versions") && r.request().method() === "POST");
+    await button("保存已打开文件的快照").click();
+    const version = await (await saved).json();
+    assert.equal(version.runner_language, "java");
+    writeFileSync(join(env.DT_TEST_LOCAL_LEDGER, "Ledger.java"), "// 外部改稿");
+    await drawer.locator("summary", { hasText: "运行与验证" }).click();
+    await run("工资,12345", "12345");
+    writeFileSync(join(env.DT_TEST_LOCAL_LEDGER, "Main.java"), "// 交付前改稿");
+    await saveDelivery();
+    assert.deepEqual(problems, []);
+    return;
+  }
+  const [main, legacy, upgrade] = JSON.parse(env.DT_TEST_SOURCES);
+  const program = drawer.getByLabel("工程源码");
   await page.goto(`http://127.0.0.1:${port}/programming/study#/c/${env.DT_TEST_FIRST}`, { waitUntil: "domcontentloaded" });
   await page.locator('button[aria-label="路线与节点"]:not(.dt-viewer-panel button)').click();
   await page.getByRole("button", { name: "课程作品", exact: true }).click();
@@ -135,13 +191,12 @@ async function ledger() {
   await run("fail", "10145", debit);
   await run("balance", "10145", debit);
   await run("餐费,-2200", "10145", credit);
-  const download = page.waitForEvent("download");
-  await button("下载交付包").click();
-  await (await download).saveAs(env.DT_TEST_DELIVERY);
+  await saveDelivery();
 }
 
 try {
-  if (env.DT_TEST_DELIVERY) await ledger();
+  if (env.DT_TEST_MANUSCRIPT) await manuscript();
+  else if (env.DT_TEST_DELIVERY) await ledger();
   else await courses();
 } catch (error) {
   console.error(error, problems, (await page.locator("body").innerText()).slice(-650));
