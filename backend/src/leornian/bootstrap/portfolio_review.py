@@ -55,6 +55,17 @@ PROJECT_REVIEW_POLICY = (
     "other inputs, deployment or real-world use."
 )
 
+TRANSFER_REVIEW_POLICY = (
+    " For each requirement with transfer, verify that CURRENT evidence demonstrates the "
+    "specific changed situation, not just the original task or a renamed example. For "
+    "supervise or collaborate require a concrete learner decision, an observable validation "
+    "or correction, and the AI's actual role. Include decision_evidence, verification_evidence "
+    "and ai_evidence as short exact quotations from current.decisions, current.verification "
+    "and current.assistance_details respectively. Missing, generic or contradictory evidence, "
+    "or a self-report unsupported by the current deliverable, is unverified. These reported "
+    "roles cannot establish independent ability. For all other tasks omit the extra fields."
+)
+
 
 class PortfolioReviewWorkflow:
     def __init__(self, database, settings):
@@ -192,10 +203,11 @@ class PortfolioReviewWorkflow:
                         file.model_dump() for file in previous.project.files
                         if current.get(file.path) != file.content
                     ]
+            transfer = any(item.get("transfer") for item in rubric)
             messages = [
-                {"role": "system", "content": REVIEW_POLICY + (
-                    PROJECT_REVIEW_POLICY if work.project or work.local_files else ""
-                )},
+                {"role": "system", "content": REVIEW_POLICY
+                 + (PROJECT_REVIEW_POLICY if work.project or work.local_files else "")
+                 + (TRANSFER_REVIEW_POLICY if transfer else "")},
                 {"role": "user", "content": json.dumps(
                     data, ensure_ascii=False, separators=(",", ":"),
                 )},
@@ -217,7 +229,9 @@ class PortfolioReviewWorkflow:
                 {f.path: f.content for f in work.project.files}
                 if work.project else work.local_files
             )
-            result = PortfolioReviews(connection).record(review, work.content, opinion, files=files)
+            result = PortfolioReviews(connection).record(
+                review, work.content, opinion, files=files, contribution=work,
+            )
         except (ValueError, TypeError):
             raise ModelProtocolError("invalid_evaluation_output") from None
         return result.summary + "\n\n" + result.next_step

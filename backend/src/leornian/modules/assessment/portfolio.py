@@ -40,6 +40,11 @@ def portfolio_rubric(document, node_key, level):
             criterion = skill.evidence
             if skill.task and skill.task.criteria not in criterion:
                 criterion = f"{criterion}\n{skill.task.criteria}"
+            transfer = skill.task and skill.task.verification == "outcome" and skill.task.transfer
+            if transfer:
+                criterion += (
+                    f"\n新情境：{transfer}\n学员：{skill.task.learner}\nAI：{skill.task.ai}"
+                )
             standard = ref.criteria if ref else None
             if (design and design.local_framework
                     and (skill.definition_id or "").startswith("local.")):
@@ -52,19 +57,24 @@ def portfolio_rubric(document, node_key, level):
                 definition_version=skill.definition_version,
                 professional_standard=standard,
                 depth=skill.depth, responsibility=skill.responsibility,
+                transfer=transfer or None, learner=skill.task.learner if transfer else None,
+                ai=skill.task.ai if transfer else None,
             ))
     if not rubric:
         raise BusinessError("precondition_failed", "此作品没有可核对的课程标准。")
     return [criterion.model_dump(exclude_none=True) for criterion in rubric]
 
 
-def evaluate_portfolio(rubric, content, opinion: PortfolioOpinion, *, files=None, receipt=None):
+def evaluate_portfolio(
+    rubric, content, opinion: PortfolioOpinion, *, files=None, receipt=None, contribution=None,
+):
     """Only the submitted version can support a finding about the resulting work."""
     by_index = {item.index: item for item in opinion.checks}
     if len(opinion.checks) != len(rubric) or set(by_index) != set(range(1, len(rubric) + 1)):
         raise ValueError("Each frozen criterion requires one independent finding.")
     checks = []
     invalid_quote = False
+    missing_transfer = False
     for index, criterion in enumerate(rubric, start=1):
         finding = by_index[index]
         evidence = finding.evidence.strip()
@@ -83,6 +93,19 @@ def evaluate_portfolio(rubric, content, opinion: PortfolioOpinion, *, files=None
             invalid_quote = True
             verdict, evidence = "unverified", ""
             feedback = "本版正文中无法核对评阅所引的依据，请补充可定位的作品内容。"
+        if (verdict == "met" and criterion.get("transfer")
+                and criterion["responsibility"] in {"collaborate", "supervise"}):
+            quotes = {
+                "decisions": finding.decision_evidence.strip(),
+                "verification": finding.verification_evidence.strip(),
+                "assistance_details": finding.ai_evidence.strip(),
+            }
+            if (not contribution or contribution.assistance != "ai_assisted" or
+                    any(not quote or quote not in getattr(contribution, field)
+                        for field, quote in quotes.items())):
+                verdict = "unverified"
+                feedback = "请在本版作品中说明新情境下的关键决定、实际核验和 AI 分工。"
+                missing_transfer = True
         checks.append(PortfolioCheck(
             node_key=criterion["node_key"], competency=criterion["competency"],
             criterion=criterion["criterion"], verdict=verdict, evidence=evidence,
@@ -114,6 +137,9 @@ def evaluate_portfolio(rubric, content, opinion: PortfolioOpinion, *, files=None
     if invalid_quote:
         summary = "部分评阅依据无法在本版正文中核对，请查看各项结论。"
         next_step = "先核对缺少依据的条目，再根据对应标准补充作品或修订内容。"
+    elif missing_transfer:
+        summary = "本版作品的新情境协作证据待核对。"
+        next_step = "请对照作品补充你作出的决定、实际验证和 AI 承担的工作。"
     return PortfolioResult(status=status, summary=summary, next_step=next_step, checks=checks)
 
 
@@ -159,10 +185,11 @@ class PortfolioReviews:
              Jsonb(model) if model else None, Jsonb(receipt) if receipt else None),
         ).fetchone()
 
-    def record(self, review, content, opinion, *, files=None):
+    def record(self, review, content, opinion, *, files=None, contribution=None):
         result = evaluate_portfolio(
             review["rubric"], content, opinion, files=files,
             receipt=review.get("execution_receipt"),
+            contribution=contribution,
         )
         self.connection.execute(
             "UPDATE assessment.portfolio_reviews SET result=%s,completed_at=now() "

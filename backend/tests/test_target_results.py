@@ -126,6 +126,50 @@ def test_legacy_and_unverified_assessments_do_not_acquire_target_results():
     assert course_acceptance(document, {"loops": receipts}, [], {}).status == "pending"
 
 
+@pytest.mark.parametrize("supply_setup", [course({
+    **goal("Iteration", "outcome", "supervise"),
+    "task": {**goal("Iteration", "outcome", "supervise")["task"],
+             "transfer": "Validate a generated loop on an empty stream instead of a list."},
+})], indirect=True)
+def test_changed_context_requires_the_current_decision_test_and_ai_role(
+    session, supply_setup, workflow,
+):
+    _, tutor, settings, plan, _ = supply_setup
+    client = TestClient(create_app(settings))
+    client.headers["Authorization"] = "Bearer " + session.token
+    path = f"/v1/plans/{plan.id}/portfolio/versions"
+    profile = f"/v1/plan-revisions/{plan.latest.id}/learning-profile"
+    draft = {
+        "plan_revision": 1, "node_key": "loops", "parent_version_id": None,
+        "title": "Empty stream", "content": "An empty stream causes zero iterations.",
+        "assistance": "ai_assisted", "scope": "simulation",
+        "decisions": "I chose an empty stream.", "verification": "Count stayed at zero.",
+        "assistance_details": "AI wrote the loop.",
+    }
+    findings = [
+        {"index": i, "verdict": "met", "evidence": "zero iterations",
+         "feedback": "The new input has no elements."} for i in (1, 2)
+    ]
+    findings[1].update(decision_evidence="empty stream", verification_evidence="not observed",
+                       ai_evidence="AI wrote the loop")
+    for expected in ("needs_review", "complete"):
+        version = client.post(path, json=draft, headers={"Idempotency-Key": str(uuid4())}).json()
+        receipt = client.post(
+            f"/v1/portfolio/versions/{version['id']}/review", json={"level": "course"},
+            headers={"Idempotency-Key": str(uuid4())},
+        ).json()
+        execute(tutor, settings, UUID(receipt["run_id"]), {
+            "summary": "Checked the stream", "next_step": "Try two elements.", "checks": findings,
+        })
+        result = client.get(profile).json()
+        assert result["acceptance"]["status"] == expected
+        assert not result["nodes"][0]["dimensions"][1]["evidence"]
+        assert not workflow.snapshot(session.token).node_progress
+        draft["parent_version_id"] = version["id"]
+        draft["content"] += " Count stayed at zero."
+        findings[1]["verification_evidence"] = "Count stayed at zero"
+
+
 @pytest.mark.parametrize("mode", ["guide", "co_create", "direct"])
 def test_collaboration_preferences_preserve_method_and_answer_isolation(mode):
     data = {

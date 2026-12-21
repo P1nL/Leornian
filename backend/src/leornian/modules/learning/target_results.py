@@ -28,12 +28,16 @@ def _reviewed_targets(versions, evaluations):
     return matched
 
 
-def _outcome(target, match):
+def _outcome(target, match, task):
     if not match:
         return target
     review, version, item = match
     if (target.responsibility != item["responsibility"]
             or target.criterion not in item["criterion"]):
+        return target
+    if task.get("transfer") and any(
+        item.get(field) != task.get(field) for field in ("transfer", "learner", "ai")
+    ):
         return target
     finding = next((
         check for check in review["result"]["checks"]
@@ -103,7 +107,7 @@ def course_acceptance(document, results, versions, evaluations):
             else "尚需确认该目标的验收方式。",
         )
         if verification == "outcome":
-            target = _outcome(target, reviewed.get((key, target.competency)))
+            target = _outcome(target, reviewed.get((key, target.competency)), task)
         elif verification:
             target = _independent_check(target, results.get(key, ()))
         criteria.append(target)

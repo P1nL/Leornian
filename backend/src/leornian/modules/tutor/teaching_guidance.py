@@ -10,12 +10,17 @@ PRACTICE_LAYERS = (
 
 RESPONSIBILITY_RULES = (
     "Assign each target independent (the learner makes the specified decision), supervise "
-    "(the learner reviews, corrects and verifies AI work), or delegate (AI may implement fully). "
+    "(the learner reviews, corrects and verifies AI work), collaborate (the learner leads "
+    "a shared task), or delegate (AI may implement fully). "
     "A learner can design tests independently while AI writes the test code. AI-assisted "
     "delivery can delegate routine implementation throughout. Require solo coding only where "
     "it is the target. For formal verification choose task.verification by goal: concept for "
     "a concept Gate, execution for an implementation Gate, transfer for a fresh independent "
     "case with task.transfer, outcome for course work assessed under supervision or delegation. "
+    "For an AI collaboration check in a changed situation use outcome plus task.transfer, "
+    "specify what the learner decides, what AI may do, and what observable test or correction "
+    "must be shown. Keep the new situation, decisions, AI contribution and checks with the "
+    "submitted work. The separate formal Gate always requires unaided answers. "
     "For a checked course specify verification for every core target and mandatory support "
     "task. For ordinary practice or a lesson without formal checks omit verification throughout. "
     "A requested deliverable alone can be assessed by outcome under supervision. "

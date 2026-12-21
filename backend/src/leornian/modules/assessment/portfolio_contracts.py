@@ -25,6 +25,9 @@ class PortfolioCriterion(Contract):
     professional_standard: str | None = None
     responsibility: str | None = None
     depth: int | None = None
+    transfer: str | None = None
+    learner: str | None = None
+    ai: str | None = None
 
 
 class PortfolioFinding(Contract):
@@ -32,6 +35,9 @@ class PortfolioFinding(Contract):
     verdict: Verdict
     evidence: str = Field(max_length=600)
     feedback: Comment
+    decision_evidence: str = Field(default="", max_length=600)
+    verification_evidence: str = Field(default="", max_length=600)
+    ai_evidence: str = Field(default="", max_length=600)
 
 
 class PortfolioOpinion(Contract):
