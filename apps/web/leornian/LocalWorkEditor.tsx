@@ -180,8 +180,16 @@ export default function LocalWorkEditor({ work, link, outline, zh, setBar, flush
     remember();
     try {
       await write();
+      if (next !== navigation.current) return;
+      const beforeRead = current.current;
       const data = file && !binary.test(file) ? await read(file) : undefined;
       if (next !== navigation.current) return;
+      if (current.current !== beforeRead) {
+        // The editor stays live while a tab loads. A late reread must not replace new typing.
+        if (current.current?.saved.path === file) return;
+        await write();
+        if (next !== navigation.current) return;
+      }
       if (data) show(data);
       else { current.current = undefined; setDraft(undefined); }
       showHistory(false);

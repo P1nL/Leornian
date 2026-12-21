@@ -90,11 +90,25 @@ async function courses() {
 async function manuscript() {
   await openCourse(env.DT_TEST_FIRST, "问候练习");
   await associate(0);
-  await drawer.locator("nav").getByText("短文.md", { exact: true }).click();
   const text = drawer.getByRole("textbox", { name: "短文.md", exact: true });
   assert.equal(await text.inputValue(), "# 问候\n旧稿");
+  const fileRead = url => url.pathname.endsWith("/file") && url.searchParams.get("path") === "短文.md";
+  const loaded = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(fileRead, async route => {
+    const original = await route.fetch();
+    loaded.resolve();
+    await release.promise;
+    await route.fulfill({ response: original });
+  }, { times: 1 });
+  const reread = page.waitForResponse(response => fileRead(new URL(response.url())));
+  await drawer.locator("nav").getByText("短文.md", { exact: true }).click();
+  await loaded.promise;
   const submitted = "# 问候\n屏幕上显示「你好」。";
   await text.fill(submitted);
+  release.resolve();
+  await (await reread).finished();
+  assert.equal(await text.inputValue(), submitted);
   const saved = page.waitForResponse(r => r.url().endsWith("/versions") && r.request().method() === "POST");
   await button("保存已打开文件的快照").click();
   const response = await saved;
