@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "playwright";
@@ -133,6 +133,56 @@ async function selection() {
   console.log("Scoped conversation, selected file continuity and conflicting undo passed");
 }
 
+async function prefix() {
+  await page.locator(".dt-composer-surface").getByRole("button", { name: /^(Resources|资源)$/ }).click();
+  await page.getByRole("button", { name: "作品", exact: true }).click();
+  await drawer.getByText("project", { exact: true }).click();
+  const choose = async name => {
+    await drawer.locator("nav").getByText(name, { exact: true }).click();
+    await drawer.getByRole("textbox", { name, exact: true }).waitFor();
+    await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  };
+  await choose("main.py");
+  for (let i = 1; i <= 4; i++) {
+    if (i === 2) {
+      await choose("other.py");
+      await choose("main.py");
+    }
+    if (i === 3) {
+      const saved = page.waitForResponse(r => r.url().endsWith("/file") && r.request().method() === "PUT");
+      await file.fill((await file.inputValue()).replace("21", "42"));
+      assert.equal((await saved).status(), 200);
+    }
+    assert.equal(context.length, i - 1);
+    await send(`请按当前文件说明输出，第 ${i} 次。`);
+    await drawer.getByText(`文件回合 ${i} 已完成。`, { exact: true }).waitFor();
+    await drawer.getByRole("button", { name: "重新生成" }).last().waitFor();
+  }
+  assert.equal(context.length, 4);
+  writeFileSync(env.DT_TEST_OWNER_FILE, JSON.stringify({ actor: env.DT_TEST_SECOND_ACTOR }));
+  const rejected = page.waitForResponse(r => r.url().includes("/file?path=main.py") && r.status() >= 400);
+  await drawer.getByTitle("刷新文件").click();
+  assert.equal((await rejected).status(), 401);
+  await drawer.getByText(/作品所有者身份/).first().waitFor();
+  console.log("Four file turns, inert switching and actor revalidation passed");
+}
+
+async function resume() {
+  await openProject();
+  await drawer.getByRole("button", { name: /^协作设置/ }).waitFor();
+  await send("启动一个输出 started 后等待 100 秒的 PowerShell 命令。");
+  await approve("仅此一次");
+  await drawer.locator("summary").filter({ hasText: "命令执行中" }).last().click();
+  await drawer.locator("pre:visible").filter({ hasText: "started" }).waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await openProject();
+  await button("停止命令").click();
+  await drawer.getByText("停止结果已记录。", { exact: true }).waitFor();
+  await drawer.locator("summary").filter({ hasText: "cancelled" }).waitFor();
+  assert.equal(context.length, 1);
+  console.log("Restored live host receipt across reload and stopped the original process");
+}
+
 async function engineering() {
   const composer = page.locator(".dt-composer-surface textarea:visible").first();
   const finish = async (text, scope = drawer) => {
@@ -195,6 +245,8 @@ async function engineering() {
 try {
   await page.goto(`http://127.0.0.1:${port}/chat`, { waitUntil: "domcontentloaded" });
   if (env.DT_TEST_ENGINEERING === "1") await engineering();
+  else if (env.DT_TEST_PREFIX === "1") await prefix();
+  else if (env.DT_TEST_RESUME === "1") await resume();
   else if (env.DT_TEST_SELECTION === "1") await selection();
   else await approvals();
 } catch (error) {

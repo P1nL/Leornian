@@ -1,5 +1,6 @@
 .overlay {
   position: fixed;
+  pointer-events: auto;
   inset: 0;
   z-index: 80;
   width: 100%;

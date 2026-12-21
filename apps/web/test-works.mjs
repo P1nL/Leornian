@@ -49,6 +49,9 @@ try {
   const input = drawer.locator(".dt-composer-surface textarea:visible").first();
   await drawer.getByRole("button", { name: /^协作/ }).waitFor();
   await input.fill("作品讨论草稿");
+  const shell = await drawer.boundingBox();
+  const bar = await input.boundingBox();
+  assert(shell && bar && bar.y > shell.y + shell.height / 2 && bar.y + bar.height <= shell.y + shell.height);
   await close();
   assert(await initial.evaluate(el => el.isConnected));
   assert.equal(await main.inputValue(), "主会话草稿");
@@ -84,6 +87,26 @@ try {
   await drawer.getByRole("combobox").first().waitFor();
   await drawer.locator("summary").filter({ hasText: "main.py" }).click();
   await drawer.locator("pre").filter({ hasText: "print(4)" }).waitFor();
+  await close();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const openByPath = async () => {
+    await page.evaluate(path => window.dispatchEvent(new CustomEvent("leornian:open-local-work", {
+      detail: { path },
+    })), env.DT_TEST_PROJECT);
+    await file.waitFor();
+  };
+  await openByPath();
+  assert.equal(await file.inputValue(), "print(4)\n");
+  await file.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await openByPath();
+  await button("关闭作品").click();
+  await openByPath();
+  await drawer.locator("summary[aria-label='作品管理']").click();
+  await button("解除本地关联").click();
+  await button("打开本地作品").waitFor();
+  assert.equal(await drawer.getByText("local-work", { exact: true }).count(), 0);
   await close();
   assert.deepEqual(errors, []);
   console.log("Works passed: drafts, refresh, preview, disk edits, conflict, Git and snapshot");

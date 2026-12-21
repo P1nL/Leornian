@@ -314,6 +314,8 @@ def test_java_household_ledger_upgrades_data_recovers_and_reproduces(node_scene,
     assert debit["output"]["portfolio_data"] == "v2,工资,12345\nv2,餐费,-2200\n"
     failure = run(current, "fail", "10145\n", debit["command_id"])
     assert failure["status"] == "failed" and "portfolio_data" not in failure["output"]
+    assert failure["output"]["exit_code"] == 1, failure
+    assert "IllegalStateException: write failed" in failure["output"]["stderr"], failure
     assert client.post(f"/v1/portfolio/versions/{current}/runs", json={
         "command_id": str(uuid4()), "restore_from": failure["command_id"],
     }).status_code == 409
