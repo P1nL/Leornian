@@ -330,6 +330,56 @@ def test_competencies_are_referenced_only_within_an_exact_matching_node_change()
             assert ("competencies_from" in after["messages"][1]["content"]) == shared
 
 
+def test_prerequisites_reference_only_identical_definitions_in_the_retained_plan():
+    focus = {
+        "kind": "node", "node_key": "first", "plan_id": "plan",
+        "expected_plan_revision": 2, "lesson_id": None, "assessment_receipt_id": None,
+    }
+    record = {
+        "turn_id": "t", "focus": focus, "learner_text": "Earlier", "tutor_text": "Done",
+        "completed_at": "2026-12-14T12:00:00+00:00",
+    }
+    skills = [{"name": "观察", "task": {"criteria": "说明误差如何影响推断。"}}]
+    current = {
+        "focus": {**focus, "node_key": "second"},
+        "confirmed_node": {"key": "second", "competencies": [{"name": "建模"}]},
+        "curriculum": {"plan_id": "plan", "plan_revision": 2,
+                       "nodes": [{"node_key": "first", "competencies": skills}]},
+    }
+    for version, criteria, cut, expected in (
+        (2, skills, False, True), (1, skills, False, False),
+        (2, [{"name": "观察"}], False, False), (2, skills, True, False),
+    ):
+        state = {
+            "focus": {**focus, "expected_plan_revision": version},
+            "confirmed_node": {"key": "first", "competencies": criteria},
+            "session": {"id": "lesson"},
+        }
+        data = {
+            "node": current,
+            "history": {"conversation_history": [{**record, "focus": state["focus"]}],
+                        "teaching_events": {"t": state}},
+        }
+        boundary = ({"completed_at": record["completed_at"], "through_turn_id": "t"}
+                    if cut else None)
+        for content in (CONTEXT_PREFIX + encode(data), encode({"turn_evidence": data})):
+            request = {"messages": [{"role": "system", "content": "Tutor"},
+                                    {"role": "user", "content": content}]}
+            before = PublishedHistoryPrefix(
+                None, compact_turn=True, session_references=True, boundary=boundary,
+            )(request)
+            after = PublishedHistoryPrefix(
+                None, compact_turn=True, node_references=True, boundary=boundary,
+            )(request)
+            assert course_payload(after) == course_payload(before)
+            snapshot = json.loads(after["messages"][1]["content"].removeprefix(SNAPSHOT_PREFIX))
+            item, = snapshot["history"]["events"][-1]["change"]["node.curriculum.nodes"]
+            if expected:
+                assert item == {"node_key": "first", "competencies_from": 0}
+            else:
+                assert item == {"node_key": "first", "competencies": skills}
+
+
 def test_session_references_preserve_role_prefixes_and_exact_local_evidence():
     motivation = "学习不等式的边界情况并用程序演示"
     text = motivation + "，先看整数。"

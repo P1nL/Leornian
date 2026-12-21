@@ -179,7 +179,8 @@ NODE_REFERENCE_RULE = (
     " focus.plan_from=curriculum inherits node.curriculum.plan_id and its plan_revision "
     "as expected_plan_revision. In this form absent lesson_id and assessment_receipt_id "
     "are null. material_demand.goal_from=goal uses node.goal.id. In a curriculum node, "
-    "competencies_from=confirmed_node copies that same change's confirmed_node.competencies."
+    "competencies_from=confirmed_node copies this change's confirmed_node.competencies; "
+    "an integer N copies history.events[N].change.confirmed_node.competencies (zero-based)."
 )
 
 _COURSE_CURRICULUM_FIELDS = (

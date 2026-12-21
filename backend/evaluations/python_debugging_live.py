@@ -452,7 +452,7 @@ def frozen_history(call, published, sources, layout):
             ADAPTIVE_TOOLS_LAYOUT, CHANNEL_TOOLS_LAYOUT, STABLE_REVIEW_LAYOUT,
             COURSE_SESSION_LAYOUT, ACTIVITY_PREFIX_LAYOUT,
         ) and EVENT_FOCUS_RULE in call["request"]["messages"][0]["content"]
-        for entry in entries:
+        for event_index, entry in enumerate(entries):
             if "change" in entry and isinstance(entry["change"], dict) and (
                 entry.keys() == {"change"}
                 or layout in {
@@ -463,6 +463,18 @@ def frozen_history(call, published, sources, layout):
                 }
                 and entry.keys() == {"change", "update"}
             ):
+                for item in entry["change"].get("node.curriculum.nodes") or []:
+                    if "competencies_from" not in item:
+                        continue
+                    source = item["competencies_from"]
+                    if source == "confirmed_node":
+                        source = event_index
+                    elif type(source) is not int or not 0 <= source < event_index:
+                        raise ValueError("invalid_competency_reference")
+                    confirmed = entries[source].get("change", {}).get("confirmed_node") or {}
+                    if (not confirmed.get("competencies")
+                            or confirmed.get("key") != item["node_key"]):
+                        raise ValueError("competency_reference_differs")
                 state.update(entry["change"])
                 focus = entry["change"].get("focus") or {}
                 if (layout in {NODE_REFERENCES_LAYOUT, ADAPTIVE_TOOLS_LAYOUT, CHANNEL_TOOLS_LAYOUT,

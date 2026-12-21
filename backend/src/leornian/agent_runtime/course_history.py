@@ -177,6 +177,32 @@ def course_baseline(snapshot, *, activity_prefix=False):
     return snapshot
 
 
+def _reference_competencies(change, event_index, prior_nodes):
+    """Only reuse full definitions still visible in this projection of this plan."""
+    confirmed = change.get("confirmed_node") or {}
+    current = confirmed.get("key")
+    skills = confirmed.get("competencies")
+    same_plan = (change.get("focus") or {}).get("plan_from") == "curriculum"
+    nodes = change.get("node.curriculum.nodes")
+    if nodes:
+        projected = []
+        for item in nodes:
+            key = item.get("node_key")
+            source, criteria = (None, None)
+            if current and key == current:
+                source, criteria = "confirmed_node", skills
+            elif same_plan and key in prior_nodes:
+                source, criteria = prior_nodes[key]
+            if (criteria and item.get("competencies") == criteria
+                    and "competencies_from" not in item):
+                item = {**item, "competencies_from": source}
+                del item["competencies"]
+            projected.append(item)
+        change["node.curriculum.nodes"] = projected
+    if same_plan and current and skills:
+        prior_nodes[current] = event_index, skills
+
+
 def compact_session_references(snapshot, *, author, node_references=False):
     node = snapshot.get("node", {})
     goal = node.get("goal")
@@ -193,24 +219,10 @@ def compact_session_references(snapshot, *, author, node_references=False):
             compact_goal["motivation_prefix_chars"] = len(compact_goal.pop("motivation"))
             snapshot["node"] = {**node, "goal": compact_goal}
     curriculum = node.get("curriculum") or {}
-    for event in history.get("events", []):
+    prior_nodes = {}
+    for event_index, event in enumerate(history.get("events", [])):
         change = event.get("change", {})
         if node_references:
-            confirmed = change.get("confirmed_node") or {}
-            skills = confirmed.get("competencies")
-            nodes = change.get("node.curriculum.nodes")
-            if skills and confirmed.get("key") and nodes:
-                for index, item in enumerate(nodes):
-                    if (item.get("node_key") == confirmed["key"]
-                            and item.get("competencies") == skills
-                            and "competencies_from" not in item):
-                        # Copy the event projection only. A tighter retry may omit this event.
-                        compact_node = {**item, "competencies_from": "confirmed_node"}
-                        del compact_node["competencies"]
-                        change["node.curriculum.nodes"] = [
-                            *nodes[:index], compact_node, *nodes[index + 1:],
-                        ]
-                        break
             focus = change.get("focus") or {}
             if (focus.get("kind") == "node" and focus.get("plan_id")
                     and {"lesson_id", "assessment_receipt_id"} <= focus.keys()
@@ -225,6 +237,7 @@ def compact_session_references(snapshot, *, author, node_references=False):
                     if compact[key] is None:
                         del compact[key]
                 change["focus"] = compact
+            _reference_competencies(change, event_index, prior_nodes)
             demand = change.get("material_demand")
             if (demand and isinstance(goal, dict) and goal.get("id")
                     and demand.get("goal_id") == goal["id"]):

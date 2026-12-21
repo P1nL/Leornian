@@ -75,8 +75,6 @@ def course_payload(wire):
         return data
     snapshot = json.loads(header.removeprefix(SNAPSHOT_PREFIX))
     history = snapshot.get("history", {})
-    if "initial_change" in snapshot:
-        history["events"].insert(0, {"change": snapshot.pop("initial_change")})
     environments = snapshot.get("workspace", {}).get("execution_environments", {})
     if environments.get("plan_from") == "curriculum":
         del environments["plan_from"]
@@ -165,14 +163,21 @@ def course_payload(wire):
                 "next_step": candidate.pop("text_handoff"), "resume_at": "", "check_topic": None,
             }
         events = snapshot["history"].pop("events")
-        state, records, nodes = {}, [], []
-        for event in events:
+        state = {k: v for k, v in snapshot.pop("initial_change", {}).items() if v is not None}
+        records, nodes = [], []
+        for event_index, event in enumerate(events):
             if "change" in event:
                 change = event["change"]
                 for node in change.get("node.curriculum.nodes") or []:
                     if node.get("competencies_from") == "confirmed_node":
                         del node["competencies_from"]
                         node["competencies"] = change["confirmed_node"]["competencies"]
+                    elif "competencies_from" in node:
+                        index = node.pop("competencies_from")
+                        assert type(index) is int and 0 <= index < event_index
+                        source = events[index]["change"]["confirmed_node"]
+                        assert source["key"] == node["node_key"]
+                        node["competencies"] = source["competencies"]
                 focus = change.get("focus") or {}
                 if focus.get("plan_from") == "curriculum":
                     curriculum = snapshot["node"]["curriculum"]
