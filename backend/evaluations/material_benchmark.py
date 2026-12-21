@@ -1,6 +1,7 @@
 """Benchmark actual indexed public readings using a disposable local leornian_test database."""
 
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from evaluations.material_corpus import SOURCES, cases, locate, material
+from evaluations.material_corpus import REVISIONS, SOURCES, cases, locate, material
 from leornian.agent_runtime.repository import Runs
 from leornian.bootstrap.material_intake import MaterialIntakeWorkflow
 from leornian.bootstrap.services import GoalWorkflow
@@ -127,6 +128,42 @@ def recorded_queries(conn, actor, goal):
     }
 
 
+def write_review_sheet(path, texts, data):
+    """Export only the fixed public corpus and its evidence, never model inputs or actor IDs."""
+    revisions = {
+        name: next(version for version in REVISIONS.values() if f"/{version}/" in url)
+        for name, url in SOURCES.items()
+    }
+    ranks = {
+        group: {(row["source"], row["line"]): row["rank"] or "前十未命中" for row in rows}
+        for group, rows in data["rows"].items()
+    }
+    with path.open("x", encoding="utf-8-sig", newline="") as output:
+        sheet = csv.writer(output)
+        sheet.writerow([
+            "题目", "公开来源", "来源版本", "来源链接", "物理页码", "教学文本行号",
+            "字符起点（含）", "字符终点（不含）", "标注原文", "词法名次", "混合回放名次",
+            "原重排名次", "原查询状态", "查询向量回执", "重排回执", "参考答案或要点",
+            "原文核对", "定位核对", "回答正确性", "教学用途授权核对", "复核人", "复核日期", "备注",
+        ])
+        for case, receipt in zip(cases(texts), data["receipts"], strict=True):
+            name, line, query, start, end = case
+            key = (name, line)
+            if key != (receipt["source"], receipt["line"]):
+                raise ValueError("Recorded question order does not match the public corpus")
+            quote = texts[name][start:end]
+            # Keep source lines starting with spreadsheet operators as literal text.
+            if quote.lstrip().startswith(("=", "+", "-", "@")):
+                quote = "'" + quote
+            sheet.writerow([
+                query, name, revisions[name], SOURCES[name], "无固定分页", line, start, end,
+                quote, ranks["lexical"][key], ranks["vector_subset_hybrid"].get(key, "未取得"),
+                ranks["recorded_selection"].get(key, "未取得"), receipt["status"],
+                receipt.get("embedding") or "无回执", receipt.get("rerank") or "无回执",
+                "", "", "", "", "", "", "", "",
+            ])
+
+
 def evaluate(conn, owner, goal, texts):
     actor = Identity(PgIdentityStore(conn)).get_actor(owner)
     retrieval = Retrieval(conn)
@@ -205,6 +242,9 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("report", type=Path)
     parser.add_argument("--replay", type=UUID, nargs=2, metavar=("ACTOR", "GOAL"))
+    parser.add_argument(
+        "--review-sheet", type=Path, help="Write a local CSV with public target lines for review.",
+    )
     args = parser.parse_args()
     url = os.environ["LEORNIAN_TEST_DATABASE_URL"]
     target = urlsplit(url)
@@ -222,6 +262,8 @@ def main():
         data = evaluate(conn, owner, goal, texts)
     with args.report.open("x", encoding="utf-8") as output:
         json.dump(data, output, ensure_ascii=False, indent=2)
+    if args.review_sheet:
+        write_review_sheet(args.review_sheet, texts, data)
     print(json.dumps(data["summary"], ensure_ascii=False))
 
 

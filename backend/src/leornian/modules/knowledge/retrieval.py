@@ -610,11 +610,14 @@ class Retrieval:
             section_terms = set(focus or wanted)
             prose = (not binding and not focus and query.isascii()
                      and all(word.isalpha() for word in wanted))
+            chinese = (vector is None and not binding and not focus and len(wanted) > 1
+                       and all(not word.isascii() for word in wanted))
             lexical = []
             coverage_scores = {}
             for row in rows:
                 words = set(index_terms(row["text"]).split())
-                if not wanted.intersection(words) and (
+                matches = wanted.intersection(words)
+                if not matches and (
                     binding or not wanted
                     or not section_terms <= set(terms(" ".join(row["section_path"])))
                 ):
@@ -627,7 +630,14 @@ class Retrieval:
                         word in words or (len(word) >= 4 and word + "s" in words)
                         for word in wanted if len(word) > 1
                     )
-            if prose:
+                elif chinese:
+                    # Without semantic ranking, break coverage ties using bounded
+                    # repetition. The stored lexemes are deduplicated.
+                    repeats = sum(
+                        min(3, row["text"].count(word)) for word in matches
+                    ) if len(matches) > 1 else 0
+                    coverage_scores[row["id"]] = (len(matches), repeats)
+            if prose or chinese:
                 lexical.sort(key=lambda row: coverage_scores[row["id"]], reverse=True)
         if engine != "native":
             from leornian.modules.knowledge.course_retrievers import rank
