@@ -2,7 +2,7 @@ import json
 from uuid import uuid4
 
 import pytest
-from test_composition_practice import introduce_owned, practice_provider
+from test_composition_practice import current, introduce_owned, practice_provider
 from test_composition_practice import owned_setup as owned_setup
 from test_concept_gates import gate_setup as gate_setup
 from test_item_supply import supply_setup as supply_setup
@@ -22,7 +22,7 @@ from leornian.modules.tutor.composition_delivery_contracts import (
 from leornian.modules.tutor.composition_v2_contracts import LearningCompositionV2
 from leornian.modules.tutor.compositions import Compositions
 from leornian.modules.tutor.contracts import TurnInput
-from leornian.modules.tutor.learning_artifact_contracts import LearningCandidateInput
+from leornian.modules.tutor.learning_artifact_contracts import CancelAction, LearningCandidateInput
 from leornian.shared_kernel.errors import BusinessError
 
 
@@ -129,6 +129,33 @@ def test_unbound_global_cancel_and_display_only_cancel_keep_their_original_meani
     definition["states"] = {}
     definition["components"] = [display, cancel]
     Compositions.validate_owner_controls(LearningCompositionV2.model_validate(definition), [])
+
+
+@pytest.mark.parametrize("owned_setup", ["knowledge_check"], indirect=True)
+def test_global_cancel_is_delivered_and_replays_the_same_receipt(session, owned_setup):
+    def add_global_control(args):
+        cancel = explicit_action("overview", "cancel")
+        cancel["props"]["label"] = "Cancel the whole artifact"
+        args["definition"]["components"].extend([
+            {"id": "overview", "component": "Explanation", "props": {"text": "Review this task."}},
+            cancel,
+        ])
+
+    task, accepted, prepared, calls, key, turn = introduce_owned(
+        session, owned_setup, mutate=add_global_control,
+    )
+    assert task.status == "accepted" and prepared[0]["status"] == "completed"
+    view = current(session, owned_setup)
+    assert owned_setup["tutor"].submit(session.token, view.conversation_id, key, turn) == accepted
+    cancel = CancelAction(
+        action="cancel", client_action_id=uuid4(), expected_artifact_revision=view.revision,
+    )
+    flow = owned_setup["flow"]
+    receipt = flow.action(session.token, view.conversation_id, view.id, cancel)
+    assert flow.action(session.token, view.conversation_id, view.id, cancel) == receipt
+    final = current(session, owned_setup)
+    assert final.state == final.component_bindings[0].state == "cancelled"
+    assert final.revision == view.revision + 1 and len(calls) == 4
 
 
 @pytest.mark.parametrize("owned_setup", ["code_workspace"], indirect=True)

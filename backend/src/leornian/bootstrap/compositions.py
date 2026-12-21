@@ -112,13 +112,16 @@ class CompositionWorkflow:
         if template:
             components |= {"ChoiceAnswer", "TextAnswer", "OrderingAnswer", "LineRangeAnswer"}
         unsupported = {n.component for n in definition.components} - components
+        # Cancel acts on the whole artifact. New owner-targeted controls are rejected
+        # by Compositions.prepare after checking for an existing command receipt.
+        events = {"preview", "cancel"}
+        if practice:
+            events.update({"submit_answer", "check_code"})
+            if response_components:
+                events.add("submit_review")
         business_events = [
             n.props.event for n in definition.components
-            if n.component == "ArtifactAction" and n.props.event not in (
-                {"preview", "submit_answer", "check_code"}
-                | ({"submit_review"} if response_components else set())
-                if practice else {"preview"}
-            )
+            if n.component == "ArtifactAction" and n.props.event not in events
         ]
         if unsupported or business_events:
             raise BusinessError(
