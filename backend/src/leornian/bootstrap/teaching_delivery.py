@@ -206,6 +206,15 @@ class TeachingDelivery:
                         draft = inline_draft(
                             decision.content,
                             recover_format=bool(call.context_manifest.get("course_stable_review")),
+                            recover_text_prefix=(
+                                call.context_manifest.get("course_phase") == "author"
+                                and call.context_manifest.get("node_scope_route") == "semantic"
+                                and call.context_manifest.get("course_staged_reads")
+                                and decision.content[:1].isalpha()
+                                and json.loads(call.response_body)["choices"][0].get(
+                                    "finish_reason",
+                                ) == "stop"
+                            ),
                         )
                         if not isinstance(draft, dict) or "scope_choice" not in draft:
                             raise ScopeChoiceError(

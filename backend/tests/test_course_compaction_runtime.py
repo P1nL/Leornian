@@ -635,6 +635,23 @@ def test_inline_hint_and_followup_keep_blind_admission_and_independent_review(
         exchange_turn("这一行再提示我一下。", "continue", "hint", "注意下标从哪里开始。")
 
 
+def test_inline_text_prefix_recovery_preserves_full_review(inline_scene, session):
+    _, _, _, _, tutor, settings = inline_scene
+    accepted = say(inline_scene, "我比较了两个切片，为什么右边界超过长度也能取值？")
+    answer = "切片在可用范围内截取，终点超过末尾依然可以返回已有的字符。"
+    missing = answer + '","scope_choice":{"handoff":"wait_for_reply","resume_at":"切片范围",' \
+        '"debug_context":{"relation":"none"}}}'
+    gateway, sent = hosted(settings, lambda _: httpx.Response(200, json=body(missing)))
+    assert drain(tutor, settings, accepted, gateway, session.token).status == "accepted"
+    rows = calls(tutor.database, accepted.run_id)
+    assert [row["context_manifest"]["course_phase"] for row in rows] == ["author", "review"]
+    assert rows[-1]["context_manifest"]["review_candidate_id"] == str(rows[0]["id"])
+    checked = course_payload(sent[-1])
+    assert checked["candidate"]["text"] == answer
+    assert checked["candidate"]["pacing"]["next_step"] == "wait_for_reply"
+    assert "factual_grounding" in checked["required_checks"]
+
+
 def test_closed_debug_explanation_still_gets_independent_review(inline_scene, session):
     _, _, _, _, tutor, settings = inline_scene
     question = "我发现表里没有这个键。键不存在和值为零是两回事，对吗？"

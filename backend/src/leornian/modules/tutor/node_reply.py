@@ -98,15 +98,28 @@ def unique_fields(pairs):
     return data
 
 
-def inline_draft(content, *, recover_format=False):
+def inline_draft(content, *, recover_format=False, recover_text_prefix=False):
     try:
         draft = json.loads(content, object_pairs_hook=unique_fields)
     except json.JSONDecodeError as error:
-        if (not recover_format or error.msg != "Extra data"
-                or content[error.pos:].strip() != "}"):
+        if not recover_format:
             raise
-        # Parse the complete object again with the same duplicate-key rejection.
-        draft = json.loads(content[:error.pos], object_pairs_hook=unique_fields)
+        if error.msg == "Extra data" and content[error.pos:].strip() == "}":
+            # Parse the complete object again with the same duplicate-key rejection.
+            draft = json.loads(content[:error.pos], object_pairs_hook=unique_fields)
+        elif (recover_text_prefix and error.pos == 0 and content[:1].isalpha()
+              and '","scope_choice":{' in content):
+            # Recover only the opening of the text field. The observed text, closing
+            # delimiters and ordinary handoff must already be present in the receipt.
+            draft = json.loads('{"text":"' + content, object_pairs_hook=unique_fields)
+            choice = draft.get("scope_choice")
+            if (draft.keys() != {"text", "scope_choice"} or not isinstance(choice, dict)
+                    or choice.keys() - {"handoff", "resume_at", "debug_context"}
+                    or choice.get("handoff") != "wait_for_reply"
+                    or "leornian-ui" in draft["text"]):
+                raise
+        else:
+            raise
     if recover_format and isinstance(draft, dict) and "wrap_up_request" in draft:
         choice = draft.get("scope_choice")
         if isinstance(choice, dict) and choice.get("handoff") == "finish_requested":

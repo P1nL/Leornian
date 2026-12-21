@@ -52,6 +52,25 @@ def test_inline_draft_recovers_one_extra_closer_but_not_a_second_answer_or_dupli
             inline_draft(broken, recover_format=True)
 
 
+def test_inline_text_prefix_needs_a_complete_ordinary_reply_without_other_effects():
+    choice = {"handoff": "wait_for_reply", "debug_context": {"relation": "none"}}
+    original = {"text": '先观察 "字符"。\n再看范围。', "scope_choice": choice}
+    content = json.dumps(original, ensure_ascii=False, separators=(",", ":"))
+    missing = content.removeprefix('{"text":"')
+    assert inline_draft(missing, recover_format=True, recover_text_prefix=True) == original
+    with pytest.raises(ValueError):
+        inline_draft(missing, recover_format=True)
+    for broken in (
+        missing[:-1], missing + "}", missing + content, missing[missing.index('","scope_choice"'):],
+        missing.replace(',"scope_choice"', ',"text":"另一个答案","scope_choice"'),
+        missing.replace("wait_for_reply", "finish_requested"),
+        missing.replace('"handoff"', '"debug_default_change":{"mode":"hint"},"handoff"'),
+        missing.replace(',"scope_choice"', ',"interaction":{"type":"composer"},"scope_choice"'),
+    ):
+        with pytest.raises(ValueError):
+            inline_draft(broken, recover_format=True, recover_text_prefix=True)
+
+
 def test_inline_finish_quote_can_move_but_cannot_replace_evidence_or_choose_a_handoff():
     from leornian.modules.tutor.debug_admission import PacedScopeChoice
 
