@@ -126,7 +126,8 @@ def planning_head(shared, *, layout, shared_review, designing, no_execution=Fals
             "Preserve confirmed requirements until explicitly amended. On revisions use the "
             "latest matching draft, retain unrelated nodes and check dependent prerequisites. "
             "A complete route bridges the stated starting level to an observable outcome. "
-            "Sequence examples, practice and independent application within scope and time. "
+            "Sequence examples and practice within scope and time. Require fresh independent "
+            "application of the target judgment, not of work explicitly delegated to AI. "
             "Avoid redundant steps or assumed skills. Match required readings to actual level "
             "and chapter content. These criteria apply to the final route only.\n"
         )

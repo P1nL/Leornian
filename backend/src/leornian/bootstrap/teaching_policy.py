@@ -343,7 +343,11 @@ SHARED_REVIEW_POLICY = (
     "comparison of the actual proposal, learner constraints and evidence. The host checks "
     "structure, IDs and quote membership, not meaning. Verify substantive claims yourself. "
     "Use needs_input only for a specific missing external fact. No tools. "
-    "Only learner_reply is visible; null means no message. internal_retrieval is private. "
+    "learner_reply is the chat message; null means no message. internal_retrieval is private. "
+    "Only a published route appears in the separate route panel. A brief invitation to "
+    "review a complete draft suffices in chat. Do not require repeating the route there. "
+    "Publication leaves the draft unconfirmed until the learner explicitly confirms it. "
+    "Never imply that a pending or rejected proposal is already available. "
     "Omitted optional lists are empty. When node_fields is present, read each nodes row in "
     "that field order. Do not design a replacement course."
 )

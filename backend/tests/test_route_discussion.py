@@ -833,6 +833,10 @@ def test_compact_design_reviews_assembled_route_with_recorded_request(managed, s
     review = planning_review(sent[1]["messages"])
     candidate = review["candidate"]
     assert review["learner_reply"] == "Review your plan."
+    rules = role_rules(sent[1]["messages"])
+    assert "Only a published route appears in the separate route panel" in rules
+    assert "Do not require repeating the route there" in rules
+    assert "until the learner explicitly confirms it" in rules
     assert "internal_retrieval" not in review
     assert not {"text", "material_gaps", "rag_intent"} & candidate.keys()
     assert candidate["ready_for_route"] is True and candidate["request_plan"] is False
@@ -2476,7 +2480,8 @@ def test_mandatory_source_is_checked_with_plan_request_before_drafting(
     assert "source_quote" not in review["candidate"]["requirement_updates"][0]
     assert "material_gaps" not in review["candidate"]
     assert "text" not in review["candidate"]
-    assert "Only learner_reply is visible" in role_rules(sent[1]["messages"])
+    assert "learner_reply is the chat message" in role_rules(sent[1]["messages"])
+    assert "pending or rejected proposal" in role_rules(sent[1]["messages"])
     assert "internal_retrieval is private" in role_rules(sent[1]["messages"])
     assert {"request_authorization", "material_gap_scope"} <= set(review["required_checks"])
     assert [entry["key"] for entry in review["candidate"]["requirement_updates"]] == ["goal"]
