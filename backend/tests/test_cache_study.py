@@ -360,7 +360,7 @@ def test_holdout_keeps_labels_counterexamples_and_host_findings_out_of_the_wire(
         model_context_tokens=131072, model_max_output_tokens=8192,
     ))
     pairs = set()
-    for case, label, task in holdout_tasks("all"):
+    for case, label, task in (*holdout_tasks("all"), *holdout_tasks("collaboration")):
         role, _, wire = review_request(task, gateway)
         messages = json.dumps(wire["messages"], ensure_ascii=False)
         opposite = "correct" if label == "defective" else "defective"
@@ -374,13 +374,16 @@ def test_holdout_keeps_labels_counterexamples_and_host_findings_out_of_the_wire(
         assert ("continuity_review" in tail) == bool(case.get("prior"))
         if "prior" in case:
             assert all(text in messages for text in case["prior"].values())
+        assert "For each request_alignment" in messages
         pairs.add((case["name"], label))
     pilot = {(case["name"], label) for case, label, _ in holdout_tasks("pilot")}
     remaining = {(case["name"], label) for case, label, _ in holdout_tasks("remaining")}
     transfer = {(case["name"], label) for case, label, _ in holdout_tasks("transfer")}
-    assert len(pairs) == 72 and len(pilot) == len(transfer) == 12
+    collaboration = {(case["name"], label) for case, label, _ in holdout_tasks("collaboration")}
+    assert len(pairs) == 80 and len(collaboration) == 8 and len(pilot) == len(transfer) == 12
     assert transfer <= remaining
-    assert pairs == pilot | remaining and pilot.isdisjoint(remaining)
+    assert pairs == pilot | remaining | collaboration and pilot.isdisjoint(remaining)
+    assert collaboration.isdisjoint(pilot | remaining)
 
 
 def test_effort_pairs_hold_review_inputs_and_rubrics_fixed():

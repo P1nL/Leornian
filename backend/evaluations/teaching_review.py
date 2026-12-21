@@ -29,12 +29,14 @@ from leornian.bootstrap.route_discussion import (
 )
 from leornian.bootstrap.teaching_delivery import TeachingDelivery
 from leornian.modules.tutor.deliveries import DEEP_REVIEW_REASONS
+from leornian.modules.tutor.teaching_skills import node_skill
 from leornian.platform.config import Settings
 from leornian.platform.model_contracts import ChatProtocol
 from leornian.vendor.deeptutor.model_wire import chat_payload
 
 CASES = Path(__file__).with_name("teaching_review_cases.json")
 HOLDOUT = Path(__file__).with_name("cache_review_holdout.json")
+COLLABORATION = Path(__file__).with_name("collaboration_review_holdout.json")
 
 
 def task_for(question, text):
@@ -64,7 +66,8 @@ def quality(rows):
 
 
 def holdout_tasks(batch):
-    cases = json.loads(HOLDOUT.read_text(encoding="utf-8"))
+    source = COLLABORATION if batch == "collaboration" else HOLDOUT
+    cases = json.loads(source.read_text(encoding="utf-8"))
     if batch == "pilot":
         cases = cases[:6]
     elif batch == "remaining":
@@ -90,11 +93,18 @@ def holdout_tasks(batch):
                 course_compact_session=True, course_session_references=True,
                 course_node_references=True, course_adaptive_tools=True, course_tool_mode="grouped",
                 course_stable_review=True, course_activity_focus=True,
+                incremental_guidance=True, course_staged_reads=True,
+                course_inline_handoff=True, course_reply_envelope=True,
             )
             node = {"focus": {"kind": "node", "node_key": "n1", "expected_plan_revision": 1},
                     "goal": case["domain"]}
             if case["domain"] in ("Python", "Java", "SQL"):
                 node["curriculum"] = {"technologies": [{"name": case["domain"]}]}
+            task["context_manifest"]["teaching_skill"] = node_skill(
+                {"version": 2, "help_policy": "adaptive", "collaboration_mode": "guide"},
+                {"confirmed_node": node, "learning_memory": {"curriculum": node.get("curriculum")}},
+                task["context_manifest"], case["question"],
+            )
             history = {"conversation_history": [], "teaching_events": {}}
             if prior := case.get("prior"):
                 history["conversation_history"].append({
@@ -235,7 +245,8 @@ def review_once(task, gateway, *, effort=None):
         return "provider_error", observation
     try:
         data = json.loads(receipt.body)
-        observation.update(completion_id=data.get("id"), usage=data.get("usage"),
+        observation.update(completion_id=data.get("id"), response_model=data.get("model"),
+                           usage=data.get("usage"),
                            finish=data["choices"][0].get("finish_reason"))
         decision = parse_decision(receipt.body, max_chars=policy["response_bytes"])
         validate_tools(decision, (), request=wire)
@@ -374,7 +385,8 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--protocol", choices=get_args(ChatProtocol), default="chat_completions")
     parser.add_argument("--report", type=Path, required=True)
-    parser.add_argument("--holdout", choices=("pilot", "remaining", "transfer", "all"),
+    parser.add_argument("--holdout",
+                        choices=("pilot", "remaining", "transfer", "all", "collaboration"),
                         help="Independent current-contract candidates, one decision per draft.")
     experiments = parser.add_mutually_exclusive_group()
     experiments.add_argument("--compare-effort", action="store_true",
