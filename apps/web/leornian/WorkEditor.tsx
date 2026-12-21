@@ -158,9 +158,9 @@ export function WorkHistory({ work, zh, outline, versionId, restore }: Pick<Work
       {restore && <button onClick={() => restore(view)}>{latest ? labels.edit : labels.reuse}</button>}
       {previous?.id === comparison && previous.link?.plan_id === view.link?.plan_id && view.link &&
         <ProjectChanges id={view.id} base={previous.id} labels={labels.project} />}
-      {view.link && view.project && <ProjectRuns key={view.id} id={view.id} workId={work.id}
+      {view.link && view.project && <ProjectRuns key={`runs:${view.id}`} id={view.id} workId={work.id}
         planId={view.link.plan_id} labels={labels.project} onRun={setExecution} />}
-      {view.link && outline?.planId === view.link.plan_id && <PortfolioReview key={view.id}
+      {view.link && outline?.planId === view.link.plan_id && <PortfolioReview key={`review:${view.id}`}
         latest={latest && view.link.plan_revision === outline.revision} versionId={view.id}
         outline={outline} labels={labels} project={!!view.project || !!view.local_files} execution={execution} />}
     </>}

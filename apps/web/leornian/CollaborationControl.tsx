@@ -47,7 +47,7 @@ function usePreferences<T extends Defaults>(path: string) {
   const [failure, setFailure] = useState("");
   async function save(field?: Field, value?: string) {
     const data = read.data;
-    if (!data || saving) return;
+    if (!data || saving || read.refreshing) return;
     setSaving(true);
     setFailure("");
     try {
@@ -145,7 +145,7 @@ function SessionControl({ sessionId, surface, workId }: Props & { sessionId: str
     <button type="button" aria-label={`${labels.title} ${caption}`} title={caption} aria-haspopup="dialog"
       aria-expanded={open} aria-controls={open ? id : undefined}
       className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-muted focus-visible:bg-muted"
-      onClick={() => { if (!open) read.reload(); setOpen(!open); }}>
+      onClick={() => { if (!open && !read.saving) read.reload(); setOpen(!open); }}>
       <SlidersHorizontal size={15} aria-hidden className="shrink-0" />
       {surface !== "chat" && <span className="hidden truncate sm:inline">{active}</span>}
       <ChevronDown size={12} aria-hidden />
@@ -153,7 +153,8 @@ function SessionControl({ sessionId, surface, workId }: Props & { sessionId: str
     <Popup id={id} role="dialog" open={open} aria-label={labels.title}
       className="absolute bottom-full left-0 z-50 mb-1 w-64 max-w-[75vw] rounded-xl border border-[var(--border)] bg-[var(--popover)] p-3 text-sm shadow-md">
       {read.error && <InlineAlert tone="danger">{read.error}</InlineAlert>}
-      {data && <fieldset disabled={read.saving} className="grid min-w-0 gap-3">
+      {data && <fieldset disabled={read.saving || read.refreshing} aria-busy={read.refreshing}
+        className="grid min-w-0 gap-3">
         {(["mode", "approval", "access"] as const).map(key => <label className="grid gap-1" key={key}>
           <span className="text-xs text-muted-foreground">{labels[key]}</span>
           <select value={data[key]} className={selectClass}
